@@ -2,6 +2,7 @@ import * as esbuild from "esbuild";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
+import path from "node:path";
 
 try {
   process.loadEnvFile?.(".env.local");
@@ -92,6 +93,49 @@ const quickJsWasm = {
   },
 };
 
+// Sovereign bundled text imports use `?raw` (vite convention); strip the query and
+// load the file as text. Covers .md/.sh assets and the extensionless ignore file.
+const sovereignRawText = {
+  name: "sovereign-raw-text",
+  setup(build) {
+    // Resolve relative to the importing file. Missing raw assets fail the build.
+    build.onResolve({ filter: /\?raw$/ }, (args) => {
+      const clean = args.path.replace(/\?raw$/, "");
+      return {
+        path: clean.startsWith(".") ? path.resolve(path.dirname(args.importer), clean) : clean,
+        namespace: "sovereign-text",
+      };
+    });
+    build.onLoad({ filter: /.*/, namespace: "sovereign-text" }, async ({ path: file }) => {
+      try {
+        const source = await fs.readFile(file, "utf8");
+        return { contents: `export default ${JSON.stringify(source)}`, loader: "js" };
+      } catch (error) {
+        return { errors: [{ text: `Cannot read raw asset ${file}: ${error.message}` }] };
+      }
+    });
+  },
+};
+
+// Ship the Alpine bootstrap assets next to main.js for on-demand loading.
+const sovereignBridge = {
+  name: "sovereign-mcp-bridge",
+  setup(build) {
+    build.onEnd(async (result) => {
+      if (result.errors.length) return;
+      await fs.mkdir("dist", { recursive: true });
+      await Promise.all(
+        [
+          "mcp-bridge-daemon.mjs",
+          "opencode-cli.mjs",
+          "opencode-bridge.mjs",
+          "opencode-seed.json",
+        ].map((file) => fs.copyFile(`src/bundled/bootstrap/${file}`, `dist/${file}`)),
+      );
+    });
+  },
+};
+
 const buildConfig = {
   entryPoints: {
     main: "src/main.ts",
@@ -120,8 +164,10 @@ const buildConfig = {
   loader: {
     ".css": "text",
     ".svg": "text",
+    ".md": "text",
+    ".sh": "text",
   },
-  plugins: [portableNodeGuard, minifiedCssText, quickJsWasm, zipPlugin],
+  plugins: [portableNodeGuard, minifiedCssText, quickJsWasm, sovereignBridge, sovereignRawText, zipPlugin],
 };
 
 (async function () {
@@ -150,8 +196,8 @@ const buildConfig = {
       );
     }
     // Keep the agent and provider SDKs within the mobile bundle budget.
-    if ((output?.bytes ?? 0) > 2_950_000) {
-      throw new Error(`AI bundle exceeds the 2.95 MB mobile budget: ${output.bytes} bytes`);
+    if ((output?.bytes ?? 0) > 3_100_000) {
+      throw new Error(`AI bundle exceeds the 3.10 MB sovereign budget: ${output.bytes} bytes`);
     }
     await packZip();
     console.log("Production build complete.");

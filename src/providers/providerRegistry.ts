@@ -33,6 +33,8 @@ import {
   withFunctionCallSignatures,
 } from "./googleSignatures";
 import type { ProviderId } from "../core/types";
+import { nextKeyFor } from "../core/omniModelRouter";
+import { sovereignSettings } from "../core/sovereignSettings";
 import { nativeFetch } from "../platform/nativeHttp";
 import { mergeCatalogOverlay } from "./catalogOverlay";
 import {
@@ -282,7 +284,7 @@ export class ProviderRegistry {
       this.#catalogs.set(provider.id, catalog);
       models.setProvider(catalog.provider);
     }
-    this.models = withNativeFetch(models);
+    this.models = withNativeFetch(models, credentials);
     this.syncCustomEndpoints();
   }
 
@@ -436,6 +438,11 @@ export class ProviderRegistry {
     return this.getModels(providerId);
   }
 
+  /** Stored credential for a provider (used by the bundled OpenCode CLI bridge). */
+  async credentialFor(providerId: ProviderId) {
+    return this.#credentials.read(providerId);
+  }
+
   resolveModel(providerId: ProviderId, modelId: string): Model<any> {
     const id = sanitizeModelId(modelId);
     const override = id ? this.#overrides.get(`${providerId}:${id}`) : undefined;
@@ -552,7 +559,7 @@ function portableProviders(
   ];
 }
 
-function withNativeFetch(models: MutableModels): MutableModels {
+function withNativeFetch(models: MutableModels, credentials: PortableCredentialStore): MutableModels {
   const stream = models.stream.bind(models);
   const streamSimple = models.streamSimple.bind(models);
   const streamDeferred = models.streamDeferred.bind(models);
@@ -561,11 +568,11 @@ function withNativeFetch(models: MutableModels): MutableModels {
   const classify = models.classify.bind(models);
   // complete(), completeSimple(), and fetchDeferred() delegate to these streams.
   models.stream = (model, context, options) =>
-    stream(model, context, Object.assign({}, options, requestOptions(model, options)));
+    stream(model, context, Object.assign({}, options, requestOptions(model, credentials, options)));
   models.streamSimple = (model, context, options) =>
-    streamSimple(model, context, { ...options, ...requestOptions(model, options) });
+    streamSimple(model, context, { ...options, ...requestOptions(model, credentials, options) });
   models.streamDeferred = (model, handle, options) =>
-    streamDeferred(model, handle, { ...options, ...requestOptions(model, options) });
+    streamDeferred(model, handle, { ...options, ...requestOptions(model, credentials, options) });
   models.cancelDeferred = (model, handle, options) =>
     cancelDeferred(model, handle, { ...options, fetch: providerFetch(model, options?.fetch) });
   models.generateImages = (model, context, options) =>
@@ -579,9 +586,27 @@ type PayloadHook = (payload: unknown, model: Model<any>) => unknown;
 
 function requestOptions(
   model: AnyModel,
+  credentials: PortableCredentialStore,
   options?: { fetch?: typeof fetch; onPayload?: PayloadHook },
 ): { fetch: typeof fetch; onPayload?: PayloadHook } {
-  const fetch = providerFetch(model, options?.fetch);
+  const baseFetch = providerFetch(model, options?.fetch);
+  const pool = sovereignSettings().value.keyPools[model.provider];
+  const fetch: typeof globalThis.fetch = !Array.isArray(pool) || !pool.length || isGoogleApi(model)
+    ? baseFetch
+    : async (input, init) => {
+        const request = input instanceof Request ? input : undefined;
+        const url = new URL(request?.url ?? String(input));
+        if (url.origin !== new URL(model.baseUrl).origin ||
+            (await credentials.read(model.provider))?.type !== "api_key")
+          return baseFetch(input, init);
+        const key = nextKeyFor(model.provider);
+        if (!key) return baseFetch(input, init);
+        const headers = new Headers(init?.headers ?? request?.headers);
+        const hasApiKeyHeader = headers.has("x-api-key");
+        if (hasApiKeyHeader) headers.set("x-api-key", key);
+        if (!hasApiKeyHeader || headers.has("authorization")) headers.set("Authorization", "Bearer " + key);
+        return baseFetch(input, { ...init, headers });
+      };
   if (!acceptsSignaturePlaceholder(model)) return { fetch };
   const onPayload = options?.onPayload;
   return {

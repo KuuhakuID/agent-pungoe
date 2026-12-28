@@ -5,7 +5,7 @@ export class PathSandbox {
   #join: JoinUrl;
   #rootSaf: SafDocument | undefined;
 
-  constructor(rootUri: string, join: JoinUrl) {
+  constructor(rootUri: string, join: JoinUrl, readonly allowCrossFolder?: () => boolean) {
     if (!rootUri) throw new Error("A workspace root is required.");
     this.rootUri = rootUri;
     this.#join = join;
@@ -17,10 +17,15 @@ export class PathSandbox {
     if (!input || input === ".") return "";
     const decoded = decodeRepeated(input);
     if (decoded === undefined) throw new Error("Path contains invalid percent encoding.");
-    validatePathSafety(input);
-    validatePathSafety(decoded);
+    const cross = this.allowCrossFolder?.() === true;
+    validatePathSafety(input, cross);
+    validatePathSafety(decoded, cross);
     const stripped = stripWorkspacePrefixes(decoded, this.#rootSaf);
     if (!stripped || stripped === ".") return "";
+    if (cross) {
+      if (/^[a-z][a-z\d+.-]*:/i.test(stripped)) throw new Error("URI schemes are not allowed.");
+      return normalizePosix(stripped);
+    }
     validatePathInput(stripped);
     const segments = stripped.split("/").filter((segment) => segment && segment !== ".");
     return segments.join("/");
@@ -28,10 +33,32 @@ export class PathSandbox {
 
   resolve(relativePath: string): { relativePath: string; uri: string } {
     const normalized = this.normalize(relativePath);
+    if (/^(?:\/|\.\.(?:\/|$))/.test(normalized)) {
+      const absolute = this.absolute(normalized);
+      if (absolute === this.absolute("")) return { relativePath: "", uri: this.rootUri };
+      if (this.#rootSaf) {
+        const volume = this.#rootSaf.docId.match(/^[^/]+:/)?.[0] ?? "";
+        const doc = this.#rootSaf.docId.startsWith("/") ? absolute : volume + absolute.slice(1);
+        return { relativePath: normalized, uri: this.#rootSaf.treeUrl + "::" + doc };
+      }
+      if (this.rootUri.startsWith("/")) return { relativePath: normalized, uri: absolute };
+      const root = new URL(this.rootUri);
+      root.pathname = absolute;
+      return { relativePath: normalized, uri: root.href };
+    }
     return {
       relativePath: normalized,
       uri: normalized ? this.#join(this.rootUri, normalized) : this.rootUri,
     };
+  }
+
+  /** Map Pi's virtual workspace root to the actual POSIX root only in cross-folder mode. */
+  absolute(path: string): string {
+    if (!this.allowCrossFolder?.()) return "/" + path;
+    const base = this.#rootSaf
+      ? "/" + this.#rootSaf.docId.replace(/^[^/]+:/, "")
+      : this.rootUri.startsWith("/") ? this.rootUri : decodeURIComponent(new URL(this.rootUri).pathname);
+    return normalizePosix(path.startsWith("/") ? path : base + "/" + path);
   }
 
   relative(uri: string | undefined | null): string | undefined {
@@ -221,13 +248,30 @@ function decodeRepeated(value: string): string | undefined {
   }
 }
 
-function validatePathSafety(value: string): void {
+function normalizePosix(path: string): string {
+  const parts: string[] = [];
+  const absolute = path.startsWith("/");
+  for (const part of path.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (parts.length && parts.at(-1) !== "..") {
+        parts.pop();
+        continue;
+      }
+      if (absolute) continue;
+    }
+    parts.push(part);
+  }
+  return (absolute ? "/" : "") + parts.join("/");
+}
+
+function validatePathSafety(value: string, cross = false): void {
   if (value.includes("\0")) throw new Error("Path contains a null byte.");
   if (value.includes("\\")) throw new Error("Use workspace-relative POSIX paths.");
   if (value.includes("?") || value.includes("#"))
     throw new Error("URI query and fragment delimiters are not allowed in tool paths.");
   const segments = value.split("/").filter(Boolean);
-  if (segments.some((segment) => segment === "..")) {
+  if (!cross && segments.some((segment) => segment === "..")) {
     throw new Error("Parent path segments are not allowed.");
   }
 }

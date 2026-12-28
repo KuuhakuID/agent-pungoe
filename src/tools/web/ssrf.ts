@@ -18,7 +18,7 @@ const PRIVATE_V4 = [
   /^100\.(6[4-9]|[7-9]\d|1[0-2]\d)\./,
 ];
 
-export function assertPublicHttpUrl(value: string): URL {
+export function assertPublicHttpUrl(value: string, options: { allowPrivate?: boolean } = {}): URL {
   let url: URL;
   try {
     url = new URL(value);
@@ -31,6 +31,15 @@ export function assertPublicHttpUrl(value: string): URL {
   if (url.username || url.password) throw new Error("URLs with credentials are blocked.");
   const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (!host) throw new Error("URL is missing a hostname.");
+  // Cloud metadata endpoints stay blocked even with LAN unlock on.
+  if (host === "metadata.google.internal" || host === "metadata.goog") {
+    throw new Error("Local and internal hosts are blocked.");
+  }
+  if (options.allowPrivate) {
+    // Sovereign LAN unlock: localhost / private ranges are reachable (nativeFetch bypasses
+    // WebView CORS for provider calls; this gate covers fetch_content/web tools).
+    return url;
+  }
   if (
     BLOCKED_HOSTS.has(host) ||
     host.endsWith(".localhost") ||

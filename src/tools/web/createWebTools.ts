@@ -102,7 +102,7 @@ export function createWebTools(ctx: WebSearchContext): ToolRegistration[] {
       for (const url of urls.slice(0, 6)) {
         throwIfAborted(signal);
         api.output(`Fetching ${url}…` + "\n");
-        pages.push(await fetchReadable(url, signal));
+        pages.push(await fetchReadable(url, signal, { relayExec: ctx.relayExec }));
       }
       const ok = pages.filter((page) => page.content && !page.error).length;
       return result(formatFetchResponse(pages), {

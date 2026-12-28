@@ -1,0 +1,305 @@
+import { Play, Square, Terminal, Wand2, Wrench } from "lucide-preact";
+import { useEffect, useMemo, useState } from "preact/hooks";
+import type { AgentController } from "../app/agentController";
+import type { OpenCodeStep } from "../opencode/runtime";
+import { CopyButton } from "./CopyButton";
+import { Sheet } from "./Sheet";
+
+/**
+ * OpenCode GUI: run the bundled CLI without touching the Terminal.
+ * The panel prepares the CLI/config on demand, then streams one task at a time and
+ * shows the final answer plus every tool call the CLI executed.
+ */
+export function OpenCodePanel({
+  controller,
+  onClose,
+}: {
+  controller: AgentController;
+  onClose: () => void;
+}) {
+  const [state, setState] = useState(controller.state);
+  useEffect(() => controller.changes.subscribe(setState), [controller]);
+  useEffect(() => () => controller.stopOpenCode(), [controller]);
+
+  const models = state.models ?? [];
+  const activeModel = state.model?.id ?? models[0]?.id ?? "";
+  const [modelId, setModelId] = useState(activeModel);
+  const [modelTouched, setModelTouched] = useState(false);
+  useEffect(() => {
+    if (!modelTouched && activeModel) setModelId(activeModel);
+  }, [activeModel, modelTouched]);
+
+  const endpoint = useMemo(
+    () => state.settings.customEndpoints?.find((item) => item.id === state.settings.providerId),
+    [state.settings.customEndpoints, state.settings.providerId],
+  );
+
+  const [prompt, setPrompt] = useState("");
+  const [maxSteps, setMaxSteps] = useState(10);
+  const [allowBash, setAllowBash] = useState(false);
+  const [readOnly, setReadOnly] = useState(false);
+  const [installNode, setInstallNode] = useState(true);
+  const [bridgeBusy, setBridgeBusy] = useState(false);
+  const [busy, setBusy] = useState<"prepare" | "run" | null>(null);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const [output, setOutput] = useState("");
+  const [steps, setSteps] = useState<OpenCodeStep[]>([]);
+  const [startedAt, setStartedAt] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    if (!busy || !startedAt) return;
+    const timer = setInterval(() => setElapsed(Math.round((Date.now() - startedAt) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [busy, startedAt]);
+
+  const useInAcode = async () => {
+    if (bridgeBusy) return;
+    setBridgeBusy(true);
+    setError("");
+    setStatus("Menambahkan model OpenCode ke model picker Acode…");
+    try {
+      const report = await controller.installOpenCodeBridge();
+      setModelTouched(true);
+      setModelId(report.models[0] ?? "");
+      setStatus(
+        `${report.models.length} model OpenCode masuk model picker Acode. ` +
+          "Tutup panel, lalu pilih model OpenCode di picker chat — bisa ganti ke Devora kapan saja.",
+      );
+    } catch (cause) {
+      setStatus("");
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBridgeBusy(false);
+    }
+  };
+
+  const prepare = async () => {
+    if (busy) return;
+    setBusy("prepare");
+    setError("");
+    setStatus("Preparing OpenCode…");
+    try {
+      setStatus(await controller.openCodeSetup(installNode));
+    } catch (cause) {
+      setStatus("");
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const run = async () => {
+    const task = prompt.trim();
+    if (!task) {
+      setError("Tulis task dulu, mis. “fix the failing tests”.");
+      return;
+    }
+    if (busy) return;
+    setBusy("run");
+    setError("");
+    setOutput("");
+    setSteps([]);
+    setStatus("");
+    setStartedAt(Date.now());
+    setElapsed(0);
+    try {
+      const result = await controller.openCodeRun({
+        prompt: task,
+        model: modelId || undefined,
+        maxSteps,
+        allowBash,
+        readOnly,
+      });
+      if (result.ok) {
+        setOutput(result.text);
+        setSteps(result.steps);
+        setStatus(result.session ? `Session: ${result.session}` : "Done.");
+      } else {
+        setError(result.error ?? "OpenCode failed.");
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(null);
+      setStartedAt(0);
+    }
+  };
+
+  const stop = () => {
+    controller.stopOpenCode();
+    setStatus("Stopping…");
+  };
+
+  return (
+    <Sheet class="sovereign-opencode" onClose={onClose}>
+      {() => (
+        <>
+          <header class="sheet-header">
+            <div>
+              <h2>OpenCode</h2>
+              <small>GUI agent — tanpa buka Terminal</small>
+            </div>
+            <div class="sheet-header-actions">
+              <button type="button" aria-label="Prepare OpenCode" onClick={() => void prepare()}>
+                <Wrench size={16} strokeWidth={2} />
+              </button>
+            </div>
+          </header>
+
+          <div class="oc-body">
+            <div class="oc-target">
+              <Terminal size={14} strokeWidth={2} aria-hidden="true" />
+              <span>
+                {endpoint ? `${endpoint.name} · ${modelId || "no model"}` : "Butuh custom endpoint (Devora/OpenAI-compatible)"}
+              </span>
+            </div>
+
+            <div class="oc-official">
+              <button
+                type="button"
+                class="oc-official-btn"
+                onClick={() => void useInAcode()}
+                disabled={bridgeBusy}
+              >
+                <Wand2 size={15} strokeWidth={2} aria-hidden="true" />
+                {bridgeBusy ? "Menambahkan…" : "Use OpenCode in Acode"}
+              </button>
+              <span>Masuk ke model picker Acode — ganti Devora ↔ OpenCode kapan saja</span>
+            </div>
+
+            <label class="oc-field">
+              <span>Model</span>
+              {models.length ? (
+                <select
+                  class="oc-input"
+                  value={modelId}
+                  onChange={(event) => {
+                    setModelTouched(true);
+                    setModelId(event.currentTarget.value);
+                  }}
+                >
+                  {models.map((model) => (
+                    <option value={model.id} key={model.id}>
+                      {model.name ?? model.id}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  class="oc-input"
+                  value={modelId}
+                  placeholder="provider/model-id"
+                  onInput={(event) => {
+                    setModelTouched(true);
+                    setModelId(event.currentTarget.value);
+                  }}
+                />
+              )}
+            </label>
+
+            <label class="oc-field">
+              <span>Task</span>
+              <textarea
+                class="oc-textarea"
+                rows={4}
+                value={prompt}
+                placeholder="Contoh: baca src/app.ts, perbaiki bug test yang gagal, lalu jalankan test."
+                onInput={(event) => setPrompt(event.currentTarget.value)}
+              />
+            </label>
+
+            <div class="oc-options">
+              <label>
+                <span>Max steps</span>
+                <input
+                  class="oc-number"
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={maxSteps}
+                  onInput={(event) => setMaxSteps(Math.max(1, Number(event.currentTarget.value) || 10))}
+                />
+              </label>
+              <label class="oc-check">
+                <input
+                  type="checkbox"
+                  checked={allowBash}
+                  onChange={(event) => setAllowBash(event.currentTarget.checked)}
+                />
+                <span>Bash</span>
+              </label>
+              <label class="oc-check">
+                <input
+                  type="checkbox"
+                  checked={readOnly}
+                  onChange={(event) => setReadOnly(event.currentTarget.checked)}
+                />
+                <span>Read-only</span>
+              </label>
+              <label class="oc-check">
+                <input
+                  type="checkbox"
+                  checked={installNode}
+                  onChange={(event) => setInstallNode(event.currentTarget.checked)}
+                />
+                <span>Install Node</span>
+              </label>
+            </div>
+
+            <div class="oc-actions">
+              <button
+                type="button"
+                class="oc-run"
+                disabled={Boolean(busy) || !prompt.trim()}
+                onClick={() => void run()}
+              >
+                <Play size={15} strokeWidth={2} aria-hidden="true" />
+                {busy === "run" ? `Running ${elapsed}s` : "Run"}
+              </button>
+              <button type="button" class="oc-stop" disabled={busy !== "run"} onClick={stop}>
+                <Square size={14} strokeWidth={2} aria-hidden="true" />
+                Stop
+              </button>
+            </div>
+
+            {busy === "prepare" && <div class="oc-status">Preparing…</div>}
+            {status && <div class="oc-status">{status}</div>}
+            {error && <div class="oc-error">{error}</div>}
+
+            {output && (
+              <div class="oc-result">
+                <div class="oc-result-head">
+                  <span>Result</span>
+                  <CopyButton getText={() => output} />
+                </div>
+                <pre class="oc-output">{output}</pre>
+              </div>
+            )}
+
+            {steps.length > 0 && (
+              <details class="oc-steps" open>
+                <summary>{steps.length} tool call{steps.length === 1 ? "" : "s"}</summary>
+                {steps.map((step, index) => (
+                  <div class="oc-step" key={`${step.tool}-${index}`}>
+                    <div class="oc-step-head">
+                      <strong>{step.tool}</strong>
+                      {typeof step.ms === "number" && <span>{step.ms}ms</span>}
+                    </div>
+                    <pre>{step.result}</pre>
+                  </div>
+                ))}
+              </details>
+            )}
+
+            <p class="oc-hint">
+              Pertama kali: tap ikon kunci pas untuk <strong>Prepare</strong> (menulis CLI + config
+              provider di luar project). Setelah itu cukup tulis task dan Run.
+            </p>
+          </div>
+        </>
+      )}
+    </Sheet>
+  );
+}

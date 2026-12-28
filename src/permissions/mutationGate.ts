@@ -1,4 +1,5 @@
 import type { PermissionMode } from "../core/schema";
+import { sovereignSettings } from "../core/sovereignSettings";
 import type { MutationDecision, MutationRequest } from "../core/types";
 import { Signal } from "../core/events";
 import {
@@ -56,6 +57,9 @@ export class MutationGate {
     const ui = toolName === ACODE_UI_TOOL ? acodeUiApproval(args) : undefined;
     const category = ui ? UI_CATEGORIES[ui.risk ?? "free"] : categoryOf(toolName);
     if (!category) return {};
+    // Sovereign God Mode covers even risky UI taps; off by default, so upstream behavior is unchanged.
+    const godMode = sovereignSettings().value.godMode;
+    if (godMode) return {};
     // Risky UI actions ask every time: no mode or earlier grant covers them.
     const once = category === "acode-risky";
     if (mode === "full-access" && !once) return {};

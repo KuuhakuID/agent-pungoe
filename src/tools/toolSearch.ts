@@ -20,6 +20,23 @@ export type ToolExposure = "direct" | "deferred";
  * on folders without `bash`, where the file operation tools exist.
  */
 export const DEFERRED_BUILTIN_TOOLS: ReadonlySet<string> = new Set([
+  // Sovereign tools are loaded on demand via tool_search to keep the base prompt lean.
+  "mcp_list_tools",
+  "mcp_call",
+  "opencode_setup",
+  "opencode_cli",
+  "opencode_status",
+  "device_daemon",
+  "device_webhook",
+  "device_adb",
+  "memory_add",
+  "memory_replace",
+  "memory_remove",
+  "session_search",
+  "skill_create",
+  "skill_update",
+  "skill_curate",
+  "sovereign_sync_workspace",
   "move_path",
   "rename_path",
   "copy_path",

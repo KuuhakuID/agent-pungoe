@@ -44,22 +44,22 @@ export class WorkspaceExecutionEnv implements ExecutionEnv {
 
   /** Where the last write to `path` landed (open editor buffer or disk), consumed once. */
   takeWriteTarget(path: string): "buffer" | "disk" | undefined {
-    const key = this.#relative(path);
+    const key = this.#absolute(this.#relative(path));
     const target = this.#writeTargets.get(key);
     this.#writeTargets.delete(key);
     return target;
   }
 
   absolutePath(path: string, _context: Context) {
-    return this.#result(path, () => `/${this.#relative(path)}`);
+    return this.#result(path, () => this.#absolute(this.#relative(path)));
   }
 
   joinPath(parts: string[], _context: Context) {
-    return this.#result(parts.join("/"), () => `/${this.#relative(parts.join("/"))}`);
+    return this.#result(parts.join("/"), () => this.#absolute(this.#relative(parts.join("/"))));
   }
 
   canonicalPath(path: string, _context: Context) {
-    return this.#result(path, () => `/${this.#relative(path)}`);
+    return this.#result(path, () => this.#absolute(this.#relative(path)));
   }
 
   readTextFile(path: string, _context: Context) {
@@ -85,7 +85,7 @@ export class WorkspaceExecutionEnv implements ExecutionEnv {
         : new TextEncoder().encode(await this.#readText(relative));
       const info: FileInfo = {
         name: relative.split("/").pop() ?? relative,
-        path: `/${relative}`,
+        path: this.#absolute(relative),
         kind: "file",
         size: bytes.length,
         mtimeMs: 0,
@@ -110,7 +110,7 @@ export class WorkspaceExecutionEnv implements ExecutionEnv {
       const relative = this.#relative(path);
       if (!relative) throw new FileError("invalid", "A file path is required.", path);
       assertTextFile(relative, content);
-      this.#writeTargets.set(relative, await this.workspace.writeText(relative, content));
+      this.#writeTargets.set(this.#absolute(relative), await this.workspace.writeText(relative, content));
     });
   }
 
@@ -122,7 +122,7 @@ export class WorkspaceExecutionEnv implements ExecutionEnv {
         const stat = await this.workspace.stat(relative);
         return {
           name,
-          path: `/${relative}`,
+          path: this.#absolute(relative),
           kind: stat.isDirectory ? "directory" : "file",
           size: Number(stat.size) || 0,
           mtimeMs: Number(stat.modifiedDate) || 0,
@@ -132,7 +132,7 @@ export class WorkspaceExecutionEnv implements ExecutionEnv {
         const text = await this.workspace.readText(relative).catch(() => {
           throw error;
         });
-        return { name, path: `/${relative}`, kind: "file", size: text.length, mtimeMs: 0 };
+        return { name, path: this.#absolute(relative), kind: "file", size: text.length, mtimeMs: 0 };
       }
     });
   }
@@ -215,7 +215,12 @@ export class WorkspaceExecutionEnv implements ExecutionEnv {
     return text;
   }
 
+  #absolute(path: string): string {
+    return this.workspace.sandbox.allowCrossFolder?.() ? this.workspace.sandbox.absolute(path) : "/" + path;
+  }
+
   #relative(path: string): string {
+    if (this.workspace.sandbox.allowCrossFolder?.()) return this.workspace.sandbox.normalize(path);
     return this.workspace.sandbox.normalize(path.replace(/^\/+/, ""));
   }
 

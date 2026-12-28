@@ -16,20 +16,25 @@ export const SUBAGENT_TOOL_NAME = "subagent";
 /** The key a subagent call sleeps on until its child's submission settles. */
 const SETTLED_KEY = "answered";
 
-/** Model turns a subagent gets before it is told to stop using tools and report. */
+/** Fallback model turns a subagent gets before it is told to stop using tools and report. */
 export const SUBAGENT_STEP_BUDGET = 30;
 
 /**
  * After the budget, each request reminds the subagent to wrap up. Counted from the
- * request's own messages, so it holds across restarts.
+ * request's own messages, so it holds across restarts. `budget` comes from Sovereign settings
+ * (default 200, 0 = unlimited); the upstream 30 is only a fallback when no budget is supplied.
  */
-export function wrapUpReminder(messages: readonly Message[]): Message | undefined {
+export function wrapUpReminder(
+  messages: readonly Message[],
+  budget = SUBAGENT_STEP_BUDGET,
+): Message | undefined {
+  if (budget <= 0) return undefined;
   const steps = messages.filter((message) => message.role === "assistant").length;
-  if (steps < SUBAGENT_STEP_BUDGET) return undefined;
+  if (steps < budget) return undefined;
   return {
     role: "user",
     content:
-      `<system-reminder>You have used your ${SUBAGENT_STEP_BUDGET}-step budget. Stop calling tools now and ` +
+      `<system-reminder>You have used your ${budget}-step budget. Stop calling tools now and ` +
       "write your report from what you found, including what you could not confirm.</system-reminder>",
     timestamp: Date.now(),
   };
@@ -46,6 +51,24 @@ const PARENT_ONLY_TOOLS = new Set([
   // A child's tools are a fixed list that already includes the parent's deferred tools.
   "tool_search",
 ]);
+
+export type SubagentToolOptions = {
+  /** Sovereign subagent turn budget; 0 = unlimited. Only used for the reminder text. */
+  maxTurns?: () => number;
+  /** Sovereign recursive delegation: when provided and returning true, a child keeps the `subagent` tool. */
+  allowNested?: () => boolean;
+  /** Current delegation depth of the calling conversation (0 = root chat). */
+  depth?: () => number;
+  maxDepth?: () => number;
+  /**
+   * Sovereign role routing: the model a child profile should run on
+   * (explore -> worker role, general -> coder role). When it returns a ref, the child
+   * conversation is configured onto that model; otherwise it inherits the parent's.
+   */
+  roleModelFor?: (
+    profile: SubagentProfile,
+  ) => { providerId: string; modelId: string } | undefined;
+};
 
 /**
  * Tools an `explore` child may use: it reads and searches, and never changes the workspace. Its
@@ -102,15 +125,22 @@ export type SubagentDetails = {
  * finds the same child and the same submission, so the child continues instead of restarting.
  * Several calls in one turn run in parallel.
  */
-export function createSubagentTool(tools: () => readonly ToolRegistration[]): ToolRegistration {
+export function createSubagentTool(
+  tools: () => readonly ToolRegistration[],
+  options: SubagentToolOptions = {},
+): ToolRegistration {
+  const nestedAllowed = () =>
+    Boolean(options.allowNested?.()) &&
+    (options.depth?.() ?? 0) < (options.maxDepth?.() ?? 1);
   return defineTool({
     name: SUBAGENT_TOOL_NAME,
     description:
       "Delegate a self-contained task to a subagent with its own context and get its report back. " +
       "Use agent=explore (default) to search and read without filling your context, for example to map a feature or " +
       "find every caller; use agent=general for a separable change. Write a complete task: the child sees none of " +
-      "this conversation. Several subagent calls in one turn run in parallel. Subagents cannot ask the user, keep " +
-      "the task list, or start subagents; their edits still need the user's approval.",
+      "this conversation. Several subagent calls in one turn run in parallel. Subagents cannot ask the user or keep " +
+      "the task list; their edits still need the user's approval. " +
+      "In Sovereign God Mode a subagent may itself delegate (depth-limited); otherwise subagents cannot start subagents.",
     parameters: obj({
       task: str({ description: "Complete instructions; the subagent sees nothing else" }),
       agent: opt(
@@ -147,10 +177,27 @@ export function createSubagentTool(tools: () => readonly ToolRegistration[]): To
           ownership: { kind: "task", taskId: api.taskId },
         });
         // The child starts as a copy of this conversation's agent: model, thinking level, extensions.
+        // Sovereign nested delegation: keep the subagent tool only when God Mode allows and depth remains.
+        const childTools = tools().filter((tool) => {
+          if (tool.name === SUBAGENT_TOOL_NAME) return nestedAllowed();
+          return profile.tools(tool.name);
+        });
         await configure(tx, created.id, {
-          tools: tools().filter((tool) => profile.tools(tool.name)),
+          tools: childTools,
           instructions: profile.instructions,
         });
+        // Sovereign role routing: point the child at its role model (model config only;
+        // tools/instructions above stay authoritative). Best-effort — inheritance is fine.
+        const roleRef = options.roleModelFor?.(agent);
+        if (roleRef) {
+          try {
+            await configure(tx, created.id, {
+              model: { provider: roleRef.providerId, modelId: roleRef.modelId },
+            });
+          } catch {
+            // Unknown provider/model: keep the inherited parent model.
+          }
+        }
         return created.id;
       }, callContext);
       const details: SubagentDetails = { conversationId: child, agent, task: args.task };

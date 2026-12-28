@@ -36,6 +36,15 @@ export async function readPluginAsset(name: string): Promise<ArrayBuffer> {
   }
 }
 
+export type PluginAssetLoader = typeof readPluginAsset;
+
+export async function readPluginTextAsset(
+  name: string,
+  loadAsset: PluginAssetLoader = readPluginAsset,
+): Promise<string> {
+  return new TextDecoder().decode(await loadAsset(name));
+}
+
 export function loadDiffViewRuntime(): Promise<AcodeDiffViewRuntime> {
   return loadRuntimeScript("diff-view.js", "diff viewer", () => window.acodeAiDiffViewRuntime);
 }

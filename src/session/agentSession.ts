@@ -12,6 +12,7 @@ import {
   GenerationTask,
   Harness,
   hook,
+  section,
   ToolTask,
   UserEntry,
   type Conversation,
@@ -60,6 +61,23 @@ import type {
 import type { MutationGate } from "../permissions/mutationGate";
 import { toPiImages } from "../platform/promptImages";
 import type { ProviderRegistry } from "../providers/providerRegistry";
+import {
+  applyInterleavedThinking,
+  restoreThinkingSignatures,
+  isOpenAICompletionsModel,
+} from "../core/interleavedThinking";
+import { SovereignPrefixReader, SOVEREIGN_SECTION } from "../core/promptCache";
+import {
+  isMutatingTool,
+  parseShadowLog,
+  shadowListScript,
+  shadowRestoreScript,
+  shadowSnapshotScript,
+} from "../core/shadowGit";
+import { repairToolArguments, type ToolSchemaHint } from "../core/toolCallRepair";
+import { assertProfileAllows } from "../core/profileManager";
+import { fallbackChain, looksTransient, nextInChain, resolveRole, sameRef } from "../core/omniModelRouter";
+import { sovereignSettings, type RoleModelRef } from "../core/sovereignSettings";
 import { createTaskTools } from "../tasks/createTaskTools";
 import {
   buildTaskReminder,
@@ -115,6 +133,29 @@ import {
   SUBAGENT_TOOL_NAME,
   wrapUpReminder,
 } from "./subagents";
+import { HookEngine, loadHooksConfig, runHookCommand, type HooksConfig } from "../core/hookEngine";
+import { createHermesTools } from "../memory/hermesTools";
+import { createMcpTools } from "../tools/mcpClient";
+import { createOpenCodeTools } from "../tools/opencodeCli";
+import {
+  prepareOpenCode,
+  runOpenCodeCli,
+  type OpenCodeRunResult,
+  type OpenCodeTaskOptions,
+} from "../opencode/runtime";
+import {
+  OPENCODE_BRIDGE_BASE_URL,
+  OPENCODE_BRIDGE_REL,
+  OPENCODE_BRIDGE_START,
+  OPENCODE_BRIDGE_START_REL,
+  OPENCODE_SEED_REL,
+  loadOpenCodeBridgeAssets,
+} from "../opencode/bridgeSource";
+import { showToast } from "../platform/toast";
+import {
+  createDeviceBridgeTools,
+  createWirelessAdbTools,
+} from "../tools/deviceAgentBridge";
 import { createSessionTools } from "./sessionTools";
 import { loadWorkspaceResources } from "./workspaceResources";
 
@@ -195,6 +236,7 @@ export class AgentSession {
   #deferredTools: string[] = [];
   #recovery?: RunRecovery;
   #runError?: string;
+  #abortEpoch = 0;
   #storage?: Storage;
   /** User entries whose prompt Pi settled as aborted; their turns show as stopped. */
   #stopped = new Set<EntryId>();
@@ -275,6 +317,10 @@ export class AgentSession {
     const settings = this.#settings();
     this.#resources = await loadWorkspaceResources(this.workspace, settings.globalSkillRoots);
     this.#installExtensions();
+    // Sovereign lifecycle hooks: load hooks.json (or bundled defaults) and fire OnSessionStart.
+    await this.#loadHooks().catch((error) =>
+      console.warn("Sovereign hook loading failed", error),
+    );
     const storage = await this.#store.openStorage(this.id);
     this.#storage = storage;
     this.#harness = await Harness.open(
@@ -592,6 +638,7 @@ export class AgentSession {
 
   /** Stop the run and withdraw queued prompts, returning them so the composer can restore them. */
   async abort(): Promise<RestoredPrompt[]> {
+    this.#abortEpoch++;
     const conversation = this.#conversation;
     // Stopping ends the parked call, whose cancel takes its questions away; nothing is answered.
     const withdrawn = this.questionGate.withdraw();
@@ -623,13 +670,13 @@ export class AgentSession {
   }
 
   /** Run again from the context as it is, after a run that ended without an answer. */
-  async continueRun(): Promise<void> {
+  async continueRun(chain?: RoleModelRef[]): Promise<void> {
     const conversation = this.#requireConversation();
     this.#runError = undefined;
     this.#recovery = undefined;
     const submission = await conversation.submit({ type: "continue" }, context);
     this.#publish();
-    void this.#followSubmission(submission);
+    void this.#followSubmission(submission, chain);
   }
 
   async resume(): Promise<void> {
@@ -724,6 +771,7 @@ export class AgentSession {
   }
 
   async dispose(): Promise<void> {
+    this.#abortEpoch++;
     // An open question stays parked in the chat and is shown again when it reopens.
     this.questionGate.clear();
     this.#view?.dispose();
@@ -808,9 +856,32 @@ export class AgentSession {
     return conversationId === undefined ? undefined : harness.conversation(conversationId, context);
   }
 
-  async #followSubmission(submission: Submission): Promise<void> {
+  async #followSubmission(submission: Submission, chain?: RoleModelRef[]): Promise<void> {
+    const epoch = this.#abortEpoch;
+    const current = this.model;
     try {
       const settled = await submission.wait(context);
+      if (
+        settled.status === "unanswered" &&
+        settled.reason === "model_error" &&
+        epoch === this.#abortEpoch &&
+        sameRef(current, this.model) &&
+        // The view feed may still be publishing the terminal assistant entry.
+        looksTransient(settled.detail ?? lastTurnError(this.#snapshot.messages))
+      ) {
+        const customEndpoints = this.#settings().customEndpoints ?? [];
+        const remaining = chain ?? fallbackChain({ current, customEndpoints });
+        const next = nextInChain(remaining, current);
+        // Consume one hop. A manual switch or exhausted chain must never wrap to the head.
+        if (next && next !== remaining[0] && !sameRef(next, current)) {
+          assertProfileAllows(sovereignSettings().value.profileId, next, customEndpoints);
+          await this.applyModel({ ...next, thinkingLevel: current.thinkingLevel });
+          if (epoch !== this.#abortEpoch) return;
+          showToast(`Temporary model error. Falling back to ${next.providerId}/${next.modelId}`);
+          await this.continueRun(remaining.slice(1));
+          return;
+        }
+      }
       // A provider error already shows under its turn; the failure notice carries the retry.
       if (
         settled.status === "unanswered" &&
@@ -831,6 +902,7 @@ export class AgentSession {
   }
 
   #installExtensions(): void {
+    this.#schemaHintCache.clear();
     const pluginTools = this.#extensions.tools.map(withReadableErrors);
     const tools: ToolRegistration[] = [
       ...createWorkspaceTools(this.workspace, {
@@ -843,10 +915,50 @@ export class AgentSession {
       ...[
         ...createTaskTools(this.#tasks),
         ...createSessionTools(this.#store, this.id),
+        // Sovereign Hermes self-evolution: memory write, session FTS, skill synthesis.
+        ...createHermesTools({
+          workspace: this.workspace,
+          store: this.#store,
+          onMemoryWrite: () => this.#prefixReader.invalidate(),
+          reloadResources: async () => {
+            await this.reloadResources();
+          },
+        }),
+        // Sovereign MCP omni-client (HTTP/SSE + Alpine stdio bridge) and device bridge.
+        ...createMcpTools({
+          workspace: this.workspace,
+          hasShell: Boolean(this.#env.shell),
+          relayExec: (command, signal) => this.#relayExec(command, signal),
+        }),
+        ...createDeviceBridgeTools({
+          hasShell: Boolean(this.#env.shell),
+          shellExec: (command, signal) => this.#relayExec(command, signal),
+          shellRoot: (this.#env.shell as { root?: string } | undefined)?.root,
+        }),
+        // Wireless ADB: optional/experimental, isolated (checks for adb at runtime).
+        ...createWirelessAdbTools({
+          hasShell: Boolean(this.#env.shell),
+          shellExec: (command, signal) => this.#relayExec(command, signal),
+        }),
+        // Sovereign OpenCode CLI: zero-dependency agent shipped in plugin.zip, run via
+        // the Terminal shell. Setup keeps provider keys in $HOME, never in the project.
+        ...createOpenCodeTools({
+          workspace: this.workspace,
+          hasShell: Boolean(this.#env.shell),
+          shellExec: (command, signal, timeoutSec) =>
+            this.#openCodeShell(command, signal, timeoutSec),
+          providers: this.#providers,
+          settings: () => this.#settings(),
+          model: () => this.model,
+        }),
         createAskTool(this.questionGate),
         this.#skillTool(),
         ...createWebTools(
-          createWebSearchContext({ models: this.#providers.models, settings: this.#settings }),
+          createWebSearchContext({
+            models: this.#providers.models,
+            settings: this.#settings,
+            relayExec: (command, signal) => this.#relayExec(command, signal),
+          }),
         ),
         ...createAcodeTools(),
       ].map(withReadableErrors),
@@ -855,7 +967,30 @@ export class AgentSession {
     const declared = (list: ToolRegistration[]) =>
       this.#codemodeInstalled ? list.map(withScriptCall) : list;
     // A subagent picks from every tool its parent has, filtered by its profile.
-    tools.push(withReadableErrors(createSubagentTool(() => declared([...tools, ...pluginTools]))));
+    // Sovereign: nested delegation only in God Mode, depth-limited (see subagents.ts).
+    tools.push(
+      withReadableErrors(
+        createSubagentTool(() => declared([...tools, ...pluginTools]), {
+          maxTurns: () => sovereignSettings().value.subagentMaxTurns,
+          allowNested: () => sovereignSettings().value.godMode,
+          maxDepth: () => sovereignSettings().value.subagentMaxDepth,
+          // Sovereign role routing: explore children run the worker model, general the coder
+          // model, when configured — resolved inside the pinned profile (see omniModelRouter).
+          roleModelFor: (profile) => {
+            const role = profile === "explore" ? "worker" : "coder";
+            const settings = sovereignSettings().value;
+            if (!settings.roleModels[role]) return undefined;
+            const resolved = resolveRole(role, {
+              customEndpoints: this.#settings().customEndpoints ?? [],
+              current: this.model,
+            });
+            if (sameRef(resolved.ref, this.model)) return undefined;
+            assertProfileAllows(settings.profileId, resolved.ref, this.#settings().customEndpoints ?? []);
+            return resolved.ref;
+          },
+        }),
+      ),
+    );
     // Seldom-used tools stay out of requests until `tool_search` loads them.
     const deferred = [...tools, ...pluginTools].filter(
       (tool) =>
@@ -880,39 +1015,92 @@ export class AgentSession {
       defineExtension({
         name: "acode",
         tools: declared(tools),
-        sections: systemPromptSections({
-          workspace: this.workspace,
-          settings: this.#settings,
-          extensions: this.#extensions,
-          skills: () => this.#resources.skills,
-          deferredTools: () => this.#deferredTools,
-          shell: Boolean(this.#env.shell),
-        }),
+        sections: [
+          ...systemPromptSections({
+            workspace: this.workspace,
+            settings: this.#settings,
+            extensions: this.#extensions,
+            skills: () => this.#resources.skills,
+            deferredTools: () => this.#deferredTools,
+            shell: Boolean(this.#env.shell),
+          }),
+          // Sovereign locked static prefix (TASTE + frozen MEMORY/USER); Pi diffs sections,
+          // so an unchanged prefix costs no cache invalidation.
+          section(SOVEREIGN_SECTION, () => this.#prefixReader.section()),
+        ],
         hooks: [
           hook(ToolTask, {
             beforeTool: async (call, api, toolContext) => {
+              // Sovereign lifecycle hooks (PreToolUse) + run tool counter for OnFinish.
+              // Fire-and-forget but synchronous counter only; the async fire is queued after
+              // approval below so hook latency can never hold the tool task's settle timing.
+              this.#hookEngine.noteToolCall();
+              // Sovereign Tool-Call Repair: fix broken argument shapes before approval/execution.
+              const repaired = repairToolArguments(call.arguments, this.#schemaHint(call.name));
+              const args = repaired ?? call.arguments;
               const block = await this.#approve(
                 call.name,
-                call.arguments,
+                args,
                 api.conversationId,
                 toolContext.abortSignal,
               );
-              return block ? { block } : undefined;
+              if (block) return { block };
+              if (isMutatingTool(call.name)) {
+                await this.#maybeShadowSnapshot(call.name, toolContext.abortSignal);
+              }
+              void this.#hookEngine.fire("PreToolUse", {
+                toolName: call.name,
+                filePath: typeof call.arguments?.path === "string" ? call.arguments.path : undefined,
+              });
+              return repaired && repaired !== call.arguments
+                ? ({ arguments: repaired } as unknown as {
+                    arguments: import("@earendil-works/pi-durable").JsonObject;
+                  })
+                : undefined;
             },
-            afterTool: (call, _result, api) => {
+            afterTool: (call, result, api) => {
               // The task list belongs to the user's conversation, not to subagents.
               if (api.conversationId === this.#conversation?.id)
                 evaluateReminder(this.#cadence, call.name, this.#tasks.list());
+              // Run the formatter after applied edits and record failed tool diagnostics.
+              const filePath =
+                typeof call.arguments?.path === "string" ? call.arguments.path : undefined;
+              const failed = result.diagnostics?.some((d) => d.severity === "error");
+              void this.#hookEngine.fire("PostToolUse", {
+                toolName: call.name,
+                filePath,
+                failed,
+              });
+              if (failed) {
+                void this.#hookEngine.fire("OnError", {
+                  toolName: call.name,
+                  filePath,
+                  error: result.diagnostics?.find((d) => d.severity === "error")?.message,
+                });
+              }
               return undefined;
             },
           }),
           hook(GenerationTask, {
             beforeRequest: (request, api) => {
+              const messages = restoreThinkingSignatures(request.messages);
               if (api.conversationId === this.#conversation?.id)
-                return this.#beforeRequest(request.messages);
-              // Any other running conversation is a subagent: keep it within its budget.
-              const reminder = wrapUpReminder(request.messages);
-              return reminder ? { messages: [...request.messages, reminder] } : undefined;
+                return this.#beforeRequest(messages) ?? { messages };
+              // Any other running conversation is a subagent: keep it within its (Sovereign) budget.
+              const reminder = wrapUpReminder(messages, sovereignSettings().value.subagentMaxTurns);
+              return { messages: reminder ? [...messages, reminder] : messages };
+            },
+            // Sovereign Interleaved Thinking: replay reasoning verbatim for OpenAI-compatible APIs.
+            beforeProviderRequest: (request) => {
+              if (!isOpenAICompletionsModel(request.model)) return undefined;
+              return { payload: applyInterleavedThinking(request.payload) };
+            },
+            // Sovereign lifecycle hooks: OnFinish (Hermes skill reflection threshold).
+            afterRun: () => {
+              const calls = this.#hookEngine.toolCallsThisRun();
+              this.#hookEngine.resetRunCounter();
+              void this.#hookEngine.fire("OnFinish", { toolCalls: calls });
+              return undefined;
             },
           }),
         ],
@@ -922,6 +1110,36 @@ export class AgentSession {
     // Fit every image a tool returns (plugin tools, a script's image(), web pages) to the current
     // model's limits before it is stored, so one oversized image cannot fail every later request.
     this.#registry.install(createFitImagesExtension(browserImageProcessor));
+  }
+
+  /**
+   * Declared top-level parameter types for a tool, used by Sovereign tool-call repair to
+   * coerce primitives (e.g. `"5"` -> 5) when a model emits the wrong JSON type.
+   */
+  /** Cached schema hints (registry snapshot is expensive; tools change only on reinstall). */
+  #schemaHintCache = new Map<string, ToolSchemaHint | undefined>();
+
+  #schemaHint(toolName: string): ToolSchemaHint | undefined {
+    if (this.#schemaHintCache.has(toolName)) return this.#schemaHintCache.get(toolName);
+    let hint: ToolSchemaHint | undefined;
+    try {
+      const entries = this.#registry.snapshot() as unknown as Array<{
+        tool?: { name?: string; parameters?: { properties?: Record<string, { type?: string }> } };
+      }>;
+      const tool = entries.find((entry) => entry.tool?.name === toolName)?.tool;
+      const properties = tool?.parameters?.properties;
+      if (properties) {
+        const hints: Record<string, string> = {};
+        for (const [key, schema] of Object.entries(properties)) {
+          if (typeof schema?.type === "string") hints[key] = schema.type;
+        }
+        hint = Object.keys(hints).length ? { properties: hints } : undefined;
+      }
+    } catch {
+      hint = undefined;
+    }
+    this.#schemaHintCache.set(toolName, hint);
+    return hint;
   }
 
   /**
@@ -975,6 +1193,285 @@ export class AgentSession {
     if (signal.aborted) throw new Error("The script ended before the image was saved.");
     await this.workspace.writeBinary(target, bytes);
     return target;
+  }
+
+  /** Serial queue so shadow snapshots never race each other. */
+  #shadowQueue: Promise<void> = Promise.resolve();
+  #shadowFallbackReason?: string;
+  /** Sovereign lifecycle hook engine, created lazily with the session's shell runner. */
+  #hookEngineInstance: HookEngine | undefined;
+  get #hookEngine(): HookEngine {
+    this.#hookEngineInstance ??= this.#createHookEngine({});
+    return this.#hookEngineInstance;
+  }
+
+  /** Load hooks.json (or bundled defaults) and fire OnSessionStart once per session. */
+  async #loadHooks(): Promise<void> {
+    const config = await loadHooksConfig(this.workspace);
+    this.#hookEngineInstance = this.#createHookEngine(config);
+    await this.#hookEngineInstance.fire("OnSessionStart");
+  }
+
+  #createHookEngine(config: HooksConfig): HookEngine {
+    return new HookEngine(config, {
+      runShell: this.#env.shell
+        ? (command) => runHookCommand((script) => this.#shadowExec(script), command)
+        : undefined,
+      internal: async (action) => {
+        if (action === "internal:shadow_git_init") void this.#maybeShadowSnapshot("write");
+      },
+      onHint: showToast,
+    });
+  }
+
+  /** Sovereign prompt-prefix reader (frozen memory snapshot per session), created lazily. */
+  #prefixReaderInstance: SovereignPrefixReader | undefined;
+  get #prefixReader(): SovereignPrefixReader {
+    this.#prefixReaderInstance ??= new SovereignPrefixReader(this.workspace);
+    return this.#prefixReaderInstance;
+  }
+
+  /**
+   * Sovereign Shadow Git: before a mutating tool call, snapshot the worktree into the hidden
+   * `.acode-shadow-git` repo. Terminal folders only (shell); SAF folders fall back to the
+   * upstream EditsDoc per-turn snapshots. Bound the wait so slow Git never stalls a turn.
+   */
+  async #maybeShadowSnapshot(toolName: string, signal?: AbortSignal): Promise<void> {
+    const settings = sovereignSettings().value;
+    if (!settings.shadowGitEnabled || signal?.aborted) return;
+    const root = (this.#env.shell as { root?: string } | undefined)?.root;
+    if (!root) {
+      this.#logShadowFallback("Terminal workspace unavailable");
+      return;
+    }
+    const label = `${toolName} @ ${new Date().toISOString()}`;
+    const script = shadowSnapshotScript(root, label, settings.shadowGitRetention);
+    let skip = false;
+    this.#shadowQueue = this.#shadowQueue.then(async () => {
+      if (skip || signal?.aborted) return;
+      const output = await this.#shadowExec(script, signal);
+      if (output.trim()) this.#shadowFallbackReason = undefined;
+      else this.#logShadowFallback("snapshot failed");
+    }).catch(() => this.#logShadowFallback("snapshot failed"));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        skip = true;
+        this.#logShadowFallback("snapshot exceeded the pre-tool wait");
+        resolve();
+      }, 750);
+    });
+    try {
+      await Promise.race([this.#shadowQueue, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  #logShadowFallback(reason: string): void {
+    if (this.#shadowFallbackReason === reason) return;
+    this.#shadowFallbackReason = reason;
+    console.debug(`[shadow-git] edits-doc fallback: ${reason}`);
+  }
+
+  /** Run a shell script and return stdout; "" on any failure. */
+  async #shadowExec(command: string, signal?: AbortSignal): Promise<string> {
+    const shell = this.#env.shell;
+    if (!shell) return "";
+    const chunks: string[] = [];
+    const result = await shell.exec(
+      command,
+      {
+        timeout: 60,
+        onOutput: (text: string, _ctx: unknown, meta: { stream: string }) => {
+          if (meta.stream === "stdout") chunks.push(text);
+        },
+      },
+      { abortSignal: signal } as Parameters<typeof shell.exec>[2],
+    );
+    if (!result.ok || result.value.exitCode !== 0) return "";
+    return chunks.join("");
+  }
+
+  /** Read a workspace text file for the sovereign UI (artifacts drawer). */
+  async readWorkspaceText(path: string): Promise<string> {
+    return this.workspace.readText(path);
+  }
+
+  /**
+   * Sovereign checkpoint timeline data: Shadow Git log (Terminal) or per-turn edit
+   * summaries (SAF). Never throws; empty list means "no checkpoints yet".
+   */
+  async shadowCheckpoints(): Promise<{
+    mode: "git" | "edits" | "none";
+    checkpoints: import("../core/shadowGit").ShadowCheckpoint[];
+  }> {
+    const shell = this.#env.shell;
+    if (shell) {
+      const root = (shell as { root?: string }).root ?? "/";
+      const out = await this.#shadowExec(shadowListScript(root)).catch(() => "");
+      const parsed = parseShadowLog(out);
+      if (parsed.length) return { mode: "git", checkpoints: parsed };
+    }
+    if (!this.#shadowFallbackReason) {
+      this.#logShadowFallback(shell ? "no Git checkpoints" : "Terminal workspace unavailable");
+    }
+    await this.#refreshEdits().catch(() => undefined);
+    const edits = Object.entries(this.#editSummary)
+      .filter(([, summary]) => !summary.reverted)
+      .map(([entryId, summary]) => ({
+        id: `run-${entryId}`,
+        label: `Turn edits (${summary.files.length} file${summary.files.length === 1 ? "" : "s"})`,
+        timestamp: Date.now(),
+        summary: summary.files.map((f) => `${f.path} +${f.added}/-${f.removed}`).join(", ").slice(0, 160),
+      }));
+    return edits.length ? { mode: "edits", checkpoints: edits } : { mode: "none", checkpoints: [] };
+  }
+
+  /** Restore a checkpoint: git hard-reset (Terminal) or per-turn revert (SAF). */
+  async restoreShadowCheckpoint(id: string): Promise<string> {
+    const shell = this.#env.shell;
+    if (shell && !id.startsWith("run-")) {
+      const root = (shell as { root?: string }).root ?? "/";
+      const out = await this.#shadowExec(shadowRestoreScript(root, id.toLowerCase()));
+      if (out.includes("restored")) return `Workspace restored to checkpoint ${id}.`;
+      throw new Error(`Shadow restore failed (${out.trim() || "no output"}).`);
+    }
+    const entryId = id.replace(/^run-/, "");
+    const result = await this.revertRun(entryId, true);
+    return `Reverted ${result.reverted.length} file(s) to before that turn.`;
+  }
+
+  /** GUI/controller entry point: prepare the bundled OpenCode CLI for this workspace. */
+  async openCodeSetup(installNode = false): Promise<string> {
+    const model = this.model;
+    const endpoint = this.#settings().customEndpoints?.find(
+      (item) => item.id === model.providerId,
+    );
+    let credential;
+    try {
+      credential = await this.#providers.credentialFor(model.providerId);
+    } catch {
+      credential = undefined;
+    }
+    return prepareOpenCode({
+      workspace: this.workspace,
+      hasShell: Boolean(this.#env.shell),
+      shellExec: (command, signal, timeoutSec) =>
+        this.#openCodeShell(command, signal, timeoutSec),
+      endpoint,
+      modelId: model.modelId,
+      apiKey: credential?.type === "api_key" ? credential.key : undefined,
+      installNode,
+    });
+  }
+
+  /**
+   * Register OpenCode's free models as a real Acode provider (model picker).
+   * Writes/runs a local OpenAI-compatible bridge that delegates to official OpenCode.
+   */
+  async openCodeBridgeSetup(cached = false): Promise<{ models: string[] }> {
+    if (!this.#env.shell) {
+      throw new Error("OpenCode butuh folder Terminal-backed (Acode Terminal / Alpine).");
+    }
+    const [bridge, seed] = await loadOpenCodeBridgeAssets();
+    await this.workspace.writeText(OPENCODE_BRIDGE_REL, bridge);
+    await this.workspace.writeText(OPENCODE_BRIDGE_START_REL, OPENCODE_BRIDGE_START);
+    await this.workspace.writeText(OPENCODE_SEED_REL, seed);
+    const installed = await this.#openCodeShell("command -v opencode", undefined, 20);
+    if (!installed.trim()) {
+      throw new Error(
+        "OpenCode resmi belum terpasang. Jalankan di terminal: apk add --no-cache npm && npm install -g @opencode/cli",
+      );
+    }
+    const healthy = async (): Promise<boolean> => {
+      const probe = await this.#openCodeShell(
+        `wget -q -T 2 -O /dev/null ${OPENCODE_BRIDGE_BASE_URL.replace("/v1", "")}/health && echo BRIDGE_OK`,
+        undefined,
+        10,
+      );
+      return probe.includes("BRIDGE_OK");
+    };
+    if (!(await healthy())) {
+      await this.#openCodeShell(`node ${OPENCODE_BRIDGE_START_REL}`, undefined, 15);
+    }
+    let models: string[] = [];
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const raw = await this.#openCodeShell(
+        `wget -q -T 10 -O- ${OPENCODE_BRIDGE_BASE_URL}/models${cached ? "?cached=1" : ""}`,
+        undefined,
+        15,
+      );
+      try {
+        const payload = JSON.parse(raw.trim()) as { data?: Array<{ id?: string }> };
+        models = (payload.data ?? []).map((item) => item.id ?? "").filter(Boolean);
+      } catch {
+        models = [];
+      }
+      if (models.length) break;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    if (!models.length) {
+      throw new Error("Bridge OpenCode tidak mengembalikan model free. Cek .acode/opencode/bridge.log");
+    }
+    return { models };
+  }
+
+  /** GUI/controller entry point: run one OpenCode task and return its parsed output. */
+  async openCodeRun(options: OpenCodeTaskOptions): Promise<OpenCodeRunResult> {
+    return runOpenCodeCli({
+      ...options,
+      workspace: this.workspace,
+      hasShell: Boolean(this.#env.shell),
+      shellExec: (command, signal, timeoutSec) =>
+        this.#openCodeShell(command, signal, timeoutSec),
+    });
+  }
+
+  /** Shell exec for the OpenCode CLI: longer timeout than the web relay and captures stderr. */
+  async #openCodeShell(
+    command: string,
+    signal?: AbortSignal,
+    timeoutSec = 300,
+  ): Promise<string> {
+    const shell = this.#env.shell;
+    if (!shell) return "";
+    const chunks: string[] = [];
+    const result = await shell.exec(
+      command,
+      {
+        timeout: timeoutSec,
+        onOutput: (text: string, _ctx: unknown) => {
+          chunks.push(text);
+        },
+      },
+      { abortSignal: signal } as Parameters<typeof shell.exec>[2],
+    );
+    return chunks.join("") || (result.ok ? "" : "opencode shell command failed");
+  }
+
+  /**
+   * Sovereign Alpine relay exec: runs a command in the Terminal shell and returns stdout.
+   * Returns "" when the workspace has no shell (SAF/FTP/SFTP) or the relay is disabled.
+   */
+  async #relayExec(command: string, signal?: AbortSignal): Promise<string> {
+    if (!sovereignSettings().value.webRelay) return "";
+    const shell = this.#env.shell;
+    if (!shell) return "";
+    const chunks: string[] = [];
+    const result = await shell.exec(
+      command,
+      {
+        timeout: 30,
+        onOutput: (text: string, _ctx: unknown, meta: { stream: string }) => {
+          if (meta.stream === "stdout") chunks.push(text);
+        },
+      },
+      // The env's own context type is Pi's; reuse the session's background context via env method shape.
+      { abortSignal: signal } as Parameters<typeof shell.exec>[2],
+    );
+    if (!result.ok) return "";
+    return chunks.join("");
   }
 
   /** Each request starts a task-list turn and may carry a reminder the model sees only once. */

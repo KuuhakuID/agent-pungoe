@@ -3,6 +3,35 @@ declare module "*.css" {
   export default content;
 }
 
+/** Sovereign bundled text assets, inlined by esbuild's text loader. */
+declare module "*.md" {
+  const content: string;
+  export default content;
+}
+
+declare module "*.sh" {
+  const content: string;
+  export default content;
+}
+
+declare module "*plain" {
+  const content: string;
+  export default content;
+}
+
+declare module "*/.acode-shadow-ignore" {
+  const content: string;
+  export default content;
+}
+
+declare module "*?raw" {
+  const content: string;
+  export default content;
+}
+
+/** Standalone zero-dependency CLI scripts are plain ESM without type declarations. */
+declare module "*.mjs";
+
 declare module "*.svg" {
   const content: string;
   export default content;

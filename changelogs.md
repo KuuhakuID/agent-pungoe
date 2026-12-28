@@ -1,3 +1,110 @@
+# 1.0.5
+
+- Added: public-egress IP check before each prompt. If the IP changed (Wi-Fi/mobile switch), the bridge restarts OpenCode service and re-forks before asking, so stale provider connections cannot hang.
+- Added: if there is no internet at all, return a clear `network` error immediately instead of waiting.
+- Changed: a single OpenCode attempt is capped at 2 minutes; a stalled attempt restarts the service and retries once.
+
+# 1.0.4
+
+- Added: OpenCode bridge **self-healing** — a failed request restarts the OpenCode service, drops the stale session mapping, forks a fresh entitled session, and retries once. This covers switching Wi-Fi/mobile data and service restarts.
+- Added: agent privilege rules in the system prompt — Alpine shell is root; Android `/data` is outside PRoot, so the agent must try the device bridge/ADB/Shizuku and finish accessible cleanup instead of stopping at “no access”.
+- Added: retry rule — a failed tool/network call must be retried through another route before handing work back.
+
+# 1.0.3
+
+- Fixed: OpenCode refuses to fork a session with **zero messages** (“Cannot fork empty session”). The bundled seed now carries a minimal test exchange (`Reply with exactly OK` / `OK`) so it can be forked on a fresh install.
+
+# 1.0.2
+
+- Fixed: the bridge now **always prefers the bundled entitled seed** as the fork source, instead of an incidental succeeded session that may not carry the entitlement.
+- Fixed: session-mapping cache is versioned; old mappings to non-fork/failed sessions are discarded, and any mapped session without a `fork` lineage or with `outcome: failed` is re-forked from the seed.
+
+# 1.0.1
+
+- Added: the OpenCode bridge auto-starts when the `opencode-acode` provider is active at boot, when it is selected, and right before sending a message — no Terminal/Panel tap needed.
+- Fixed: after a service restart the bridge re-reads the rotated password/URL from the live state `service.json`; `/health` no longer waits on service discovery.
+
+# 1.0.0
+
+- Fixed: OpenCode free models now work for **new** Acode chats. The bridge discovers an existing `outcome: succeeded` free session (the desktop session works this way), or imports the bundled entitled seed session (`.acode/opencode/seed-session.json`), then **forks an empty child session** per Acode conversation. New sessions were being rejected with `provider.free-limit`; forks inherit the entitlement.
+- The bridge waits for the prompt's own message ID instead of the automatic fork notice, so replies are read correctly.
+- Service restarts are handled automatically (desktop `OPENCODE_CLIENT`, live state `service.json`, retry on fetch failure).
+
+# 0.9.9
+
+- Fixed: `/health` and `/v1/models` return the fallback free-model list immediately instead of blocking on `opencode models`, so **Use OpenCode in Acode** no longer times out on the phone.
+
+# 0.9.8
+
+- Fixed: the bridge falls back to the known 10 free OpenCode model IDs when `opencode models` cannot run from Acode's shell PATH, so **Use OpenCode in Acode** succeeds on the phone.
+
+# 0.9.7
+
+- Changed: the bridge now uses the **OpenCode desktop connection path**: `OPENCODE_CLIENT=desktop`, the live `~/.local/state/opencode/service.json` (URL + password) instead of the CLI config, and `x-opencode-client: desktop` on service API calls.
+- Changed: the detached start script also exports `OPENCODE_CLIENT=desktop`.
+
+# 0.9.6
+
+- Fixed: the bridge now surfaces OpenCode's provider error (e.g. `provider.free-limit` 429) instead of returning an empty answer. The service API answered once, then the free quota for this network was exhausted with `retryAfterMs ≈ 66 min`.
+
+# 0.9.5
+
+- Fixed: the bridge is now launched by a detached Node process (`start-bridge.mjs` with `spawn({detached:true}).unref()`), so it survives the Acode shell finishing. This fixes the empty log and the “Bridge OpenCode tidak mengembalikan model free” error.
+
+# 0.9.4
+
+- Fixed: the OpenCode bridge now auto-starts through `start-bridge.sh` (the previous inline `nohup` did not run through Acode's shell) and logs to `.acode/opencode/bridge.log`.
+- Changed: Use OpenCode in Acode prefers `opencode/deepseek-v4.1-flash-free`, matching the working OpenCode setup.
+
+# 0.9.3
+
+- Added: **Use OpenCode in Acode** — registers OpenCode's free models as a real Acode provider (`opencode-acode`) through a local OpenAI-compatible bridge backed by the official OpenCode CLI. The models appear in Acode's normal model picker, so Devora and OpenCode can be switched in the same chat session.
+- The bridge maps each conversation to an OpenCode session (`ses_acode_<hash>`), runs `opencode run --format json --session ... --auto`, and returns the final answer (OpenCode executes its own tools in the workspace).
+
+# 0.9.2
+
+- Fixed: Open Official GUI now obtains a fresh `opencode pair` link and opens it, so the official web UI connects automatically instead of showing the pairing/password screen.
+
+# 0.9.1
+
+- Fixed: Open Official GUI now verifies the service URL and restarts a stale OpenCode service after an Acode restart before opening the WebView (prevents ERR_CONNECTION_REFUSED).
+
+# 0.9.0
+
+- Added: **Open Official GUI** in the OpenCode panel. It finds/starts the official OpenCode service (`opencode service status/start`) and opens its web UI in Acode's native fullscreen WebView, so the real OpenCode engine (and its free models) runs inside Acode on the phone.
+- Verified on-device: official `opencode` v2.6.6 (Linux ARM64 musl) runs in Alpine and `opencode run --model opencode/big-pickle` works; service at `http://127.0.0.1:<port>`.
+
+# 0.8.2
+
+- Fixed: the Zen catalog is no longer truncated at the 50-model custom-endpoint cap, so all free models (not just the first three) are registered.
+
+# 0.8.1
+
+- Added: **OpenCode Zen free provider** — the Zen Free button in the OpenCode panel registers `opencode-zen` as a real Acode provider (`https://opencode.ai/zen/v1`, public free-tier token, free models only) and selects it, so free real models also appear in Acode's normal model picker.
+- Added: custom endpoints support safe `x-*` headers (used for `x-opencode-session` / client identity); auth/host overrides are rejected.
+- Added: the bundled CLI adds OpenCode client/session headers automatically for Zen and returns a clear message when the per-network daily free quota is exhausted.
+
+# 0.8.0
+
+- Added: **OpenCode GUI panel** — a chip in the Sovereign bar opens a sheet with model picker, task prompt, max steps, bash/read-only/install-Node options, Prepare/Run/Stop, final answer, and a tool-call trace. No Terminal interaction needed.
+- Added: shared OpenCode runtime (`src/opencode/runtime.ts`) used by both the GUI and the `opencode_*` tools; runs are cancellable from the GUI.
+
+# 0.7.1
+
+- Fixed: `?raw` assets now resolve relative to the importing file; a silent fallback had shipped `.acode-shadow-ignore` bytes instead of the 32KB OpenCode CLI. Missing raw assets now fail the build, and `opencode_setup` rejects an invalid embedded CLI.
+- Fixed: OpenCode config is written as byte-exact base64 with `umask 077` and validated with `JSON.parse`; the previous heredoc left trailing bytes that broke `doctor`.
+- Fixed: `opencode --version` now prints the version instead of help.
+
+# 0.7.0
+
+- Added: bundled **OpenCode CLI** (`opencode-cli.mjs`) — zero-dependency agent for Acode Terminal/Alpine with `run`, `chat`, `models`, `doctor`, and an OpenAI-compatible `serve` mode; file/search/bash tools, sessions, read-only and bash opt-ins.
+- Added: `opencode_setup`, `opencode_cli`, and `opencode_status` tools. Setup writes the CLI into the workspace, installs Node on request, and stores the active custom-endpoint config in `$HOME/.config/opencode/opencode.json` (mode 600) so keys stay out of the project.
+- Added: **OpenCode** harness mode (terminal-first prompting) in the Sovereign bar.
+- Added: model catalog auto-sync on startup and provider selection, with a manual **Sync** chip.
+- Added: MCP HTTP+SSE transport alongside HTTP and the Alpine stdio bridge.
+- Fixed: selecting a provider no longer repeats `/models` probes right after saving an endpoint (per-provider freshness stamps).
+- Changed: bundle budget 3.00MB → 3.10MB for the embedded CLI source (still a hard regression guard).
+
 # Unreleased
 
 - Changed: Pi 1.8.0.

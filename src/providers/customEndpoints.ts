@@ -1,6 +1,7 @@
 import { createProvider, type ApiKeyAuth, type Model, type Provider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { nativeFetch } from "../platform/nativeHttp";
+import { catalogLimit } from "../core/catalogSync";
 import { sanitizeModelId } from "./customModels";
 
 /** Must stay aligned with `PROVIDERS` in providerRegistry.ts. */
@@ -29,7 +30,6 @@ export const BUILTIN_PROVIDER_IDS = [
 
 const PROVIDER_ID = /^[a-z][a-z0-9-]{0,62}$/;
 const MAX_ENDPOINTS = 20;
-const MAX_MODELS = 50;
 const FETCH_TIMEOUT_MS = 8_000;
 
 export type CustomEndpoint = {
@@ -41,6 +41,8 @@ export type CustomEndpoint = {
   vision: boolean;
   reasoning: boolean;
   localCompat: boolean;
+  /** Extra `x-*` headers (e.g. OpenCode Zen session affinity). */
+  headers?: Record<string, string>;
 };
 
 export type CustomEndpointDraft = {
@@ -52,6 +54,7 @@ export type CustomEndpointDraft = {
   vision?: boolean;
   reasoning?: boolean;
   localCompat?: boolean;
+  headers?: Record<string, string>;
 };
 
 const RESERVED_PROVIDER_IDS = new Set<string>(BUILTIN_PROVIDER_IDS);
@@ -132,12 +135,12 @@ export function allocateProviderId(
   throw new Error("Could not allocate a unique provider id.");
 }
 
-export function parseModelIdList(value: unknown): string[] {
+export function parseModelIdList(value: unknown, max = catalogLimit()): string[] {
   const raw = Array.isArray(value)
     ? value.map((item) => String(item ?? ""))
     : typeof value === "string"
-      ? value.split(/[\n,]+/)
-      : [];
+    ? value.split(/[\n,]+/)
+    : [];
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const item of raw) {
@@ -145,12 +148,12 @@ export function parseModelIdList(value: unknown): string[] {
     if (!id || seen.has(id)) continue;
     seen.add(id);
     unique.push(id);
-    if (unique.length >= MAX_MODELS) break;
+    if (unique.length >= max) break;
   }
   return unique;
 }
 
-export function parseOpenAIModelIds(payload: unknown): string[] {
+export function parseOpenAIModelIds(payload: unknown, max = catalogLimit()): string[] {
   const rows = Array.isArray(payload)
     ? payload
     : payload && typeof payload === "object"
@@ -170,7 +173,20 @@ export function parseOpenAIModelIds(payload: unknown): string[] {
       if (typeof record.model === "string") return record.model;
       return "";
     }),
+    max,
   );
+}
+
+/** Only custom `x-*` headers; never let an endpoint override auth/host. */
+export function parseCustomHeaders(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const headers: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    const name = key.trim().toLowerCase();
+    if (!/^x-[a-z0-9-]{1,60}$/.test(name) || typeof raw !== "string") continue;
+    headers[name] = raw.slice(0, 500);
+  }
+  return Object.keys(headers).length ? headers : undefined;
 }
 
 export function sanitizeCustomEndpoint(
@@ -199,6 +215,7 @@ export function sanitizeCustomEndpoint(
     vision: record.vision !== false,
     reasoning: record.reasoning !== false,
     localCompat: record.localCompat !== false,
+    headers: parseCustomHeaders(record.headers),
   };
 }
 
@@ -240,6 +257,7 @@ export function finalizeCustomEndpoint(
     vision: draft.vision !== false,
     reasoning: draft.reasoning !== false,
     localCompat: draft.localCompat !== false,
+    headers: parseCustomHeaders(draft.headers) ?? current?.headers,
   };
 }
 
@@ -260,6 +278,7 @@ export async function probeOpenAIModels(
   baseUrl: string,
   apiKey?: string,
   signal?: AbortSignal,
+  limit = catalogLimit(),
 ): Promise<string[]> {
   const url = normalizeOpenAIBaseUrl(baseUrl);
   if (!url) throw new Error("Enter a valid OpenAI-compatible base URL first.");
@@ -277,7 +296,7 @@ export async function probeOpenAIModels(
       const detail = await response.text().catch(() => "");
       throw new Error(probeError(url, response.status, detail));
     }
-    const ids = parseOpenAIModelIds(await response.json());
+    const ids = parseOpenAIModelIds(await response.json(), limit);
     if (!ids.length) throw new Error(`${url}/models returned no usable model ids.`);
     return ids;
   } catch (error) {
@@ -319,6 +338,7 @@ export function createOpenAICompatibleProvider(
     name: endpoint.name,
     baseUrl: endpoint.baseUrl,
     auth: { apiKey: customEndpointAuth(endpoint) },
+    headers: endpoint.headers,
     models: endpoint.models.map((id) => customEndpointModel(endpoint, id)),
     api: openAICompletionsApi(),
   });

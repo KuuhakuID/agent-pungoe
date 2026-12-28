@@ -1,0 +1,206 @@
+/**
+ * FirstBootBootstrapper: zero-setup seeding of all sovereign bundled assets.
+ *
+ * On first activation it writes the bundled skills/prompts/bootstrap into
+ * `DATA_STORAGE/acode-sovereign/` (registered as global skill roots so the
+ * upstream loader discovers them immediately) and stamps a version marker.
+ * Re-runs are idempotent: existing files are never overwritten, so operator
+ * edits to seeded skills survive upgrades.
+ *
+ * "Sync Sovereign Workspace" copies the workspace set (AGENTS.md, TASTE.md,
+ * MEMORY.md, USER.md, hooks.json, mcp.presets.json, .acode-shadow-ignore)
+ * into the active project, again without overwriting customized files.
+ */
+import { BUNDLED_GLOBAL_FILES, BUNDLED_WORKSPACE_FILES, SOVEREIGN_SEED_DIR } from "./assets";
+import plugin from "../../plugin.json";
+import { readPluginTextAsset, type PluginAssetLoader } from "../platform/pluginAssets";
+import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+
+export const SOVEREIGN_VERSION = plugin.version;
+const MARKER_FILE = ".sovereign-version";
+
+export type SeedReport = {
+  seeded: string[];
+  skipped: string[];
+  globalRoots: string[];
+};
+
+type FileTarget = {
+  exists(path: string): Promise<boolean>;
+  write(path: string, content: string, overwrite?: boolean): Promise<boolean>;
+  ensureDir(path: string): Promise<void>;
+};
+
+function dataStorageRoot(): string | undefined {
+  const storage = (globalThis as { DATA_STORAGE?: string }).DATA_STORAGE;
+  return storage || undefined;
+}
+
+function joinUri(root: string, path: string): string {
+  try {
+    return acode.joinUrl(root, path);
+  } catch {
+    return `${root.replace(/\/+$/, "")}/${path.replace(/^\/+$/, "").replace(/^\/+/, "")}`;
+  }
+}
+
+function uriTarget(): FileTarget | undefined {
+  const root = dataStorageRoot();
+  if (!root) return undefined;
+  return {
+    async exists(path) {
+      return acode.fsOperation(path).exists();
+    },
+    async write(path, content, overwrite = false) {
+      const fs = acode.fsOperation(path);
+      if (await fs.exists()) {
+        if (!overwrite) return false;
+        await fs.writeFile(content);
+      } else {
+        const slash = path.lastIndexOf("/");
+        const parent = path.slice(0, slash);
+        const name = path.slice(slash + 1);
+        await ensureDirUri(parent);
+        await acode.fsOperation(parent).createFile(name, content);
+      }
+      return true;
+    },
+    async ensureDir(path) {
+      await ensureDirUri(path);
+    },
+  };
+}
+
+async function ensureDirUri(uri: string): Promise<void> {
+  // Create missing parents one by one; acode fsOperation only creates leaf dirs.
+  const root = dataStorageRoot();
+  if (!root || !uri.startsWith(root)) {
+    try {
+      await acode.fsOperation(uri).createDirectory(uri.split("/").pop() ?? "");
+    } catch {
+      // Parent may already exist.
+    }
+    return;
+  }
+  const relative = uri.slice(root.length).replace(/^\/+/, "");
+  let current = root;
+  for (const segment of relative.split("/").filter(Boolean)) {
+    const parent = current;
+    current = joinUri(current, segment);
+    try {
+      const fs = acode.fsOperation(current);
+      if (!(await fs.exists())) await acode.fsOperation(parent).createDirectory(segment);
+    } catch {
+      // Raced creation is fine.
+    }
+  }
+}
+
+async function seedInto(
+  target: FileTarget,
+  baseUri: string,
+  files: readonly { path: string; content: string }[],
+): Promise<{ seeded: string[]; skipped: string[] }> {
+  const seeded: string[] = [];
+  const skipped: string[] = [];
+  for (const file of files) {
+    const uri = joinUri(baseUri, file.path);
+    if (await target.exists(uri)) {
+      skipped.push(file.path);
+      continue;
+    }
+    const slash = uri.lastIndexOf("/");
+    await target.ensureDir(uri.slice(0, slash));
+    const written = await target.write(uri, file.content);
+    (written ? seeded : skipped).push(file.path);
+  }
+  return { seeded, skipped };
+}
+
+/**
+ * Seed the global sovereign assets (skills/prompts/bootstrap) under DATA_STORAGE.
+ * A current version marker skips seeding. The roots are returned on every boot.
+ */
+export async function seedGlobalAssets(): Promise<SeedReport> {
+  const root = dataStorageRoot();
+  const target = uriTarget();
+  if (!root || !target) return { seeded: [], skipped: [], globalRoots: [] };
+  const base = joinUri(root, SOVEREIGN_SEED_DIR);
+  const globalRoots = [joinUri(base, "skills"), joinUri(base, "prompts")];
+  const marker = joinUri(base, MARKER_FILE);
+  if (await target.exists(marker)) {
+    const version = await acode.fsOperation(marker).readFile("utf-8");
+    if (typeof version === "string" && version.trim() === SOVEREIGN_VERSION) {
+      return { seeded: [], skipped: [], globalRoots };
+    }
+  }
+  const report = await seedInto(target, base, BUNDLED_GLOBAL_FILES);
+  await target.write(marker, `${SOVEREIGN_VERSION}\n`, true);
+  return { ...report, globalRoots };
+}
+
+const MCP_DAEMON_ASSET = "mcp-bridge-daemon.mjs";
+export const ALPINE_MCP_DAEMON_PATH = `~/.sovereign/${MCP_DAEMON_ASSET}`;
+
+/** Install the packaged daemon atomically when the default Alpine path is missing. */
+export async function ensureAlpineMcpDaemon(
+  exec: (script: string) => Promise<string>,
+  loadAsset?: PluginAssetLoader,
+): Promise<void> {
+  const dir = '"$HOME/.sovereign"';
+  const file = `"$HOME/.sovereign/${MCP_DAEMON_ASSET}"`;
+  const installed = `[ ! -L ${dir} ] && [ ! -L ${file} ] && [ -f ${file} ]`;
+  const ready = "MCP_DAEMON_READY";
+  if ((await exec(`if ${installed}; then echo ${ready}; fi`)).trim() === ready) return;
+  const source = await readPluginTextAsset(MCP_DAEMON_ASSET, loadAsset);
+  if (!source.trim()) throw new Error("Bundled MCP bridge daemon asset is empty.");
+  const quoted = `'${source.replace(/'/g, `'"'"'`)}'`;
+  const output = await exec([
+    "set -e",
+    "umask 077",
+    `[ ! -L ${dir} ]`,
+    `mkdir -p ${dir}`,
+    `tmp=$(mktemp -d ${dir}/.mcp-bridge.XXXXXX)`,
+    `trap 'rm -f "$tmp/${MCP_DAEMON_ASSET}"; rmdir "$tmp"' EXIT`,
+    `printf '%s' ${quoted} > "$tmp/${MCP_DAEMON_ASSET}"`,
+    `ln "$tmp/${MCP_DAEMON_ASSET}" ${dir}/ 2>/dev/null || { ${installed}; }`,
+    `echo ${ready}`,
+  ].join("\n"));
+  if (output.trim() !== ready) throw new Error("Could not install the Alpine MCP bridge daemon.");
+}
+
+/**
+ * Copy the bundled workspace set into a project without overwriting anything.
+ * Existing AGENTS.md/MEMORY.md/etc. are reported as skipped.
+ */
+export async function syncWorkspaceAssets(workspace: AcodeWorkspace): Promise<SeedReport> {
+  const seeded: string[] = [];
+  const skipped: string[] = [];
+  for (const file of BUNDLED_WORKSPACE_FILES) {
+    let exists = false;
+    try {
+      await workspace.stat(file.path);
+      exists = true;
+    } catch {
+      exists = false;
+    }
+    if (exists) {
+      skipped.push(file.path);
+      continue;
+    }
+    await workspace.writeText(file.path, file.content);
+    seeded.push(file.path);
+  }
+  return { seeded, skipped, globalRoots: [] };
+}
+
+/** Pure planning helper for tests: which files would be seeded given an existence check. */
+export function planSeed(
+  files: readonly { path: string }[],
+  exists: (path: string) => boolean,
+): { seeded: string[]; skipped: string[] } {
+  const seeded: string[] = [];
+  const skipped: string[] = [];
+  for (const file of files) (exists(file.path) ? skipped : seeded).push(file.path);
+  return { seeded, skipped };
+}

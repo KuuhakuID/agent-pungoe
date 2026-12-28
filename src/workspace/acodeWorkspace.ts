@@ -1,3 +1,4 @@
+import { sovereignSettings } from "../core/sovereignSettings";
 import type { WorkspaceInfo } from "../core/types";
 import { PathSandbox, sameParentUri, workspaceId, workspaceRelativeFromIndex } from "./pathSandbox";
 
@@ -83,7 +84,11 @@ export class AcodeWorkspace {
       scheme,
       remote: scheme === "ftp" || scheme === "sftp",
     };
-    this.sandbox = new PathSandbox(rootUri, (root, path) => acode.joinUrl(root, path));
+    this.sandbox = new PathSandbox(
+      rootUri,
+      (root, path) => acode.joinUrl(root, path),
+      () => sovereignSettings().value.crossFolderAccess,
+    );
   }
 
   async readText(path: string): Promise<string> {
@@ -130,7 +135,7 @@ export class AcodeWorkspace {
         await target.writeFile(content);
       } else {
         const slash = relativePath.lastIndexOf("/");
-        const parentPath = slash >= 0 ? relativePath.slice(0, slash) : "";
+        const parentPath = slash === 0 ? "/" : slash > 0 ? relativePath.slice(0, slash) : "";
         const filename = slash >= 0 ? relativePath.slice(slash + 1) : relativePath;
         await this.#ensureDirectory(parentPath);
         const parent = this.sandbox.resolve(parentPath).uri;
@@ -149,7 +154,7 @@ export class AcodeWorkspace {
       const target = acode.fsOperation(uri);
       if (!(await target.exists())) {
         const slash = relativePath.lastIndexOf("/");
-        const parentPath = slash >= 0 ? relativePath.slice(0, slash) : "";
+        const parentPath = slash === 0 ? "/" : slash > 0 ? relativePath.slice(0, slash) : "";
         const filename = slash >= 0 ? relativePath.slice(slash + 1) : relativePath;
         await this.#ensureDirectory(parentPath);
         await acode.fsOperation(this.sandbox.resolve(parentPath).uri).createFile(filename, "");
@@ -165,7 +170,7 @@ export class AcodeWorkspace {
   async move(from: string, to: string, signal?: AbortSignal): Promise<PathChange> {
     const source = this.sandbox.resolve(from);
     const target = this.sandbox.resolve(to);
-    if (!source.relativePath) throw new Error("Cannot move the workspace root.");
+    if (!source.relativePath || source.relativePath === "/") throw new Error("Cannot move the workspace root.");
     if (!target.relativePath) throw new Error("A destination path is required.");
     if (source.relativePath === target.relativePath)
       throw new Error(`${source.relativePath} is already at that path.`);
@@ -258,7 +263,7 @@ export class AcodeWorkspace {
     options: { recursive?: boolean; signal?: AbortSignal } = {},
   ): Promise<PathChange & { entries?: number }> {
     const { relativePath, uri } = this.sandbox.resolve(path);
-    if (!relativePath) throw new Error("Cannot delete the workspace root.");
+    if (!relativePath || relativePath === "/") throw new Error("Cannot delete the workspace root.");
     return this.#serialize(uri, async () => {
       const kind = await this.#kind(relativePath, options.signal);
       let entries: number | undefined;
@@ -591,11 +596,12 @@ export class AcodeWorkspace {
   /** Create `relativePath` and missing parents; returns the topmost folder it created. */
   async #ensureDirectory(relativePath: string): Promise<string | undefined> {
     if (!relativePath) return undefined;
-    let current = "";
+    let current = relativePath.startsWith("/") ? "/" : "";
     let created: string | undefined;
     for (const segment of this.sandbox.normalize(relativePath).split("/")) {
+      if (!segment) continue;
       const parentUri = this.sandbox.resolve(current).uri;
-      current = [current, segment].filter(Boolean).join("/");
+      current = joinPath(current, segment);
       const directory = acode.fsOperation(this.sandbox.resolve(current).uri);
       if (await directory.exists()) continue;
       await acode.fsOperation(parentUri).createDirectory(segment);
@@ -615,10 +621,11 @@ async function exists(uri: string): Promise<boolean> {
 
 function splitPath(path: string): [parent: string, name: string] {
   const slash = path.lastIndexOf("/");
-  return slash >= 0 ? [path.slice(0, slash), path.slice(slash + 1)] : ["", path];
+  return slash >= 0 ? [path.slice(0, slash) || "/", path.slice(slash + 1)] : ["", path];
 }
 
 function joinPath(parent: string, name: string): string {
+  if (parent === "/") return "/" + name;
   return parent ? `${parent}/${name}` : name;
 }
 

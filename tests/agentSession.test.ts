@@ -11,6 +11,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { AgentController } from "../src/app/agentController";
 import { ExtensionRegistry } from "../src/core/extensionRegistry";
+import { sovereignSettings, setSovereignSettingsStore } from "../src/core/sovereignSettings";
 import { DEFAULT_SETTINGS } from "../src/core/settings";
 import { MutationGate } from "../src/permissions/mutationGate";
 import { openAgentDatabase } from "../src/platform/idbFileSystem";
@@ -29,6 +30,7 @@ let databases = 0;
 afterEach(async () => {
   for (const fn of cleanups.splice(0).reverse()) await fn().catch(() => undefined);
   vi.unstubAllGlobals();
+  setSovereignSettingsStore(undefined);
 });
 
 test("only deleting the chat with the unanswered sponsor offer releases it", async () => {
@@ -52,12 +54,12 @@ test("only deleting the chat with the unanswered sponsor offer releases it", asy
   expect(controller.sponsorBudget.optInChatId).toBeUndefined();
 });
 
-function environment() {
+function environment(rootUri = "file:///workspace") {
   vi.stubGlobal("window", { editorManager: { files: [] } });
   vi.stubGlobal("acode", { require: () => undefined });
   databases += 1;
   const store = new ChatStore(openAgentDatabase(`session-test-${databases}`));
-  const faux = fauxProvider({ models: [{ id: "faux-a" }, { id: "faux-b" }] });
+  const faux = fauxProvider({ models: [{ id: "faux-a" }, { id: "faux-b" }, { id: "faux-c" }] });
   const models = createModels();
   models.setProvider(faux.provider);
   const providers = {
@@ -70,7 +72,7 @@ function environment() {
     info: {
       id: "workspace",
       name: "Project",
-      rootUri: "file:///workspace",
+      rootUri,
       scheme: "file",
       remote: false,
     },
@@ -218,6 +220,50 @@ test("the approval gate blocks a denied write without touching the workspace", a
   const result = done.messages.find((message) => message.role === "toolResult");
   expect(result?.role === "toolResult" && result.isError).toBe(true);
   expect(env.workspace.writeText).not.toHaveBeenCalled();
+});
+
+test("waits for queued Shadow Git snapshots before an approved write", async () => {
+  const env = environment("alpine://localhost/workspace");
+  const snapshots: Array<() => void> = [];
+  let hold = true;
+  vi.stubGlobal("Executor", {
+    start: async (command: string, output: (type: string, data: string) => void) => {
+      if (command.includes("rev-parse --short HEAD") && hold) {
+        snapshots.push(() => {
+          output("stdout", "abc1234");
+          output("exit", "0");
+        });
+      } else {
+        output("stdout", "__EXIT:1");
+        output("exit", "0");
+      }
+      return "terminal-test";
+    },
+    stop: async () => undefined,
+  });
+  try {
+    const { session, gate } = await env.open(env.newMeta("chat-shadow-queue"));
+    await vi.waitFor(() => expect(snapshots).toHaveLength(1));
+    env.faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("write", { path: "b.txt", content: "new" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("Written."),
+    ]);
+    await session.prompt("write b.txt");
+    await vi.waitFor(() => expect(gate.pending?.toolName).toBe("write"));
+    gate.resolve("allow");
+    expect(env.workspace.writeText).not.toHaveBeenCalled();
+    snapshots.shift()!();
+    await vi.waitFor(() => expect(snapshots).toHaveLength(1), { interval: 5 });
+    expect(env.workspace.writeText).not.toHaveBeenCalled();
+    snapshots.shift()!();
+    await settle(session, (snapshot) => idle(snapshot) && snapshot.messages.length >= 4);
+    expect(env.files["b.txt"]).toBe("new");
+  } finally {
+    hold = false;
+    for (const finish of snapshots.splice(0)) finish();
+  }
 });
 
 test("abort stops the run and returns queued prompts for the composer", async () => {
@@ -717,8 +763,13 @@ test("stopping one subagent ends just that call and the run continues", async ()
     snapshot.activities.some((item) => item.name === "subagent" && item.status === "running"),
   );
   await session.stopTool(running.activities.find((item) => item.name === "subagent")!.id);
-  const done = await settle(session, (snapshot) =>
-    snapshot.messages.some((message) => JSON.stringify(message).includes("Carried on")),
+  // The final message commits just before the run flag clears in the next publish,
+  // so readiness is "message present AND idle", not the message alone.
+  const done = await settle(
+    session,
+    (snapshot) =>
+      !snapshot.isRunning &&
+      snapshot.messages.some((message) => JSON.stringify(message).includes("Carried on")),
   );
   const result = done.messages.find((message) => message.role === "toolResult");
   expect(result?.role === "toolResult" && result.isError).toBe(true);
@@ -964,4 +1015,53 @@ test("with codemode, each tool scripts can call says how", async () => {
   expect(description("todo_write")).toContain("`tools.todo_write(args)`");
   for (const name of ["codemode", "subagent", "tool_search"])
     expect(description(name)).not.toContain("Codemode: `tools.");
+});
+
+test.each(["stop", "error"] as const)("real Pi model_error falls back once and ends on %s", async (stopReason) => {
+  const env = environment();
+  const toast = vi.fn();
+  vi.stubGlobal("acode", { require: (name: string) => name === "toast" ? toast : undefined });
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+  const primary = { providerId: env.faux.provider.id, modelId: "faux-a" };
+  const backup = { ...primary, modelId: "faux-b" };
+  sovereignSettings().update({
+    profileId: "proxy", roleModels: { worker: primary },
+    fallbackChains: { worker: [primary, { providerId: "openai", modelId: "filtered" }, backup, primary, backup] },
+  });
+  const { session } = await env.open(env.newMeta("fallback-" + stopReason));
+  const failure = fauxAssistantMessage("", { stopReason: "error", errorMessage: "HTTP 503 overloaded" });
+  env.faux.setResponses([failure, stopReason === "error" ? failure : fauxAssistantMessage("Recovered")]);
+  await session.prompt("help");
+  const result = await settle(session, (s) => idle(s) && s.messages.length === 3);
+  expect(env.faux.state.callCount).toBe(2);
+  expect(result.error).toBe(stopReason === "error" ? "HTTP 503 overloaded" : undefined);
+  expect(session.model.modelId).toBe("faux-b");
+  expect(toast).toHaveBeenCalledWith(expect.stringContaining("faux-b"));
+  expect(toast).toHaveBeenCalledTimes(1);
+});
+
+test("one run keeps its original role across two fallback hops", async () => {
+  const env = environment();
+  const toast = vi.fn();
+  vi.stubGlobal("acode", { require: (name: string) => name === "toast" ? toast : undefined });
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+  const ref = (modelId: string) => ({ providerId: env.faux.provider.id, modelId });
+  sovereignSettings().update({
+    profileId: "proxy",
+    roleModels: { worker: ref("faux-a") },
+    fallbackChains: { worker: [ref("faux-b"), ref("faux-c")], coder: [ref("faux-a")] },
+  });
+  const { session } = await env.open(env.newMeta("multi-hop"));
+  const attempted: string[] = [];
+  const step: FauxResponseStep = (_messages, _options, _state, model) => {
+    attempted.push(model.id);
+    return model.id === "faux-c" ? fauxAssistantMessage("Recovered")
+      : fauxAssistantMessage("", { stopReason: "error", errorMessage: "HTTP 429 rate limited" });
+  };
+  env.faux.setResponses([step, step, step]);
+  await session.prompt("first");
+  await settle(session, (s) => idle(s) && s.messages.length === 4);
+  expect(attempted).toEqual(["faux-a", "faux-b", "faux-c"]);
+  expect(toast).toHaveBeenCalledTimes(2);
+  expect(session.snapshot.error).toBeUndefined();
 });

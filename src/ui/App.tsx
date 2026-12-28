@@ -45,6 +45,10 @@ import { buildTurns, formatWorkDuration, turnDurationMs, type ChatTurn } from ".
 import { useChatScroll } from "./useChatScroll";
 import { AskCard } from "./AskCard";
 import { TaskSheet, TaskTray, taskStatusLine } from "./TaskTray";
+import { SovereignSettingsSheet } from "./SovereignSettingsSheet";
+import { SovereignBar } from "./SovereignBar";
+import { ArtifactDrawer, CheckpointTimeline } from "./SovereignPanels";
+import { OpenCodePanel } from "./OpenCodePanel";
 import { ChangedFiles } from "./ChangedFiles";
 import { shareFileIconStyles } from "./hostIcons";
 import { WorkingIndicator, WorkLog } from "./WorkLog";
@@ -84,6 +88,10 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
     encoding?: "text" | "base64";
   } | null>(null);
   const [tasksOpen, setTasksOpen] = useState(false);
+  const [artifactsOpen, setArtifactsOpen] = useState(false);
+  const [checkpointsOpen, setCheckpointsOpen] = useState(false);
+  const [sovereignOpen, setSovereignOpen] = useState(false);
+  const [openCodeOpen, setOpenCodeOpen] = useState(false);
   const [dismissedTray, setDismissedTray] = useState("");
   const [resuming, setResuming] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -160,6 +168,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
     turns,
     Boolean(
       settingsOpen ||
+      sovereignOpen ||
       piSettingsOpen ||
       configView ||
       chatsOpen ||
@@ -731,6 +740,14 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
           <SponsoredCard placement={sponsor.placement} budget={controller.sponsorBudget} />
         )}
         {sponsor.showOptIn && <SponsorOptIn cardRef={sponsor.optInRef} />}
+        <SovereignBar
+          controller={controller}
+          onOpenCheckpoints={() => setCheckpointsOpen(true)}
+          onOpenArtifacts={() => setArtifactsOpen(true)}
+          onOpenSettings={() => setSovereignOpen(true)}
+          onOpenOpenCode={() => setOpenCodeOpen(true)}
+          onToast={showToast}
+        />
         <Composer
           ref={composerRef}
           controller={controller}
@@ -776,6 +793,20 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
           controller={controller}
           tasks={state.tasks}
           onClose={() => setTasksOpen(false)}
+          onToast={showToast}
+        />
+      )}
+      {artifactsOpen && (
+        <ArtifactDrawer controller={controller} onClose={() => setArtifactsOpen(false)} />
+      )}
+      {sovereignOpen && <SovereignSettingsSheet onClose={() => setSovereignOpen(false)} />}
+      {openCodeOpen && (
+        <OpenCodePanel controller={controller} onClose={() => setOpenCodeOpen(false)} />
+      )}
+      {checkpointsOpen && (
+        <CheckpointTimeline
+          controller={controller}
+          onClose={() => setCheckpointsOpen(false)}
           onToast={showToast}
         />
       )}

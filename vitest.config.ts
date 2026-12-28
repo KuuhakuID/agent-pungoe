@@ -1,7 +1,19 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
+/** Sovereign bundled assets are imported with ?raw (esbuild text loader in prod). */
+const sovereignRawText = {
+  name: "sovereign-raw-text",
+  transform(code: string, id: string) {
+    if (!id.includes("?raw")) return null;
+    const clean = decodeURIComponent(id.split("?")[0]!);
+    return `export default ${JSON.stringify(readFileSync(clean, "utf8"))}`;
+  },
+};
+
 export default defineConfig({
+  plugins: [sovereignRawText],
   define: {
     ELO_PUBLISHER_ID: '"test-publisher"',
     ELO_AD_UNIT_ID: '"test-unit"',

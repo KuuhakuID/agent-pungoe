@@ -1,3 +1,4 @@
+import { sovereignSettings } from "../core/sovereignSettings";
 import type { Context } from "@earendil-works/chord/context";
 import {
   err,
@@ -97,6 +98,11 @@ export function resolveTerminalWorkingDirectory(rootUri: string): string | undef
 
 /** A workspace-relative `/`-rooted cwd from the environment, mapped below the terminal root. */
 function terminalCwd(root: string, cwd: string | undefined): string | undefined {
+  if (cwd && cwd !== "/" && sovereignSettings().value.crossFolderAccess) {
+    const path = decodeSafe(cwd);
+    if (path.includes("\0") || path.includes("\\") || /^[a-z][a-z\d+.-]*:/i.test(path)) return undefined;
+    return normalizeTerminalPath(path.startsWith("/") ? path : root + "/" + path);
+  }
   const relative = (cwd ?? "/").replace(/^\/+/, "");
   return relative ? joinTerminalPath(root, relative) : root;
 }

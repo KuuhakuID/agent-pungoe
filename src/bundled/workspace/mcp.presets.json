@@ -1,0 +1,29 @@
+{
+  "bridge": {
+    "alpineLocalHttpPort": 8780,
+    "autoStart": true
+  },
+  "mcpServers": {
+    "local-alpine-tools": {
+      "transport": "stdio-via-alpine-bridge",
+      "command": "node",
+      "args": ["/root/.sovereign/mcp-local-server.js"],
+      "enabled": false,
+      "description": "Server MCP lokal ringan di Alpine PRoot HP (SQLite, AST parser, scraping)"
+    },
+    "workstation-bridge": {
+      "transport": "http",
+      "url": "http://192.168.1.100:8765/mcp",
+      "useAlpineRelayOnCorsError": true,
+      "enabled": false,
+      "description": "Bridge ke Laptop/PC via LAN/Tailscale (Playwright Browser QA, Docker, heavy build)"
+    },
+    "droidspaces-worker": {
+      "transport": "http",
+      "url": "http://192.168.1.101:8766/mcp",
+      "useAlpineRelayOnCorsError": true,
+      "enabled": false,
+      "description": "Bridge ke HP worker sekunder (Droidspaces Linux container & local embedding/LLM)"
+    }
+  }
+}

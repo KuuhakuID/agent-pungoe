@@ -2,6 +2,103 @@
 
 <p align="center"><img src="https://raw.githubusercontent.com/Acode-Foundation/acode-ai-agent/main/assets/banner.png" alt="Acode AI Agent: a coding agent in an Acode tab" width="100%"></p>
 
+---
+
+## Acode Omni-Harness Sovereign (`acode.sovereign.agent`)
+
+Hard-fork dari plugin di bawah ini (`acode.ai.agent`) yang bisa dipasang **berdampingan** dengannya. Semua fitur tambahan adalah lapisan di atas primitif upstream (Pi durable harness, MutationGate, EditsDoc, nativeFetch) — perilaku default upstream tidak berubah kecuali Sovereign diaktifkan. Bundle budget fork: 3.10MB (guard di `esbuild.config.mjs`).
+
+### Yang ditambahkan
+
+- **Sovereign God Mode** (toggle Crown di bar atas composer, default OFF): approval prompt dimatikan total termasuk tap destruktif `acode_ui`; cross-folder flag tersedia.
+- **Subagent**: budget turn configurable (default 200, `0` = unlimited; upstream 30) + delegasi rekursif depth ≤4 hanya saat God Mode; role routing (explore→worker, general→coder).
+- **LAN unlock + Alpine relay**: `fetch_content` bisa menjangkau localhost/LAN privat (metadata endpoints tetap diblokir); kegagalan WebView otomatis di-relay via `curl` di Terminal.
+- **Shadow Git checkpoints**: snapshot `.acode-shadow-git` sebelum turn mutasi (Terminal), rollback 1-tap dari timeline; folder SAF fallback ke snapshot edit per-turn.
+- **Interleaved thinking**: `reasoning_content` di-replay verbatim untuk API OpenAI-compatible (DeepSeek-style), termasuk split `<think>` model lokal.
+- **Tool-call repair**: JSON rusak (trailing comma, kurung belum tutup, XML/Hermes `<tool_call>`, koersi tipe) diperbaiki sebelum eksekusi.
+- **Prompt cache lock**: prefix statis (mode + TASTE + MEMORY/USER beku per sesi) sebagai section Pi tersendiri — memori berubah di sesi berjalan tanpa memecah KV-cache.
+- **Router & profil**: role models (architect/coder/worker/vision), fallback chain 429/5xx/timeout, multi-key pools; isolasi tegas **Official / Proxy / Local** — kredensial resmi tidak pernah lewat proxy pihak ketiga.
+- **Hermes self-evolution**: `memory_add/replace/remove` (budgeted, atomik), `session_search` FTS, `skill_create/update/curate`, `sovereign_sync_workspace`.
+- **Lifecycle hooks**: `hooks.json` (OnSessionStart/PreToolUse/PostToolUse/OnError/OnFinish) dengan aksi internal + shell Alpine.
+- **MCP omni-client**: HTTP/LAN langsung + **SSE** (HTTP+SSE legacy transport, satu stream per server) + **Alpine bridge daemon** (`dist/mcp-bridge-daemon.mjs` → `127.0.0.1:8780`) untuk server stdio; tools `mcp_list_tools`/`mcp_call` (deferred).
+- **OpenCode CLI + GUI untuk HP**: `opencode-cli.mjs` zero-dependency (Node 18+) ikut `plugin.zip`, dengan agent loop + tool baca/tulis/edit/list/grep/bash, session, `models`, `doctor`, dan `serve` (endpoint OpenAI-compatible lokal). **Panel GUI** di Sovereign bar menyediakan model picker, prompt, Prepare/Run/Stop, dan tool trace tanpa Terminal. Tool `opencode_setup`/`opencode_cli`/`opencode_status` tetap tersedia; key disimpan di `$HOME/.config/opencode/opencode.json` (mode 600), bukan di project.
+- **Auto-sync katalog model**: saat plugin dibuka dan saat provider dipilih, model yang baru dipublikasikan di `GET /v1/models` provider aktif otomatis digabung ke daftar (model lama/ketikan operator tidak pernah dihapus). Throttle default 6 jam, bisa dipaksa dengan chip **Sync** di Sovereign bar. Untuk provider bawaan, remote catalog Pi ikut direfresh.
+- **Device bridge**: `device_daemon` (start/stop/logs/health daemon Alpine), `device_webhook`, dan **`device_adb`** Wireless ADB opsional/eksperimental (terisolasi; absennya `adb` sekali pun tidak memblokir startup).
+- **Sovereign UI**: bar mode (Antigravity/Codex/OpenCode/Hermes/God) + profil + LAN + model; **Artifact drawer** (`task.md`, `implementation_plan.md`, `walkthrough.md`); **Checkpoint timeline**.
+- **Zero-setup bundled** (`src/bundled/`): AGENTS.md konstitusi, TASTE/MEMORY/USER, hooks.json, mcp.presets.json, `.acode-shadow-ignore`, 8 skills, 6 prompt (`/plan /god /audit /craft-skill /device /rollback`), `setup-sovereign-env.sh`. FirstBoot seed ke `DATA_STORAGE/acode-sovereign/` (idempotent, tidak menimpa kustomisasi) dan mendaftarkannya sebagai global skill roots.
+
+### Konfigurasi profil & model
+
+1. Buka **Sovereign bar** → chip **Profile** untuk beralih Official/Proxy/Local. Router menolak model di luar profil aktif.
+2. **Provider access** (upstream): API key / sign-in per provider; custom endpoint untuk gateway (Proxy) atau server LAN lokal (Local — pakai IP LAN mesin, bukan `localhost`).
+3. **Role models** diatur di settings Sovereign (`roleModels`, `fallbackChains`, `keyPools` di localStorage `acode.sovereign.settings.v1`); subagent mewarisi sesuai role.
+4. Nyalakan **LAN** di bar Sovereign bila perlu `fetch_content` ke host privat.
+
+### Alpine MCP bridge
+
+```bash
+# di Acode Terminal
+sh ~/.sovereign/setup-sovereign-env.sh        # dari seed FirstBoot, atau salin dari plugin.zip
+nohup node ~/.sovereign/mcp-bridge-daemon.mjs > ~/.sovereign/daemons/mcp-bridge.log 2>&1 &
+curl http://127.0.0.1:8780/healthz
+```
+
+Lalu panggil `mcp_list_tools` dari chat. Server stdio hanya jalan di folder Terminal-backed; folder SAF tetap bisa memakai server HTTP/LAN.
+
+### OpenCode CLI (Android/Alpine)
+
+OpenCode tidak punya versi HP. Fork ini membawa **`opencode-cli.mjs`** — CLI zero-dependency (Node 18+) yang terinspirasi OpenCode dan bisa jalan di Acode Terminal/Alpine. Ini implementasi mandiri, bukan kode upstream OpenCode.
+
+**GUI (tanpa Terminal):** tap chip **OpenCode** di Sovereign bar → panel berisi model picker, prompt, max steps, opsi Bash/Read-only/Install Node, tombol **Prepare/Run/Stop**, hasil akhir, dan daftar tool call. Prepare menulis CLI + config provider aktif ke `$HOME/.config/opencode/opencode.json` (mode 600 — key tidak masuk project).
+
+**OpenCode Zen (model gratis asli):** tombol **Zen Free** di panel mendaftarkan `opencode-zen` sebagai provider Acode (`https://opencode.ai/zen/v1`) berisi model gratis dari katalog Zen — masuk ke model picker Acode biasa maupun panel OpenCode. Token free-tier memakai `public`; kuota gratis dibatasi **per jaringan per hari**, jadi jika muncul 429 tunggu reset harian, ganti jaringan, atau pakai OpenCode Go/API key sendiri.
+
+**Tool agent:** minta `opencode_setup` (tambahkan `installNode: true` bila Node belum ada), lalu `opencode_cli {command:"run", prompt:"..."}`.
+
+**Terminal (opsional):**
+
+```bash
+node .acode/opencode/opencode-cli.mjs run "fix the failing tests" --max-steps 10
+node .acode/opencode/opencode-cli.mjs models
+node .acode/opencode/opencode-cli.mjs doctor
+node .acode/opencode/opencode-cli.mjs serve --port 4096
+```
+
+`serve` membuka endpoint OpenAI-compatible lokal (`http://127.0.0.1:4096/v1`) yang bisa dipakai sebagai provider di Acode. Tool bawaan: `read`, `write`, `edit`, `list`, `grep`, dan `bash` (opt-in dengan `--allow-bash`/`--yolo`; `--read-only` mematikan mutasi). Semua path file dijail ke workspace.
+
+Config manual (mis. untuk gateway Devora):
+
+```json
+{
+  "baseUrl": "https://api.devora.my.id/v1",
+  "apiKey": "sk-...",
+  "model": "devora-02/deepseek/deepseek-v4.1-flash-1017"
+}
+```
+
+Simpan di `.acode/opencode/config.json` (per project) atau `~/.config/opencode/opencode.json` (global). Environment `OPENCODE_BASE_URL`/`OPENCODE_API_KEY`/`OPENCODE_MODEL` juga didukung.
+
+### Install dari plugin.zip
+
+Di laptop: `npm install && npm run build` → `plugin.zip`. Di HP: **Settings → Plugins → + → REMOTE** → `http://<IP-laptop>:3000/plugin.zip` (mode `--serve`: `npm run dev`), atau salin `plugin.zip` ke HP dan install dari file. Plugin resmi boleh tetap terpasang — id berbeda (`acode.sovereign.agent`).
+
+### File kunci fork
+
+| File | Peran |
+|---|---|
+| `src/core/sovereignSettings.ts` | Settings Sovereign terpisah dari skema upstream |
+| `src/core/shadowGit.ts`, `promptCache.ts`, `interleavedThinking.ts`, `toolCallRepair.ts` | Snapshot, prefix cache, reasoning replay, repair |
+| `src/core/omniModelRouter.ts`, `profileManager.ts` | Role routing, isolasi profil |
+| `src/core/hookEngine.ts` | Runner `hooks.json` |
+| `src/memory/*` | Hermes memory/FTS/skills + tools |
+| `src/tools/mcpClient.ts`, `deviceAgentBridge.ts`, `web/extract.ts` (relay) | MCP, device, Alpine HTTP relay |
+| `src/bundled/*` | Semua asset zero-setup (di-inline) + FirstBoot |
+| `src/ui/SovereignBar.tsx`, `SovereignPanels.tsx` | Bar mode/God + drawer/timeline |
+
+---
+
+<p align="center"><img src="https://raw.githubusercontent.com/Acode-Foundation/acode-ai-agent/main/assets/banner.png" alt="Acode AI Agent: a coding agent in an Acode tab" width="100%"></p>
+
 A coding agent for [Acode](https://acode.app). It opens as an editor tab, reads and edits your project, searches the web, and runs shell commands on Terminal-backed folders. You connect your own model provider.
 
 The agent core comes from [Pi](https://github.com/earendil-works/pi) (`@earendil-works/pi-durable` and `@earendil-works/pi-ai` 1.8.0): providers, durable sessions, compaction, queues, retries, and the `read`, `write`, `edit` and `bash` tools. This plugin adds the Acode side: the editor UI, the workspace sandbox, approvals, and everything needed to run in an Android WebView without Node.

@@ -1,9 +1,9 @@
 {
   "$schema": "https://acode.app/schema/plugin/v0.1.0.json",
-  "id": "acode.ai.agent",
-  "name": "Acode AI Agent",
+  "id": "acode.sovereign.agent",
+  "name": "Acode Sovereign Agent",
   "main": "main.js",
-  "version": "0.6.1",
+  "version": "1.0.5",
   "readme": "readme.md",
   "changelogs": "changelogs.md",
   "repository": "https://github.com/Acode-Foundation/acode-ai-agent",

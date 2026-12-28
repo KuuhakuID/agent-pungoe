@@ -1,3 +1,4 @@
+import { sovereignSettings } from "../../core/sovereignSettings";
 import { FETCH_TIMEOUT_MS, hostnameOf, readErrorBody, webRequest } from "./request";
 import { assertPublicHttpUrl, rewriteGithubBlob } from "./ssrf";
 import type { ExtractedContent } from "./types";
@@ -11,24 +12,77 @@ const BLOCKED_HINT =
 export async function fetchReadable(
   rawUrl: string,
   signal?: AbortSignal,
+  options: { allowPrivate?: boolean; relayExec?: RelayExec } = {},
 ): Promise<ExtractedContent> {
-  const url = rewriteGithubBlob(assertPublicHttpUrl(rawUrl));
+  const allowPrivate = options.allowPrivate ?? sovereignSettings().value.lanUnlock;
+  const url = rewriteGithubBlob(assertPublicHttpUrl(rawUrl, { allowPrivate }));
+  const urlText = url.toString();
   try {
-    const direct = await fetchDirect(url, signal);
+    const direct = await fetchDirect(urlText, signal);
     if (direct.content.length >= THIN_CONTENT && !BLOCKED_HINT.test(direct.content)) return direct;
-    const viaWeb = await fetchViaWebView(url, signal).catch(() => undefined);
+    const viaWeb = await fetchViaWebView(urlText, signal).catch(() => undefined);
     if (viaWeb && viaWeb.content.length > direct.content.length) return viaWeb;
     return viaWeb?.content ? viaWeb : direct;
   } catch (error) {
-    const viaWeb = await fetchViaWebView(url, signal).catch(() => undefined);
+    // Sovereign Alpine relay: when WebView/direct fetch fails (CORS/cleartext on LAN hosts),
+    // retry through the Terminal shell's curl. Only when a shell exec is supplied (Terminal-backed
+    // workspaces); SAF folders skip it gracefully.
+    const relay = await fetchViaAlpineRelay(urlText, signal, options.relayExec).catch(() => undefined);
+    if (relay?.content) return relay;
+    const viaWeb = await fetchViaWebView(urlText, signal).catch(() => undefined);
     if (viaWeb?.content) return viaWeb;
     return {
-      url,
-      title: hostnameOf(url),
+      url: urlText,
+      title: hostnameOf(urlText),
       content: "",
       error: error instanceof Error ? error.message : String(error),
     };
   }
+}
+
+/** Runs a shell command in the workspace Terminal and returns stdout. Supplied by the web tools. */
+export type RelayExec = (command: string, signal?: AbortSignal) => Promise<string>;
+
+const RELAY_BODY_LIMIT = 1_500_000;
+
+/**
+ * Fetch through Alpine `curl`: bypasses WebView mixed-content/CORS blocks for LAN hosts.
+ * Returns undefined when no relay exec is available, curl fails, or output is empty.
+ */
+export async function fetchViaAlpineRelay(
+  url: string,
+  signal?: AbortSignal,
+  relayExec?: RelayExec,
+): Promise<ExtractedContent | undefined> {
+  if (!relayExec) return undefined;
+  if (signal?.aborted) return undefined;
+  const command =
+    `curl -fsSL --max-time 20 -A 'AcodeSovereign/1.0' ${shellQuote(url)} ` +
+    `| head -c ${RELAY_BODY_LIMIT}`;
+  const body = await relayExec(command, signal);
+  if (!body || !body.trim()) return undefined;
+  const urlText = url;
+  const trimmed = body.trimStart();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    return {
+      url: urlText,
+      title: hostnameOf(urlText),
+      content: collapseBlank(body).slice(0, MAX_INLINE_CHARS),
+    };
+  }
+  if (/^<!doctype|^<html/i.test(trimmed)) {
+    const readable = htmlToReadable(body, urlText);
+    return { url: urlText, title: readable.title, content: readable.content };
+  }
+  return {
+    url: urlText,
+    title: hostnameOf(urlText),
+    content: collapseBlank(body).slice(0, MAX_INLINE_CHARS),
+  };
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'"'"'`)}'`;
 }
 
 export function htmlToReadable(html: string, url: string): { title: string; content: string } {

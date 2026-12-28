@@ -1,0 +1,30 @@
+{
+  "OnSessionStart": [
+    {
+      "name": "ensure-shadow-git",
+      "action": "internal:shadow_git_init",
+      "silent": true
+    }
+  ],
+  "PostToolUse": [
+    {
+      "name": "auto-format-edited-files",
+      "matcher": "edit|write",
+      "command": "./node_modules/.bin/prettier --write -- {{file_path}}",
+      "condition": "project_has_prettier"
+    }
+  ],
+  "OnError": [
+    {
+      "name": "log-failure-pattern",
+      "action": "internal:record_error_trace"
+    }
+  ],
+  "OnFinish": [
+    {
+      "name": "hermes-skill-reflection",
+      "action": "internal:evaluate_skill_extraction",
+      "threshold_tool_calls": 6
+    }
+  ]
+}

@@ -1,4 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { sovereignSettings, setSovereignSettingsStore } from "../src/core/sovereignSettings";
 import { MutationGate } from "../src/permissions/mutationGate.ts";
 import { createWorkspaceTools, DEFAULT_BASH_TIMEOUT_SECONDS } from "../src/tools/createTools.ts";
 import { resolveTerminalWorkingDirectory } from "../src/tools/terminalShell.ts";
@@ -7,6 +9,7 @@ import type { AcodeWorkspace } from "../src/workspace/acodeWorkspace.ts";
 import { runTool } from "./toolHarness.ts";
 
 afterEach(() => {
+  setSovereignSettingsStore(undefined);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -137,6 +140,7 @@ test("stops timed-out commands", async () => {
   await rejected;
   expect(executor.stopped).toContain("process-timeout");
   expect(executor.stoppedService).toBe(1);
+  setSovereignSettingsStore(undefined);
   vi.useRealTimers();
 });
 
@@ -263,4 +267,24 @@ test("queues approvals instead of denying a second request, and a session grant 
   expect(await second).toEqual({});
   expect(gate.pending).toBeUndefined();
   gate.dispose();
+});
+
+test("terminal cwd uses absolute and sibling paths only with explicit cross-folder access", async () => {
+  const commands: string[] = [];
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+  vi.stubGlobal("Executor", fakeExecutor((command, onData) => {
+    commands.push(command);
+    onData("exit", "0");
+  }));
+  const env = new WorkspaceExecutionEnv(workspace("alpine://localhost/projects/demo"));
+  const run = (cwd: string) => env.exec("pwd", { cwd }, BACKGROUND_CONTEXT);
+  expect((await run("../other")).ok).toBe(false);
+  await run("/tmp");
+  sovereignSettings().update({ crossFolderAccess: true });
+  await run("../other");
+  await run("/tmp");
+  expect(commands[0]).toContain("/projects/demo/tmp");
+  expect(commands[1]).toContain("/projects/other");
+  expect(commands[2]).toContain("/tmp");
+  expect(commands[2]).not.toContain("/projects/demo");
 });

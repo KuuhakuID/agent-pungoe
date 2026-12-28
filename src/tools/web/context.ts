@@ -6,12 +6,14 @@ import type { WebAuth, WebSearchContext } from "./types";
 export function createWebSearchContext(options: {
   models: Models;
   settings: () => AgentSettings;
+  relayExec?: WebSearchContext["relayExec"];
 }): WebSearchContext {
   return {
     currentProviderId: () => options.settings().providerId,
     currentModelId: () => options.settings().modelId,
     resolveAuth: async (providerId, preferredModelId) =>
       resolveAuth(options.models, providerId, preferredModelId),
+    relayExec: options.relayExec,
   };
 }
 

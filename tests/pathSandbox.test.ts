@@ -1,3 +1,5 @@
+import { WorkspaceExecutionEnv } from "../src/tools/workspaceEnv";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { expect, test } from "vitest";
 import {
   PathSandbox,
@@ -377,4 +379,21 @@ test("maps Termux SAF whether the folder was opened as a tree or as tree::docId"
   expect(
     asTree.relative(`${tree}::/data/data/com.termux/files/home/other/src/main.ts`),
   ).toBeUndefined();
+});
+
+test("cross-folder access is live, preserves absolute paths through Pi, and still rejects schemes", async () => {
+  let enabled = false;
+  const sandbox = new PathSandbox("file:///projects/app", join, () => enabled);
+  const env = new WorkspaceExecutionEnv({ sandbox } as never, null);
+  expect(() => sandbox.normalize("../other")).toThrow();
+  enabled = true;
+  expect(sandbox.resolve("../other/file").uri).toBe("file:///projects/other/file");
+  expect(sandbox.resolve("/tmp/output").uri).toBe("file:///tmp/output");
+  expect(await env.absolutePath("src/a", BACKGROUND_CONTEXT)).toMatchObject({ value: "/projects/app/src/a" });
+  expect(await env.absolutePath("/tmp/a", BACKGROUND_CONTEXT)).toMatchObject({ value: "/tmp/a" });
+  expect(await env.absolutePath("../a", BACKGROUND_CONTEXT)).toMatchObject({ value: "/projects/a" });
+  expect(() => sandbox.resolve("https://example.test/x")).toThrow();
+  expect(() => sandbox.resolve("/tmp/%00")).toThrow();
+  enabled = false;
+  expect(() => sandbox.resolve("/tmp/output")).toThrow();
 });

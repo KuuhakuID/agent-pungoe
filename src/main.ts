@@ -2,6 +2,7 @@ import "./platform/polyfills";
 import plugin from "../plugin.json";
 import { buildComposerRequest, type ActionSubject, type ComposerRequest } from "./app/agentActions";
 import { AgentController } from "./app/agentController";
+import { seedGlobalAssets } from "./bundled/FirstBootBootstrapper";
 import { Mailbox } from "./core/events";
 import { getCodeHighlight } from "./platform/codeHighlight";
 import {
@@ -78,6 +79,16 @@ class AcodeAiAgentPlugin {
     });
 
     try {
+      const seed = await seedGlobalAssets().catch((error: unknown) => {
+        console.warn("Sovereign asset seeding failed", error);
+        return undefined;
+      });
+      if (seed?.globalRoots.length) {
+        const current = controller.settings.value.globalSkillRoots ?? [];
+        const merged = [...new Set([...current, ...seed.globalRoots])];
+        if (merged.length !== current.length)
+          controller.settings.update({ globalSkillRoots: merged });
+      }
       await controller.initialize();
     } catch (error) {
       console.error("AI agent initialization failed", error);

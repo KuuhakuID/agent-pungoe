@@ -78,4 +78,6 @@ export type WebSearchContext = {
   currentProviderId: () => string;
   currentModelId: () => string | undefined;
   resolveAuth: (providerId: string, preferredModelId?: string) => Promise<WebAuth | undefined>;
+  /** Sovereign Alpine relay: runs a shell command in the Terminal workspace, when one exists. */
+  relayExec?: (command: string, signal?: AbortSignal) => Promise<string>;
 };

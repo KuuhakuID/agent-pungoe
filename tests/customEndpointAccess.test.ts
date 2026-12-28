@@ -5,6 +5,8 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AgentController } from "../src/app/agentController";
 import { finalizeCustomEndpoint } from "../src/providers/customEndpoints";
+import { sovereignSettings, setSovereignSettingsStore } from "../src/core/sovereignSettings";
+import { OPENCODE_BRIDGE_BASE_URL, OPENCODE_BRIDGE_PROVIDER_ID } from "../src/opencode/bridgeSource";
 import { App } from "../src/ui/App";
 import { showToast } from "../src/platform/toast";
 
@@ -48,6 +50,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => render(null, root));
   root.remove();
+  setSovereignSettingsStore(undefined);
   await controller.dispose();
   localStorage.clear();
   vi.unstubAllGlobals();
@@ -248,4 +251,41 @@ test("an explicitly supplied key named none is used by probes and stored unchang
     "Bearer none",
   ]);
   expect(await controller.credentials.read(endpoint.id)).toMatchObject({ key: "none" });
+});
+
+test("gear edits role chains, numeric limits and toggles while saved pool keys stay out of the DOM", async () => {
+  sovereignSettings().update({ keyPools: { worker: ["mock"] } });
+  await act(() => render(h(App, { controller, isTabActive: () => true }), root));
+  await act(() => root.querySelector<HTMLButtonElement>('[aria-label="Sovereign settings"]')!.click());
+  const form = root.querySelector<HTMLFormElement>("form.sovereign-settings")!;
+  const input = (name: string) => form.querySelector<HTMLInputElement>('[name="' + name + '"]')!;
+  expect(form.querySelectorAll('input[type="checkbox"]')).toHaveLength(6);
+  expect(input("pool0").type).toBe("password");
+  expect(input("pool0").value.length).toBe(0);
+  input("crossFolderAccess").checked = true;
+  input("subagentMaxTurns").value = "0";
+  input("catalogMaxModels").value = "200";
+  input("worker").value = "worker/family/model";
+  input("coder-chain").value = "openai/one, worker/family/two";
+  await act(() => form.requestSubmit());
+  const settings = sovereignSettings().value;
+  expect(settings.crossFolderAccess).toBe(true);
+  expect(settings.subagentMaxTurns).toBe(0);
+  expect(settings.catalogMaxModels).toBe(200);
+  expect(settings.roleModels.worker?.modelId).toBe("family/model");
+  expect(settings.fallbackChains.coder?.map((ref) => ref.modelId)).toEqual(["one", "family/two"]);
+  expect(settings.keyPools.worker?.length).toBe(1);
+});
+
+test("automatic bridge refresh adds free models to the normal picker under the official profile", async () => {
+  const id = OPENCODE_BRIDGE_PROVIDER_ID;
+  controller.settings.update({ customEndpoints: [{ ...endpoint, id, baseUrl: OPENCODE_BRIDGE_BASE_URL, fetchModels: true }] });
+  controller.providers.syncCustomEndpoints();
+  vi.stubGlobal("fetch", async () => Response.json({ data: [{ id: "opencode/new-free" }] }));
+  const result = await controller.syncModelCatalogs({ providerId: id });
+  expect(result.providers[0]?.added).toEqual(["opencode/new-free"]);
+  expect(controller.providers.models.getModels(id).some((model) => model.id === "opencode/new-free")).toBe(true);
+  await controller.selectProvider(id);
+  controller.selectModel("opencode/new-free");
+  expect(controller.settings.value.modelId).toBe("opencode/new-free");
 });

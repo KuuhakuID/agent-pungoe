@@ -42,6 +42,21 @@ import {
   type CustomEndpoint,
   type CustomEndpointDraft,
 } from "../providers/customEndpoints";
+import {
+  isCatalogStale,
+  mergeDiscoveredModels,
+  readLastCatalogSync,
+  readProviderCatalogSync,
+  writeLastCatalogSync,
+  writeProviderCatalogSync,
+} from "../core/catalogSync";
+import { sovereignSettings } from "../core/sovereignSettings";
+import type { OpenCodeRunResult, OpenCodeTaskOptions } from "../opencode/runtime";
+import {
+  OPENCODE_BRIDGE_BASE_URL,
+  OPENCODE_BRIDGE_NAME,
+  OPENCODE_BRIDGE_PROVIDER_ID,
+} from "../opencode/bridgeSource";
 import { sanitizeModelId } from "../providers/customModels";
 import { clampThinkingLevel } from "../providers/thinkingLevels";
 import { AcodeWorkspace } from "../workspace/acodeWorkspace";
@@ -65,6 +80,7 @@ export class AgentController {
   #workspaceSelection: Promise<void> = Promise.resolve();
   #chatSelection: Promise<void> = Promise.resolve();
   #authAbort?: AbortController;
+  #openCodeAbort?: AbortController;
   #authTabAbort?: AbortController;
   #startup?: Promise<void>;
   #authPrompt?: { resolve(value: string): void; reject(error: Error): void };
@@ -216,6 +232,14 @@ export class AgentController {
     }
     const { providerId, modelId } = this.#model();
     void this.#refreshProviderModel(providerId, modelId);
+    if (providerId === OPENCODE_BRIDGE_PROVIDER_ID) {
+      void this.#activeSession()?.openCodeBridgeSetup(true).catch(() => undefined);
+    }
+    // Sovereign: pull newly published models from the active providers right after boot,
+    // in the background so startup is never blocked by a slow catalog endpoint.
+    void this.syncModelCatalogs().catch((error) =>
+      console.warn("Sovereign catalog auto-sync failed", error),
+    );
   }
 
   async send(
@@ -236,6 +260,11 @@ export class AgentController {
       throw new Error("Images are blocked in Pi settings.");
     if (!prompt && !attached.length) return;
     const { providerId } = session.model;
+    if (providerId === OPENCODE_BRIDGE_PROVIDER_ID) {
+      await session.openCodeBridgeSetup(true).catch((error) => {
+        console.warn("Sovereign OpenCode bridge auto-start failed", error);
+      });
+    }
     if (!(await this.providers.models.checkAuth(providerId)))
       throw new Error(`Add a ${providerId} credential before sending a message.`);
     try {
@@ -431,6 +460,94 @@ export class AgentController {
     return session.revertRun(entryId, force);
   }
 
+  /** Sovereign UI: read a workspace text file (artifacts drawer). */
+  async readWorkspaceText(path: string): Promise<string> {
+    const session = this.#activeSession();
+    if (!session) throw new Error("Open a session first.");
+    return session.readWorkspaceText(path);
+  }
+
+  /** Sovereign UI: checkpoint timeline data (Shadow Git or SAF edits). */
+  async shadowCheckpoints(): Promise<Awaited<ReturnType<AgentSession["shadowCheckpoints"]>>> {
+    const session = this.#activeSession();
+    if (!session) return { mode: "none", checkpoints: [] };
+    return session.shadowCheckpoints();
+  }
+
+  /** Add OpenCode free models to Acode's model picker through the local bridge. */
+  async installOpenCodeBridge(): Promise<{
+    providerId: string;
+    endpointName: string;
+    models: string[];
+  }> {
+    const session = this.#activeSession();
+    if (!session) throw new Error("Open a project folder before adding OpenCode.");
+    const setup = await session.openCodeBridgeSetup();
+    // Prefer the model from the working OpenCode setup screenshot; fall back to the first.
+    const preferred =
+      setup.models.find((id) => id.endsWith("deepseek-v4.1-flash-free")) ?? setup.models[0]!;
+    const models = [preferred, ...setup.models.filter((id) => id !== preferred)];
+    const endpoint: CustomEndpoint = {
+      id: OPENCODE_BRIDGE_PROVIDER_ID,
+      name: OPENCODE_BRIDGE_NAME,
+      baseUrl: OPENCODE_BRIDGE_BASE_URL,
+      models,
+      fetchModels: true,
+      vision: false,
+      reasoning: true,
+      localCompat: true,
+    };
+    this.settings.update({
+      customEndpoints: upsertCustomEndpoint(this.settings.value.customEndpoints, endpoint),
+    });
+    this.providers.syncCustomEndpoints();
+    await this.selectProvider(endpoint.id);
+    this.selectModel(preferred);
+    return {
+      providerId: endpoint.id,
+      endpointName: endpoint.name,
+      models,
+    };
+  }
+
+  /** Prepare the bundled OpenCode CLI for the active workspace (GUI button). */
+  async openCodeSetup(installNode = false): Promise<string> {
+    const session = this.#activeSession();
+    if (!session) throw new Error("Open a project folder before preparing OpenCode.");
+    return session.openCodeSetup(installNode);
+  }
+
+  /** Run one OpenCode task from the GUI; aborts any previous GUI run. */
+  async openCodeRun(options: OpenCodeTaskOptions): Promise<OpenCodeRunResult> {
+    const session = this.#activeSession();
+    if (!session) throw new Error("Open a project folder before running OpenCode.");
+    this.#openCodeAbort?.abort();
+    const controller = new AbortController();
+    this.#openCodeAbort = controller;
+    try {
+      return await session.openCodeRun({ ...options, signal: controller.signal });
+    } finally {
+      if (this.#openCodeAbort === controller) this.#openCodeAbort = undefined;
+    }
+  }
+
+  stopOpenCode(): void {
+    this.#openCodeAbort?.abort();
+  }
+
+  /** Sovereign UI: restore a checkpoint by id. */
+  async restoreShadowCheckpoint(id: string): Promise<string> {
+    const session = this.#activeSession();
+    if (!session) throw new Error("Open a session before restoring a checkpoint.");
+    this.#assertSessionIdle(session);
+    return session.restoreShadowCheckpoint(id);
+  }
+
+  #assertSessionIdle(session: AgentSession): void {
+    if (session.snapshot.isRunning)
+      throw new Error("Wait for the current run to finish before restoring a checkpoint.");
+  }
+
   /** Stop one running tool call, such as a subagent, without stopping the run. */
   async stopTool(callId: string): Promise<void> {
     await this.#activeSession()?.stopTool(callId);
@@ -572,7 +689,7 @@ export class AgentController {
     if (endpoint.fetchModels) {
       try {
         const discovered = await probeOpenAIModels(endpoint.baseUrl, key);
-        models = [...new Set([...models, ...discovered])].slice(0, 50);
+        models = [...new Set([...models, ...discovered])].slice(0, sovereignSettings().value.catalogMaxModels);
       } catch (error) {
         if (!models.length) throw error;
       }
@@ -597,6 +714,9 @@ export class AgentController {
     });
     // A reused probe key may have been removed or replaced while /models was pending.
     if (replacementKey) await this.credentials.setApiKey(saved.id, replacementKey);
+    // Saving already probed /models (when fetchModels is on), so the selection sync below
+    // must not repeat that request.
+    if (saved.fetchModels) writeProviderCatalogSync(saved.id);
     await this.selectProvider(saved.id);
     return { endpoint: saved, removedApiKey };
   }
@@ -655,18 +775,145 @@ export class AgentController {
       undefined,
       providerId,
     );
-    const models = [...new Set([...endpoint.models, ...discovered])].slice(0, 50);
+    const models = [...new Set([...endpoint.models, ...discovered])].slice(0, sovereignSettings().value.catalogMaxModels);
     this.settings.update({
       customEndpoints: upsertCustomEndpoint(this.settings.value.customEndpoints, {
         ...endpoint,
         models,
       }),
     });
+    writeProviderCatalogSync(providerId);
     this.#refreshModels();
     return discovered;
   }
 
+  /**
+   * Sovereign catalog auto-sync: merge newly published models from every active provider
+   * (`/v1/models` for custom endpoints, Pi's remote catalog for built-ins) into the local
+   * lists. Existing ids are preserved; nothing the operator typed is ever removed.
+   *
+   * - `force`: ignore the freshness window (manual "Sync models").
+   * - `providerId`: sync only that provider (provider selection).
+   * Automatic runs honor `SovereignSettings.autoRefreshCatalogs` and `catalogRefreshHours`.
+   */
+  async syncModelCatalogs(
+    options: { force?: boolean; providerId?: ProviderId } = {},
+  ): Promise<{
+    ran: boolean;
+    reason?: string;
+    syncedAt?: number;
+    providers: Array<{
+      providerId: string;
+      name: string;
+      added: string[];
+      total: number;
+      error?: string;
+    }>;
+  }> {
+    const settings = sovereignSettings().value;
+    const providers: Array<{
+      providerId: string;
+      name: string;
+      added: string[];
+      total: number;
+      error?: string;
+    }> = [];
+    if (!options.force) {
+      if (!settings.autoRefreshCatalogs) return { ran: false, reason: "disabled", providers };
+      // The freshness window applies to every automatic run. A scoped run checks the
+      // provider's own timestamp, so saving an endpoint (which already probed /models)
+      // or selecting it repeatedly never fires duplicate probes.
+      const lastSync = options.providerId
+        ? readProviderCatalogSync(options.providerId)
+        : readLastCatalogSync();
+      if (!isCatalogStale(lastSync, settings.catalogRefreshHours)) {
+        return { ran: false, reason: "fresh", providers };
+      }
+    }
+
+    const endpoints = this.settings.value.customEndpoints.filter(
+      (endpoint) => !options.providerId || endpoint.id === options.providerId,
+    );
+    const updatedEndpoints: CustomEndpoint[] = [];
+    for (const endpoint of endpoints) {
+      // Curated endpoints (e.g. Zen free) must not be re-expanded with paid models.
+      if (!endpoint.fetchModels) {
+        providers.push({
+          providerId: endpoint.id,
+          name: endpoint.name,
+          added: [],
+          total: endpoint.models.length,
+        });
+        continue;
+      }
+      try {
+        const bridge = endpoint.id === OPENCODE_BRIDGE_PROVIDER_ID &&
+          endpoint.baseUrl === OPENCODE_BRIDGE_BASE_URL;
+        const credential = bridge ? undefined : await this.credentials.read(endpoint.id);
+        const key = credential?.type === "api_key" ? credential.key : undefined;
+        const discovered = await probeOpenAIModels(endpoint.baseUrl, key).catch(async (error) => {
+          const session = bridge && this.#activeSession();
+          if (!session) throw error;
+          return (await session.openCodeBridgeSetup()).models;
+        });
+        const merged = mergeDiscoveredModels(endpoint.models, discovered);
+        writeProviderCatalogSync(endpoint.id);
+        if (merged.added.length)
+          updatedEndpoints.push({ ...endpoint, models: merged.models });
+        providers.push({
+          providerId: endpoint.id,
+          name: endpoint.name,
+          added: merged.added,
+          total: merged.models.length,
+        });
+      } catch (error) {
+        providers.push({
+          providerId: endpoint.id,
+          name: endpoint.name,
+          added: [],
+          total: endpoint.models.length,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    if (updatedEndpoints.length) {
+      let endpointsNext = this.settings.value.customEndpoints;
+      for (const endpoint of updatedEndpoints)
+        endpointsNext = upsertCustomEndpoint(endpointsNext, endpoint);
+      this.settings.update({ customEndpoints: endpointsNext });
+      this.providers.syncCustomEndpoints();
+    }
+
+    // Built-in provider catalogs: refresh the remote catalog for the active provider
+    // (subscription/API-key providers publish model lists server-side).
+    const activeId = options.providerId ?? this.#model().providerId;
+    if (!this.providers.customEndpoint(activeId)) {
+      try {
+        const credential = await this.credentials.read(activeId);
+        if (credential)
+          await this.providers.refreshCatalog(activeId, options.force === true);
+        writeProviderCatalogSync(activeId);
+      } catch (error) {
+        console.warn(`${activeId} model catalog could not be refreshed`, error);
+      }
+    }
+
+    // A scoped run only refreshed one provider; stamping the global clock would make
+    // every other provider look fresh and delay its next update.
+    if (!options.providerId) writeLastCatalogSync();
+    this.#refreshModels();
+    this.#emit();
+    return { ran: true, syncedAt: Date.now(), providers };
+  }
+
   async selectProvider(providerId: ProviderId): Promise<void> {
+    if (providerId === OPENCODE_BRIDGE_PROVIDER_ID) {
+      await this.#activeSession()?.openCodeBridgeSetup(true).catch(() => undefined);
+    }
+    // Sovereign: a provider being selected is the moment its catalog should be current.
+    void this.syncModelCatalogs({ providerId }).catch((error) =>
+      console.warn("Sovereign catalog sync failed", error),
+    );
     const models = await this.providers.refreshModelAvailability(providerId);
     if (!models.length) {
       const endpoint = this.providers.customEndpoint(providerId);
@@ -692,6 +939,9 @@ export class AgentController {
 
   selectModel(modelId: string): void {
     const { providerId, thinkingLevel } = this.#model();
+    if (providerId === OPENCODE_BRIDGE_PROVIDER_ID) {
+      void this.#activeSession()?.openCodeBridgeSetup(true).catch(() => undefined);
+    }
     const model = this.providers.resolveModel(providerId, modelId);
     this.#state.model = model;
     this.#chooseModel({
