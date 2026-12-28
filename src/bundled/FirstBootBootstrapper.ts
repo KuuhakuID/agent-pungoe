@@ -4,8 +4,7 @@
  * On first activation it writes the bundled skills/prompts/bootstrap into
  * `DATA_STORAGE/acode-sovereign/` (registered as global skill roots so the
  * upstream loader discovers them immediately) and stamps a version marker.
- * Re-runs are idempotent: existing files are never overwritten, so operator
- * edits to seeded skills survive upgrades.
+ * Re-runs preserve existing files and repair the setup script if it has no shebang.
  *
  * "Sync Sovereign Workspace" copies the workspace set (AGENTS.md, TASTE.md,
  * MEMORY.md, USER.md, hooks.json, mcp.presets.json, .acode-shadow-ignore)
@@ -18,6 +17,7 @@ import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
 
 export const SOVEREIGN_VERSION = plugin.version;
 const MARKER_FILE = ".sovereign-version";
+const SETUP_SCRIPT = "bootstrap/setup-sovereign-env.sh";
 
 export type SeedReport = {
   seeded: string[];
@@ -27,8 +27,7 @@ export type SeedReport = {
 
 type FileTarget = {
   exists(path: string): Promise<boolean>;
-  write(path: string, content: string, overwrite?: boolean): Promise<boolean>;
-  ensureDir(path: string): Promise<void>;
+  write(path: string, content: string, overwrite?: boolean | ((existing: string) => boolean)): Promise<boolean>;
 };
 
 function dataStorageRoot(): string | undefined {
@@ -54,7 +53,8 @@ function uriTarget(): FileTarget | undefined {
     async write(path, content, overwrite = false) {
       const fs = acode.fsOperation(path);
       if (await fs.exists()) {
-        if (!overwrite) return false;
+        const allowed = typeof overwrite === "function" ? overwrite(await fs.readFile("utf-8")) : overwrite;
+        if (!allowed) return false;
         await fs.writeFile(content);
       } else {
         const slash = path.lastIndexOf("/");
@@ -64,9 +64,6 @@ function uriTarget(): FileTarget | undefined {
         await acode.fsOperation(parent).createFile(name, content);
       }
       return true;
-    },
-    async ensureDir(path) {
-      await ensureDirUri(path);
     },
   };
 }
@@ -105,13 +102,11 @@ async function seedInto(
   const skipped: string[] = [];
   for (const file of files) {
     const uri = joinUri(baseUri, file.path);
-    if (await target.exists(uri)) {
-      skipped.push(file.path);
-      continue;
-    }
-    const slash = uri.lastIndexOf("/");
-    await target.ensureDir(uri.slice(0, slash));
-    const written = await target.write(uri, file.content);
+    const overwrite =
+      file.path === SETUP_SCRIPT && file.content.startsWith("#!")
+        ? (existing: string) => typeof existing === "string" && !existing.startsWith("#!")
+        : false;
+    const written = await target.write(uri, file.content, overwrite);
     (written ? seeded : skipped).push(file.path);
   }
   return { seeded, skipped };

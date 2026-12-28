@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { dirname } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 // Exercise the packaged HTTP handler with synthetic I/O only.
@@ -12,6 +13,15 @@ let forks: number;
 let restarts: number;
 let serviceGeneration: number;
 let serviceReads: number;
+let malformedFirst: boolean;
+let onServiceRead: (() => void) | undefined;
+let accessed: string[];
+let executed: string[];
+let failRename: boolean;
+let pending: Map<string, string>;
+let writes: string[];
+let renamed: string[];
+let removed: string[];
 let persisted: { version: number; sessions: Record<string, unknown> };
 let promptReply: (() => Response) | undefined;
 let probe: ((url: string) => Response) | undefined;
@@ -23,16 +33,17 @@ const done = { type: "assistant", content: "ok", finish: "stop" };
 vi.mock("node:http", () => ({
   createServer(fn: typeof handler) {
     handler = fn;
-    return { listen: () => {} };
+    return Object.assign(new EventEmitter(), { listen: () => {} });
   },
 }));
 vi.mock("node:child_process", () => ({
   execFile(
-    _bin: string,
+    bin: string,
     args: string[],
     options: { timeout: number },
     cb: (err: null, output: { stdout: string }) => void,
   ) {
+    executed.push(bin);
     if (args.includes("restart")) {
       restarts++;
       expect(options.timeout).toBeLessThanOrEqual(20000);
@@ -41,17 +52,36 @@ vi.mock("node:child_process", () => ({
   },
 }));
 vi.mock("node:fs/promises", () => ({
+  access: async (file: string) => {
+    accessed.push(file);
+    if (file.includes("missing-fixture")) throw new Error("not executable");
+  },
+  stat: async () => ({ isFile: () => true }),
   async readFile(file: string) {
     if (file.endsWith("service.json")) {
       serviceReads++;
+      onServiceRead?.();
+      if (malformedFirst && serviceReads === 1)
+        return JSON.stringify({ url: "http://[bad", password: "fixture" });
       return JSON.stringify({ url: "http://localhost:9999", password: `fixture-${serviceGeneration}` });
     }
     if (file.endsWith("seed-session.json")) return JSON.stringify({ info: { id: "seed" } });
     throw new Error("absent");
   },
   mkdir: async () => {},
-  writeFile: async (_file: string, body: string) => {
-    persisted = JSON.parse(body);
+  writeFile: async (file: string, body: string) => {
+    writes.push(file);
+    pending.set(file, body);
+  },
+  rename: async (from: string, to: string) => {
+    if (failRename) throw new Error("disk error");
+    renamed.push(to);
+    persisted = JSON.parse(pending.get(from)!);
+    pending.delete(from);
+  },
+  unlink: async (file: string) => {
+    removed.push(file);
+    pending.delete(file);
   },
 }));
 vi.mock("node:timers/promises", () => ({
@@ -66,6 +96,14 @@ beforeEach(async () => {
   ip = "192.0.2.1";
   forks = restarts = 0;
   serviceReads = serviceGeneration = 0;
+  malformedFirst = failRename = false;
+  onServiceRead = undefined;
+  accessed = [];
+  executed = [];
+  pending = new Map();
+  writes = [];
+  renamed = [];
+  removed = [];
   prompts = [];
   older = [];
   calls = [];
@@ -97,12 +135,14 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 async function request(
-  messages = [system, user], stream = false, abort = false, models = false,
+  messages = [system, user], stream = false, abort: boolean | "refresh" = false, models = false,
   headers: Record<string, string> = {},
 ) {
   const req = Object.assign(new EventEmitter(), {
@@ -120,11 +160,11 @@ async function request(
     status: 0,
     headers: {} as Record<string, string>,
     chunks: [] as string[],
-    setHeader() {},
+    setHeader(key: string, value: string) { this.headers[key] = value; },
     writeHead(status: number, headers: Record<string, string>) {
       this.headersSent = true;
       this.status = status;
-      this.headers = headers;
+      Object.assign(this.headers, headers);
     },
     write(data: string) {
       this.chunks.push(data);
@@ -134,10 +174,152 @@ async function request(
       this.chunks.push(data);
     },
   });
-  if (abort) tick = () => res.emit("close");
+  if (abort === "refresh") {
+    tick = () => {
+      serviceGeneration++;
+      onServiceRead = () => res.emit("close");
+    };
+  } else if (abort) tick = () => res.emit("close");
   await handler(req, res);
   return res;
 }
+
+it("combines abort signals without native any and removes listeners on abort and success", async () => {
+  const { anySignal } = await import("../src/bundled/bootstrap/opencode-bridge.mjs");
+  const original = Object.getOwnPropertyDescriptor(AbortSignal, "any")!;
+  Object.defineProperty(AbortSignal, "any", { ...original, value: undefined });
+  try {
+    const first = new AbortController();
+    const second = new AbortController();
+    const remove = vi.spyOn(first.signal, "removeEventListener");
+    const combined = anySignal([first.signal, second.signal]);
+    second.abort("cancel");
+    expect(combined.reason).toBe("cancel");
+    expect(remove).toHaveBeenCalledOnce();
+    expect(anySignal([first.signal, second.signal]).reason).toBe("cancel");
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect((await request()).status).toBe(200);
+  } finally {
+    Object.defineProperty(AbortSignal, "any", original);
+  }
+});
+
+it.each(["127.0.0.1:8781", "localhost:8781", "[::1]:8781", "127.0.0.1", "localhost", "[::1]"])(
+  "accepts loopback Host %s with WebView CORS", async (host) => {
+    const res = await request([], false, false, true, { host, origin: "https://localhost" });
+    expect(res.status).toBe(200);
+    expect(res.headers["access-control-allow-origin"]).toBe("*");
+  },
+);
+
+it("rejects non-loopback Hosts before contacting any service", async () => {
+  expect((await request(undefined, false, false, false, { host: "evil.example" })).status).toBe(403);
+  expect(calls).toHaveLength(0);
+});
+
+it("skips a malformed service registration", async () => {
+  malformedFirst = true;
+  expect((await request()).status).toBe(200);
+  expect(serviceReads).toBe(2);
+  expect(restarts).toBe(0);
+});
+
+it("falls through inaccessible binaries to the home install and caches it", async () => {
+  vi.stubEnv("OPENCODE_BIN", "/missing-fixture/custom");
+  vi.stubEnv("PATH", "/missing-fixture/bin");
+  vi.stubEnv("HOME", "/fixture");
+  await request([], false, false, true);
+  await request([], false, false, true);
+  expect(accessed.map((file) => file.replaceAll("\\", "/").replace(/^[A-Z]:/i, ""))).toEqual([
+    "/missing-fixture/custom", "/missing-fixture/bin/opencode", "/fixture/.opencode/bin/opencode",
+  ]);
+  expect(executed).toEqual([accessed[2], accessed[2]]);
+});
+
+it("aborts through the prompt's service while a 401 refresh has cleared the cache", async () => {
+  const res = await request(undefined, true, "refresh");
+  expect(res.writableEnded).toBe(false);
+  expect(calls.filter((path) => path.endsWith("/abort"))).toEqual(["/api/session/fork1/abort"]);
+  expect(restarts).toBe(0);
+});
+
+it("serializes parallel cache updates through unique same-directory files and cleans failed writes", async () => {
+  await Promise.all([request(), request([{ ...user, content: "second" }])]);
+  expect(Object.keys(persisted.sessions)).toHaveLength(2);
+  expect(new Set(writes).size).toBe(2);
+  expect(renamed).toHaveLength(2);
+  for (const file of writes) {
+    expect(file).toMatch(/sessions\.json\..+\.tmp$/);
+    expect(dirname(file)).toBe(dirname(renamed[0]!));
+  }
+  expect(renamed[1]).toBe(renamed[0]);
+  expect(renamed[0]).toMatch(/sessions\.json$/);
+  failRename = true;
+  expect((await request([{ ...user, content: "third" }])).status).toBe(200);
+  expect(removed).toEqual([writes[2]]);
+  expect(pending.size).toBe(0);
+  expect(Object.keys(persisted.sessions)).toHaveLength(2);
+});
+
+it("shares the service lookup and one restart across simultaneous stale 401s", async () => {
+  promptReply = () => restarts ? Response.json({ data: { id: "p" } }) : new Response("", { status: 401 });
+  const results = await Promise.all([request(), request([{ ...user, content: "second" }])]);
+  expect(results.map((r) => r.status)).toEqual([200, 200]);
+  expect(restarts).toBe(1);
+  expect(serviceReads).toBe(3);
+});
+
+it("keeps separate egress baselines for each probe and IP family", async () => {
+  await request();
+  ip = "2001:db8::1";
+  await request();
+  probe = (url) => url.includes("ipify") ? new Response("offline") : new Response("ip=192.0.2.99\n");
+  await request();
+  probe = undefined;
+  ip = "192.0.2.1";
+  await request();
+  expect(restarts).toBe(0);
+  ip = "2001:db8::2";
+  await request();
+  expect(restarts).toBe(1);
+});
+
+it.each([true, false])("does not replay after partial text or tool activity, stream=%s", async (stream) => {
+  const content = stream ? "partial" : [{ type: "tool-call", tool: "write" }];
+  polls = [
+    [{ type: "assistant", content }],
+    [{ type: "assistant", error: { status: 503, message: "provider offline" } }],
+  ];
+  const res = await request(undefined, stream);
+  expect(res.chunks.at(-1)).toContain("provider offline");
+  expect(res.status).toBe(stream ? 200 : 503);
+  expect(prompts).toHaveLength(1);
+  expect(restarts).toBe(0);
+});
+
+it.each([false, true])("refreshes a configured idle deadline up to a hard cap, stuck=%s", async (stuck) => {
+  vi.useFakeTimers();
+  vi.stubEnv("OPENCODE_RUN_TIMEOUT_MS", "10000");
+  vi.resetModules();
+  await import("../src/bundled/bootstrap/opencode-bridge.mjs");
+  tick = () => vi.advanceTimersByTime(8000);
+  polls = ["a", "ab", "abc", "abcd"].map((content) => [{ type: "assistant", content }]);
+  if (!stuck) polls[2] = [done];
+  const res = await request();
+  expect(res.status).toBe(stuck ? 504 : 200);
+  expect(restarts).toBe(0);
+  expect(prompts).toHaveLength(1);
+});
+
+it("does not extend the idle deadline for unchanged tool progress", async () => {
+  vi.useFakeTimers();
+  tick = () => vi.advanceTimersByTime(65_000);
+  const tool = { type: "assistant", parts: [{ type: "tool", tool: "write" }] };
+  polls = [[tool], [tool], [done]];
+  expect((await request()).status).toBe(504);
+  expect(calls.filter((path) => path.endsWith("/abort"))).toHaveLength(1);
+  expect(restarts).toBe(0);
+});
 
 it("streams growing text, tool summaries, idle tail, heartbeat and stop exactly once", async () => {
   vi.useFakeTimers();
@@ -228,18 +410,18 @@ it("rereads service metadata and retries once after an external password rotatio
   expect(forks).toBe(1);
 });
 
-it("returns a persistent service 401 after one retry", async () => {
+it("returns a persistent service 401 after one controlled restart", async () => {
   promptReply = () => Response.json({ error: { message: "Unauthorized" } }, { status: 401 });
   const res = await request();
   expect(res.status).toBe(401);
   expect(prompts).toHaveLength(2);
-  expect(serviceReads).toBe(2);
-  expect(restarts).toBe(0);
+  expect(serviceReads).toBe(3);
+  expect(restarts).toBe(1);
 });
 
 it("restarts once and re-forks with full history on egress change", async () => {
   await request();
-  ip = "2001:db8::1";
+  ip = "192.0.2.2";
   await request([system, user, { ...user, content: "again" }]);
   expect(restarts).toBe(1);
   expect(forks).toBe(2);

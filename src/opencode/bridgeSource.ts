@@ -9,20 +9,38 @@ export function loadOpenCodeBridgeAssets(loadAsset?: PluginAssetLoader) {
 export const OPENCODE_SEED_REL = ".acode/opencode/seed-session.json";
 export const OPENCODE_BRIDGE_REL = ".acode/opencode/opencode-bridge.mjs";
 export const OPENCODE_BRIDGE_START_REL = ".acode/opencode/start-bridge.mjs";
+export const OPENCODE_BRIDGE_LOG_REL = ".acode/opencode/bridge.log";
 export const OPENCODE_BRIDGE_START = [
-  'import { openSync } from "node:fs";',
+  'import { closeSync, openSync } from "node:fs";',
   'import { spawn } from "node:child_process";',
-  'const log = openSync(".acode/opencode/bridge.log", "a");',
-  'const child = spawn(process.execPath, [".acode/opencode/opencode-bridge.mjs"], {',
+  `const log = openSync("${OPENCODE_BRIDGE_LOG_REL}", "a");`,
+  `const child = spawn(process.execPath, ["${OPENCODE_BRIDGE_REL}"], {`,
   "  cwd: process.cwd(),",
   "  detached: true,",
   '  stdio: ["ignore", log, log],',
   '  env: { ...process.env, OPENCODE_CLIENT: "desktop" },',
   "});",
-  "child.unref();",
-  "console.log(child.pid);",
+  'child.once("spawn", () => {',
+  "  child.unref();",
+  "  closeSync(log);",
+  "  process.exit(0);",
+  "});",
 ].join("\n");
 export const OPENCODE_BRIDGE_PORT = 8781;
 export const OPENCODE_BRIDGE_PROVIDER_ID = "opencode-acode";
 export const OPENCODE_BRIDGE_NAME = "OpenCode Free (Acode)";
 export const OPENCODE_BRIDGE_BASE_URL = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/v1`;
+
+export function parseOpenCodeBridgeResponse(raw: string): {
+  ok?: boolean;
+  data?: Array<{ id?: string }>;
+} | undefined {
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start < 0 || end < start) return undefined;
+  try {
+    return JSON.parse(raw.slice(start, end + 1));
+  } catch {
+    return undefined;
+  }
+}

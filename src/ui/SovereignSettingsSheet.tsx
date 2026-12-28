@@ -33,7 +33,7 @@ function parseRef(value: string): RoleModelRef {
 export function SovereignSettingsSheet({ onClose }: { onClose: () => void }) {
   const [initial] = useState(() => sovereignSettings().value);
   const [error, setError] = useState("");
-  const [providers, setProviders] = useState(() =>
+  const [providers, setProviders] = useState<{ id?: string; key: number }[]>(() =>
     Object.keys(initial.keyPools).map((id, key) => ({ id, key })),
   );
 
@@ -42,7 +42,13 @@ export function SovereignSettingsSheet({ onClose }: { onClose: () => void }) {
     const value = (name: string) => String(data.get(name) ?? "").trim();
     const patch: Partial<SovereignSettings> = {};
     for (const [key] of flags) patch[key] = data.has(key);
-    for (const [key] of limits) patch[key] = Number(value(key));
+    for (const [key, label, min, max] of limits) {
+      const raw = value(key);
+      const number = Number(raw);
+      if (!raw || !Number.isInteger(number) || number < min || number > max)
+        throw new Error(`${label} must be a whole number from ${min} to ${max}.`);
+      patch[key] = number;
+    }
     const roleModels: SovereignSettings["roleModels"] = {};
     const fallbackChains: SovereignSettings["fallbackChains"] = {};
     for (const role of roles) {
@@ -50,15 +56,19 @@ export function SovereignSettingsSheet({ onClose }: { onClose: () => void }) {
       const chain = value(role + "-chain");
       if (chain) fallbackChains[role] = chain.split(",").map(parseRef);
     }
-    const keyPools: SovereignSettings["keyPools"] = {};
+    const keyPools: SovereignSettings["keyPools"] = Object.create(null);
     providers.forEach(({ id: existing }, index) => {
-      const id = existing || value("provider" + index);
+      const id = existing ?? value("provider" + index);
       const keys = value("pool" + index)
         .split(",")
         .map((key) => key.trim())
         .filter(Boolean);
-      if (!id && !keys.length) return;
-      if (!/^[a-z][a-z0-9-]*$/.test(id) || Object.hasOwn(keyPools, id))
+      if (existing === undefined && !id && !keys.length) return;
+      if (
+        !id.trim() ||
+        (existing === undefined && !/^[a-z][a-z0-9-]*$/.test(id)) ||
+        Object.prototype.hasOwnProperty.call(keyPools, id)
+      )
         throw new Error("Enter a unique provider ID for each pool.");
       if (!keys.length && !existing) throw new Error("Enter keys or remove the empty pool.");
       keyPools[id] = keys.length ? keys : initial.keyPools[id]!;
@@ -72,6 +82,8 @@ export function SovereignSettingsSheet({ onClose }: { onClose: () => void }) {
         <form
           class="sovereign-settings"
           autoComplete="off"
+          noValidate
+          onInput={() => setError("")}
           onSubmit={(event) => {
             event.preventDefault();
             try {
@@ -146,7 +158,10 @@ export function SovereignSettingsSheet({ onClose }: { onClose: () => void }) {
                   aria-label="Provider ID"
                   name={"provider" + index}
                   placeholder="Provider ID"
-                  readOnly={!!id}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellcheck={false}
+                  readOnly={id !== undefined}
                   defaultValue={id}
                 />
                 <input
@@ -158,9 +173,10 @@ export function SovereignSettingsSheet({ onClose }: { onClose: () => void }) {
                 />
                 <button
                   type="button"
-                  onClick={() =>
-                    setProviders(providers.filter((_, position) => position !== index))
-                  }
+                  onClick={() => {
+                    setError("");
+                    setProviders(providers.filter((_, position) => position !== index));
+                  }}
                 >
                   Remove
                 </button>
@@ -168,9 +184,11 @@ export function SovereignSettingsSheet({ onClose }: { onClose: () => void }) {
             ))}
             <button
               type="button"
-              onClick={() =>
-                setProviders([...providers, { id: "", key: (providers.at(-1)?.key ?? -1) + 1 }])
-              }
+              onClick={() => {
+                setError("");
+                const key = (providers[providers.length - 1]?.key ?? -1) + 1;
+                setProviders([...providers, { key }]);
+              }}
             >
               Add provider
             </button>

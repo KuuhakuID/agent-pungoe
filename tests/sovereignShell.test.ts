@@ -1,10 +1,14 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ok } from "@earendil-works/pi-durable/env";
 import { ensureAlpineMcpDaemon } from "../src/bundled/FirstBootBootstrapper";
 import { runHookCommand } from "../src/core/hookEngine";
+import { setPluginBaseUrl } from "../src/platform/pluginAssets";
+import { AgentSession, disposeOpenCodeBridges } from "../src/session/agentSession";
+import type { TerminalShell } from "../src/tools/terminalShell";
 import { parseShadowLog, shadowListScript, shadowRestoreScript, shadowSnapshotScript } from "../src/core/shadowGit";
 import { createDeviceBridgeTools, createWirelessAdbTools } from "../src/tools/deviceAgentBridge";
 
@@ -24,9 +28,237 @@ function runShell(command: string, cwd?: string): string {
   return execFileSync(shell, ["-c", command], { cwd, encoding: "utf8" });
 }
 
+function expectRestoreFailure(dir: string, id: string, status: number, message: string) {
+  const result = spawnSync(shell, ["-c", shadowRestoreScript(dir, id)], { encoding: "utf8" });
+  expect(result.status).toBe(status);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toContain(message);
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("Sovereign OpenCode bridge setup", () => {
+  function bridgeSession(run: (command: string) => string, startDaemon?: TerminalShell["startDaemon"]) {
+    const execute = vi.fn(run);
+    const terminal: TerminalShell = {
+      startDaemon,
+      async exec(command, opts, ctx) {
+        opts?.onOutput?.(execute(String(command)), ctx, { stream: "stdout" });
+        return ok({ exitCode: 0 });
+      },
+      async cleanup() {},
+    };
+    setPluginBaseUrl("https://plugin.example.test");
+    vi.stubGlobal("fetch", async () => new Response("fixture asset"));
+    const workspace = {
+      info: { rootUri: "alpine://localhost/" },
+      writeText: vi.fn(async () => "disk"),
+    };
+    const session = new AgentSession({
+      meta: {
+        id: "fixture", title: "Fixture", workspaceId: "fixture", workspaceName: "Fixture",
+        createdAt: 0, updatedAt: 0,
+      },
+      workspace: workspace as never,
+      shell: terminal,
+      providers: undefined as never,
+      extensions: undefined as never,
+      settings: () => { throw new Error("unexpected settings read"); },
+      store: { releaseStorage() {} } as never,
+      mutationGate: { dispose() {} } as never,
+    });
+    const starts = () => execute.mock.calls.filter(([command]) => command.includes("start-bridge.mjs"));
+    return { session, starts, workspace, execute };
+  }
+
+  const modelList = '{"data":[{"id":"opencode/fixture-free"}]}';
+  const models = ["opencode/fixture-free"];
+
+  afterEach(async () => {
+    await disposeOpenCodeBridges();
+    setPluginBaseUrl("");
+    vi.useRealTimers();
+  });
+
+  it("extracts model JSON surrounded by shell noise and reuses the healthy bridge", async () => {
+    const startDaemon = vi.fn();
+    const { session, starts, workspace } = bridgeSession((command) => {
+      if (command.includes("/health")) return '{"ok":true}';
+      expect(command).toContain("/v1/models?cached=1");
+      return `Alpine shell\n\x1b[32m${modelList}\x1b[0m\nDone`;
+    }, startDaemon);
+    await expect(session.openCodeBridgeSetup(true)).resolves.toEqual({ models });
+    expect(workspace.writeText).not.toHaveBeenCalled();
+    expect(startDaemon).not.toHaveBeenCalled();
+    expect(starts()).toHaveLength(0);
+  });
+
+  it("keeps the foreground bridge across concurrent chats and stops only on unload", async () => {
+    const stop = vi.fn(async () => {});
+    const startDaemon = vi.fn(async () => ({ stop }));
+    const run = (command: string) => {
+      if (command.includes("/health")) return startDaemon.mock.calls.length ? '{"ok":true}' : "";
+      if (command.includes("OPENCODE_OK")) return "OPENCODE_OK";
+      return modelList;
+    };
+    const first = bridgeSession(run, startDaemon);
+    const second = bridgeSession(run, startDaemon);
+    await Promise.all([first.session.openCodeBridgeSetup(true), second.session.openCodeBridgeSetup()]);
+    expect(startDaemon).toHaveBeenCalledExactlyOnceWith(
+      "exec node .acode/opencode/opencode-bridge.mjs >> .acode/opencode/bridge.log 2>&1",
+      { env: { OPENCODE_CLIENT: "desktop" }, onExit: expect.any(Function) },
+    );
+    expect(first.starts()).toHaveLength(0);
+    expect(first.workspace.writeText).not.toHaveBeenCalledWith(expect.stringContaining("start-bridge"), expect.anything());
+    expect(second.execute).toHaveBeenCalledWith(expect.stringContaining("/v1/models'"));
+    await first.session.dispose();
+    expect(stop).not.toHaveBeenCalled();
+    await disposeOpenCodeBridges();
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("awaits the unhealthy daemon's stop before retrying after three probes", async () => {
+    vi.useFakeTimers();
+    const events: string[] = [];
+    const stops: number[] = [];
+    let oldExit!: (code: number) => void;
+    let launches = 0;
+    const { session, starts } = bridgeSession((command) => {
+      if (command.includes("OPENCODE_OK")) return "OPENCODE_OK";
+      if (command.includes("/health")) return "";
+      events.push("probe");
+      return launches === 2 ? modelList : "";
+    }, async (_command, opts) => {
+      events.push("start");
+      const id = ++launches;
+      if (id === 1) oldExit = opts!.onExit!;
+      return {
+        async stop() {
+          await Promise.resolve();
+          stops.push(id);
+          events.push("stop");
+        },
+      };
+    });
+    const setup = session.openCodeBridgeSetup();
+    await vi.runAllTimersAsync();
+    await expect(setup).resolves.toEqual({ models });
+    expect(events).toEqual(["start", "probe", "probe", "probe", "stop", "start", "probe"]);
+    expect(starts()).toHaveLength(0);
+    oldExit(143);
+    await disposeOpenCodeBridges();
+    expect(stops).toEqual([1, 2]);
+  });
+
+  it("cleans up a late daemon handle even when unload races startup", async () => {
+    const stop = vi.fn(async () => { throw new Error("executor already closed"); });
+    let resolveStart!: (handle: { stop: typeof stop }) => void;
+    const startDaemon = vi.fn(() => new Promise<{ stop: typeof stop }>((resolve) => {
+      resolveStart = resolve;
+    }));
+    const { session } = bridgeSession(
+      (command) => command.includes("OPENCODE_OK") ? "OPENCODE_OK" : "",
+      startDaemon,
+    );
+    const setup = expect(session.openCodeBridgeSetup()).rejects.toThrow("disposed");
+    await vi.waitFor(() => expect(startDaemon).toHaveBeenCalledOnce());
+    const unloading = disposeOpenCodeBridges();
+    resolveStart({ stop });
+    await Promise.all([unloading, setup]);
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("reports the last log line after early exits without switching to a detached launcher", async () => {
+    vi.useFakeTimers();
+    const stop = vi.fn(async () => {});
+    const { session, starts } = bridgeSession((command) => {
+      if (command.includes("OPENCODE_OK")) return "OPENCODE_OK";
+      if (command.includes("tail -n 1")) return "noise\nnode failed";
+      return "";
+    }, async (_command, opts) => {
+      opts?.onExit?.(127);
+      return { stop };
+    });
+    const setup = expect(session.openCodeBridgeSetup()).rejects.toThrow(/exit 127.*node failed/);
+    await vi.runAllTimersAsync();
+    await setup;
+    expect(starts()).toHaveLength(0);
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("reports an unexpected exit with the log tail and releases the stale handle", async () => {
+    const toast = vi.fn();
+    vi.stubGlobal("acode", { require: () => toast });
+    const stop = vi.fn(async () => {});
+    let exit!: (code: number) => void;
+    const { session } = bridgeSession((command) => {
+      if (command.includes("OPENCODE_OK")) return "OPENCODE_OK";
+      if (command.includes("/health")) return "";
+      if (command.includes("tail -n 1")) return "noise\nbridge stopped";
+      return modelList;
+    }, async (_command, opts) => {
+      exit = opts!.onExit!;
+      return { stop };
+    });
+    await session.openCodeBridgeSetup();
+    exit(17);
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining("exit 17) (bridge stopped")));
+    await session.openCodeBridgeSetup();
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 1])("falls back to Node when wget returns no body with status %i", async (status) => {
+    const { session, starts } = bridgeSession((command) => {
+      if (command.includes("command -v")) return "OPENCODE_OK";
+      // Run the real probe script in Bash, substituting only wget and the HTTP response.
+      return runShell([
+        `wget() { return ${status}; }`,
+        'node() {',
+        '  [ "$1" = -e ] || return 1',
+        '  case "$3" in',
+        `    */health) fixture='{"ok":true}' ;;`,
+        `    */v1/models) fixture='${modelList}' ;;`,
+        '    *) return 1 ;;',
+        '  esac',
+        '  FIXTURE="$fixture" command node -e "globalThis.fetch = async () => new Response(process.env.FIXTURE); $2" "$3" "$4"',
+        '}',
+        'export -f wget node',
+        command,
+      ].join("\n"));
+    });
+    await expect(session.openCodeBridgeSetup()).resolves.toEqual({ models });
+    expect(starts()).toHaveLength(0);
+  });
+
+  it.each([true, false])("falls back without startDaemon, retries once and reports the log, recovers=%s", async (recovers) => {
+    vi.useFakeTimers();
+    let launches = 0;
+    let probes = 0;
+    const { session, starts } = bridgeSession((command) => {
+      if (command.includes("start-bridge.mjs")) {
+        expect(command).toContain("setsid node");
+        expect(command).toContain("</dev/null >> .acode/opencode/bridge.log 2>&1");
+        launches++;
+        expect(probes).toBe(launches === 1 ? 0 : 3);
+        return "";
+      }
+      if (command.includes("OPENCODE_OK")) return "OPENCODE_OK";
+      if (command.includes("/health")) return "ECONNREFUSED";
+      if (command.includes("tail -n 1")) return "opencode-bridge: startup failed";
+      probes++;
+      return launches === 2 && recovers ? modelList : "ECONNREFUSED";
+    });
+    const setup = session.openCodeBridgeSetup();
+    const result = recovers
+      ? expect(setup).resolves.toEqual({ models })
+      : expect(setup).rejects.toThrow("opencode-bridge: startup failed");
+    await vi.runAllTimersAsync();
+    await result;
+    expect(starts()).toHaveLength(2);
+  });
 });
 
 describe("Sovereign Alpine shell scripts", () => {
@@ -45,12 +277,50 @@ describe("Sovereign Alpine shell scripts", () => {
     ]);
     expect(existsSync(join(dir, ".git"))).toBe(false);
     expect(readFileSync(join(dir, "tracked.txt"), "utf8")).toBe("version 5\n");
-    expect(runShell(shadowRestoreScript(dir, ids[3]!)).trim()).toBe("restore-failed");
+    expectRestoreFailure(dir, ids[3]!, 3, "Invalid or pruned");
     expect(runShell(shadowRestoreScript(dir, checkpoints[2]!.id)).trim()).toBe("restored");
     expect(readFileSync(join(dir, "tracked.txt"), "utf8")).toBe("version 3\n");
     runShell(shadowSnapshotScript(dir, "single retained snapshot", 1));
     expect(parseShadowLog(runShell(shadowListScript(dir)))).toHaveLength(1);
   }, 20_000);
+
+  it("reclaims stale Git locks under the snapshot lock and appends missing excludes separately", () => {
+    const dir = tempDir();
+    const git = join(dir, ".acode-shadow-git");
+    const exclude = join(dir, ".git/info/exclude");
+    mkdirSync(join(dir, ".git/info"), { recursive: true });
+    mkdirSync(git);
+    const stale = new Date(Date.now() - 5 * 60_000);
+    const script = shadowSnapshotScript(dir, "entry", 1);
+    expect(script).toContain('mv -f "$G/shallow.$$.tmp" "$G/shallow"');
+    for (const name of ["shallow.lock", "index.lock", "HEAD.lock"]) {
+      const file = join(git, name);
+      writeFileSync(file, "");
+      utimesSync(file, stale, stale);
+    }
+    writeFileSync(exclude, "project\n.acode-shadow-git/");
+    runShell(script);
+    for (const name of ["shallow.lock", "index.lock", "HEAD.lock"])
+      expect(existsSync(join(git, name))).toBe(false);
+    expect(readFileSync(exclude, "utf8")).toBe("project\n.acode-shadow-git/\n.acode-shadow-ignore\n");
+    writeFileSync(exclude, ".acode-shadow-ignore\nproject");
+    runShell(script);
+    expect(readFileSync(exclude, "utf8")).toBe(".acode-shadow-ignore\nproject\n.acode-shadow-git/\n");
+    expect(existsSync(join(git, "shallow.lock"))).toBe(false);
+    expect(existsSync(join(git, "shallow"))).toBe(true);
+  }, 15_000);
+
+  it("distinguishes invalid IDs, lock contention and reset errors without deleting fresh locks", () => {
+    const dir = tempDir();
+    const git = join(dir, ".acode-shadow-git");
+    const id = runShell(shadowSnapshotScript(dir, "snapshot", 2)).trim();
+    expectRestoreFailure(dir, "bad-id", 3, "Invalid or pruned");
+    writeFileSync(join(git, "index.lock"), "active");
+    expectRestoreFailure(dir, id, 4, "reset failed");
+    expect(readFileSync(join(git, "index.lock"), "utf8")).toBe("active");
+    mkdirSync(join(git, "acode-snapshot.lock"));
+    expectRestoreFailure(dir, id, 2, "lock unavailable");
+  }, 10_000);
 
   it("preserves a fresh lock and reclaims stale locks on snapshot and restore", () => {
     const dir = tempDir();
@@ -59,7 +329,7 @@ describe("Sovereign Alpine shell scripts", () => {
     const snapshot = shadowSnapshotScript(dir, "checkpoint", 3);
     writeFileSync(file, "original\n");
     mkdirSync(lock, { recursive: true });
-    expect(() => runShell(snapshot)).toThrow();
+    expect(spawnSync(shell, ["-c", snapshot]).status).toBe(2);
     expect(existsSync(lock)).toBe(true);
 
     const stale = new Date(Date.now() - 5 * 60_000);

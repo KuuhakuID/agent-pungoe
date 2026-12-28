@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import "fake-indexeddb/auto";
+import { readFileSync } from "node:fs";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -251,6 +252,36 @@ test("an explicitly supplied key named none is used by probes and stored unchang
     "Bearer none",
   ]);
   expect(await controller.credentials.read(endpoint.id)).toMatchObject({ key: "none" });
+});
+
+test("Sovereign settings avoid post-Chrome 90 helpers and retain a viewport fallback", () => {
+  const source = readFileSync("src/ui/SovereignSettingsSheet.tsx", "utf8");
+  expect(source).not.toMatch(/Object\.hasOwn\(|\.at\(-1\)/);
+  expect(readFileSync("src/ui/styles.css", "utf8")).toMatch(/max-height: 80vh;\s*max-height: 80dvh;/);
+});
+
+test("settings reject blank, fractional and out-of-range limits and clear errors on edit", async () => {
+  sovereignSettings().update({ subagentMaxTurns: 8, keyPools: { "Legacy_ID.v2": ["mock"] } });
+  await act(() => render(h(App, { controller, isTabActive: () => true }), root));
+  await act(() => root.querySelector<HTMLButtonElement>('[aria-label="Sovereign settings"]')!.click());
+  const form = root.querySelector<HTMLFormElement>("form.sovereign-settings")!;
+  const input = (name: string) => form.querySelector<HTMLInputElement>('[name="' + name + '"]')!;
+  expect(input("provider0").readOnly).toBe(true);
+  await act(() => button("Add provider").click());
+  expect(input("provider1").getAttribute("autocapitalize")).toBe("off");
+  expect(input("provider1").getAttribute("autocorrect")).toBe("off");
+  for (const value of ["", "0.5", "-1", "10001"]) {
+    input("subagentMaxTurns").value = value;
+    await act(() => form.requestSubmit());
+    expect(form.querySelector('[role="alert"]')?.textContent).toContain("Subagent turns");
+    expect(sovereignSettings().value.subagentMaxTurns).toBe(8);
+    input("subagentMaxTurns").value = "5";
+    await act(() => { input("subagentMaxTurns").dispatchEvent(new Event("input", { bubbles: true })); });
+    expect(form.querySelector('[role="alert"]')).toBeNull();
+  }
+  await act(() => form.requestSubmit());
+  expect(sovereignSettings().value.subagentMaxTurns).toBe(5);
+  expect(sovereignSettings().value.keyPools["Legacy_ID.v2"]).toEqual(["mock"]);
 });
 
 test("gear edits role chains, numeric limits and toggles while saved pool keys stay out of the DOM", async () => {

@@ -70,25 +70,31 @@ function shellQuote(value: string): string {
 }
 
 const SNAPSHOT_LOCK = [
+  `lock_failed() { echo 'Shadow Git lock unavailable' >&2; exit 2; }`,
   `L="$G/acode-snapshot.lock"`,
   `if ! mkdir "$L" 2>/dev/null; then`,
-  `  [ -n "$(find "$L" -maxdepth 0 -type d -mmin +2 -print 2>/dev/null)" ] || exit 1`,
+  `  [ -n "$(find "$L" -maxdepth 0 -type d -mmin +2 -print 2>/dev/null)" ] || lock_failed`,
   `  if [ -d "$L/owner" ] && [ ! -L "$L/owner" ]; then`,
   `    for owner in "$L/owner/"[0-9]*; do`,
   `      [ -d "$owner" ] || continue`,
-  `      if kill -0 "\${owner##*/}" 2>/dev/null; then exit 1; fi`,
-  `      rmdir "$owner" || exit 1`,
+  `      if kill -0 "\${owner##*/}" 2>/dev/null; then lock_failed; fi`,
+  `      rmdir "$owner" || lock_failed`,
   `    done`,
-  `    rmdir "$L/owner" || exit 1`,
+  `    rmdir "$L/owner" || lock_failed`,
   `  fi`,
-  `  rmdir "$L" || exit 1`,
-  `  mkdir "$L" || exit 1`,
+  `  rmdir "$L" || lock_failed`,
+  `  mkdir "$L" || lock_failed`,
   `fi`,
   // An active owner keeps the lock nonempty, including during a competing stale check.
-  `mkdir "$L/owner" || exit 1`,
-  `mkdir "$L/owner/$$" || exit 1`,
-  `trap 'rmdir "$L/owner/$$" && rmdir "$L/owner" && rmdir "$L"' EXIT`,
+  `mkdir "$L/owner" || lock_failed`,
+  `mkdir "$L/owner/$$" || lock_failed`,
+  `owns_shallow=0`,
+  `trap 'rm -f "$G/shallow.$$.tmp"; if [ "$owns_shallow" = 1 ]; then rm -f "$G/shallow.lock"; fi; rmdir "$L/owner/$$" && rmdir "$L/owner" && rmdir "$L"' EXIT`,
   `trap 'exit 1' HUP INT TERM`,
+  `for lock in "$G/shallow.lock" "$G/index.lock" "$G/HEAD.lock"; do`,
+  `  [ -f "$lock" ] || continue`,
+  `  find "$lock" -maxdepth 0 -type f -mmin +2 -exec rm -f {} \\;`,
+  `done`,
 ];
 
 /**
@@ -110,7 +116,15 @@ export function shadowSnapshotScript(projectDir: string, label: string, retentio
     `mkdir -p "$G"`,
     ...SNAPSHOT_LOCK,
     `[ -f "$G/HEAD" ] || shadow_git init -q`,
-    `if [ -d .git ] && [ ! -L .git ]; then (mkdir -p .git/info && { grep -qxF '${SHADOW_GIT_DIR}/' .git/info/exclude || printf '%s\\n' '${SHADOW_GIT_DIR}/' '${SHADOW_IGNORE_FILE}' >> .git/info/exclude; }) 2>/dev/null || true; fi`,
+    `if [ -d .git ] && [ ! -L .git ]; then (`,
+    `  mkdir -p .git/info || exit 1`,
+    `  exclude=.git/info/exclude`,
+    `  for entry in '${SHADOW_GIT_DIR}/' '${SHADOW_IGNORE_FILE}'; do`,
+    `    grep -qxF "$entry" "$exclude" && continue`,
+    `    if [ -s "$exclude" ] && [ -n "$(tail -c 1 "$exclude")" ]; then printf '\\n' >> "$exclude"; fi`,
+    `    printf '%s\\n' "$entry" >> "$exclude"`,
+    `  done`,
+    `) 2>/dev/null || true; fi`,
     `ignore="$G/acode-excludes"`,
     `if [ -f ${shellQuote(ignoreFile)} ]; then cat ${shellQuote(ignoreFile)} > "$ignore"; else printf '%s\\n' ${shellQuote(DEFAULT_SHADOW_IGNORE)} > "$ignore"; fi`,
     `printf '\\n%s\\n' '/${SHADOW_GIT_DIR}/' '/${SHADOW_IGNORE_FILE}' >> "$ignore"`,
@@ -122,13 +136,13 @@ export function shadowSnapshotScript(projectDir: string, label: string, retentio
     // The oldest retained commit becomes a shallow root. HEAD, trees and checkpoint IDs stay intact.
     `if [ "$count" -gt "${keep}" ]; then`,
     `  boundary=$(shadow_git rev-parse "HEAD~${keep - 1}")`,
-    `  if (set -C; printf '%s\\n' "$boundary" > "$G/shallow.lock"); then`,
-    `    mv -f "$G/shallow.lock" "$G/shallow" || { rm -f "$G/shallow.lock"; exit 1; }`,
-    `    shadow_git reflog expire --expire-unreachable=now --all || true`,
-    `    shadow_git gc --auto --quiet || true`,
-    `  else`,
-    `    exit 1`,
-    `  fi`,
+    `  (set -C; : > "$G/shallow.lock") || lock_failed`,
+    `  owns_shallow=1`,
+    `  (set -C; printf '%s\\n' "$boundary" > "$G/shallow.$$.tmp")`,
+    `  mv -f "$G/shallow.$$.tmp" "$G/shallow"`,
+    `  rm -f "$G/shallow.lock"; owns_shallow=0`,
+    `  shadow_git reflog expire --expire-unreachable=now --all || true`,
+    `  shadow_git gc --auto --quiet || true`,
     `fi`,
     `shadow_git rev-parse --short HEAD`,
   ].join("\n");
@@ -163,14 +177,17 @@ export function parseShadowLog(output: string): ShadowCheckpoint[] {
 export function shadowRestoreScript(projectDir: string, checkpointId: string): string {
   const dir = projectDir.replace(/\/+$/, "") || "/";
   const gitDir = `${dir}/${SHADOW_GIT_DIR}`;
-  if (!/^[0-9a-f]{7,64}$/i.test(checkpointId)) return "echo restore-failed";
+  const invalid = "echo 'Invalid or pruned Shadow Git checkpoint' >&2; exit 3";
+  if (!/^[0-9a-f]{7,64}$/i.test(checkpointId)) return invalid;
   return [
     `cd ${shellQuote(dir)} || exit 1`,
     `G=${shellQuote(gitDir)}; W=${shellQuote(dir)}`,
     ...SNAPSHOT_LOCK,
     `shadow_git() { git --git-dir="$G" --work-tree="$W" "$@"; }`,
-    `target=$(shadow_git rev-parse --verify '${checkpointId}^{commit}' 2>/dev/null)`,
-    `[ -n "$target" ] && shadow_git merge-base --is-ancestor "$target" HEAD && shadow_git -c core.autocrlf=false reset -q --hard "$target" 2>/dev/null && echo restored || echo restore-failed`,
+    `target=$(shadow_git rev-parse --verify '${checkpointId}^{commit}' 2>/dev/null) || { ${invalid}; }`,
+    `[ -n "$target" ] && shadow_git merge-base --is-ancestor "$target" HEAD || { ${invalid}; }`,
+    `shadow_git -c core.autocrlf=false reset -q --hard "$target" 2>/dev/null || { echo 'Shadow Git reset failed' >&2; exit 4; }`,
+    `echo restored`,
   ].join("\n");
 }
 

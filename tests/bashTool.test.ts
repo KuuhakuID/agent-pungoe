@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { sovereignSettings, setSovereignSettingsStore } from "../src/core/sovereignSettings";
 import { MutationGate } from "../src/permissions/mutationGate.ts";
 import { createWorkspaceTools, DEFAULT_BASH_TIMEOUT_SECONDS } from "../src/tools/createTools.ts";
-import { resolveTerminalWorkingDirectory } from "../src/tools/terminalShell.ts";
+import { createTerminalShell, resolveTerminalWorkingDirectory } from "../src/tools/terminalShell.ts";
 import { WorkspaceExecutionEnv } from "../src/tools/workspaceEnv.ts";
 import type { AcodeWorkspace } from "../src/workspace/acodeWorkspace.ts";
 import { runTool } from "./toolHarness.ts";
@@ -159,6 +159,68 @@ test("stops commands without a timeout after the default", async () => {
 
   await rejected;
   expect(executor.stopped).toContain("process-runaway");
+});
+
+test("keeps the daemon and its service alive across exec and stops it only once", async () => {
+  const executor = fakeExecutor();
+  let send!: (type: string, data: string) => void;
+  executor.start = async (command, onData, alpine) => {
+    expect(alpine).toBe(true);
+    if (command.includes("exec node")) {
+      expect(command).toContain("bash -lc 'export OPENCODE_CLIENT=");
+      expect(command).toContain("desktop");
+      expect(command).toContain("; cd -- ");
+      expect(command).toContain("/public/my project");
+      expect(command).toContain("&& exec node server.mjs");
+      send = onData;
+      return "daemon";
+    }
+    onData("exit", "0");
+    return "short";
+  };
+  vi.stubGlobal("Executor", executor);
+  const shell = createTerminalShell("alpine://localhost/public/my%20project")!;
+  const onData = vi.fn();
+  const onExit = vi.fn();
+  const daemon = await shell.startDaemon!("exec node server.mjs", {
+    env: { OPENCODE_CLIENT: "desktop" }, onData, onExit,
+  });
+  expect(executor.stopped).toEqual([]);
+  send("stdout", "ready");
+  expect(onData).toHaveBeenCalledWith("stdout", "ready\n");
+  await shell.exec("true", undefined, BACKGROUND_CONTEXT);
+  expect(executor.stopped).toEqual(["short"]);
+  expect(executor.stoppedService).toBe(0);
+  await Promise.all([daemon.stop(), daemon.stop()]);
+  send("exit", "143");
+  await daemon.stop();
+  expect(onExit).not.toHaveBeenCalled();
+  expect(executor.stopped).toEqual(["short", "daemon"]);
+  expect(executor.stoppedService).toBe(1);
+});
+
+test("releases the daemon once on exit even before start resolves", async () => {
+  const executor = fakeExecutor((_command, send) => {
+    send("exit", "17");
+    send("exit", "0");
+  });
+  vi.stubGlobal("Executor", executor);
+  const onExit = vi.fn();
+  const shell = createTerminalShell("alpine://localhost/")!;
+  const daemon = await shell.startDaemon!("exec false", { onExit });
+  expect(onExit.mock.calls).toEqual([[17]]);
+  await daemon.stop();
+  expect(executor.stopped).toEqual([]);
+  expect(executor.stoppedService).toBe(1);
+});
+
+test("releases the service when daemon launch rejects", async () => {
+  const executor = fakeExecutor();
+  executor.start = async () => { throw new Error("start failed"); };
+  vi.stubGlobal("Executor", executor);
+  const shell = createTerminalShell("alpine://localhost/")!;
+  await expect(shell.startDaemon!("exec false")).rejects.toThrow("start failed");
+  expect(executor.stoppedService).toBe(1);
 });
 
 test("stops the executor service after an agent-started command when nothing else is running", async () => {

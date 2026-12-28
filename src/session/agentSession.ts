@@ -104,6 +104,7 @@ import {
   syncDeferredTools,
   toolsInUse,
 } from "../tools/toolSearch";
+import type { TerminalDaemon, TerminalShell } from "../tools/terminalShell";
 import { WorkspaceExecutionEnv } from "../tools/workspaceEnv";
 import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
 import { ConversationFeed, type FeedValue } from "./conversationFeed";
@@ -140,16 +141,19 @@ import { createOpenCodeTools } from "../tools/opencodeCli";
 import {
   prepareOpenCode,
   runOpenCodeCli,
+  shellQuote,
   type OpenCodeRunResult,
   type OpenCodeTaskOptions,
 } from "../opencode/runtime";
 import {
   OPENCODE_BRIDGE_BASE_URL,
+  OPENCODE_BRIDGE_LOG_REL,
   OPENCODE_BRIDGE_REL,
   OPENCODE_BRIDGE_START,
   OPENCODE_BRIDGE_START_REL,
   OPENCODE_SEED_REL,
   loadOpenCodeBridgeAssets,
+  parseOpenCodeBridgeResponse,
 } from "../opencode/bridgeSource";
 import { showToast } from "../platform/toast";
 import {
@@ -186,6 +190,20 @@ export type RevertResult = {
   conflicts: string[];
   skipped: string[];
 };
+
+// Chats share a workspace's foreground Executor. Only plugin unload owns teardown.
+type BridgeState = {
+  daemon?: Promise<TerminalDaemon>;
+  pending?: Promise<{ models: string[] }>;
+  exitCode?: number;
+};
+const openCodeBridges = new Map<string, BridgeState>();
+
+export async function disposeOpenCodeBridges(): Promise<void> {
+  const states = [...openCodeBridges.values()];
+  openCodeBridges.clear();
+  await Promise.allSettled(states.map(async (state) => (await state.daemon)?.stop()));
+}
 
 /** The session task list, stored with the conversation so it follows forks and restarts. */
 const TasksDoc = defineDoc<{ store: JsonValue }>({
@@ -268,6 +286,7 @@ export class AgentSession {
   constructor(options: {
     meta: ChatMeta;
     workspace: AcodeWorkspace;
+    shell?: TerminalShell;
     providers: ProviderRegistry;
     extensions: ExtensionRegistry;
     settings: () => AgentSettings;
@@ -284,7 +303,7 @@ export class AgentSession {
     this.#settings = () => ({ ...this.#defaults(), ...this.model });
     this.#store = options.store;
     this.mutationGate = options.mutationGate;
-    this.#env = new WorkspaceExecutionEnv(options.workspace);
+    this.#env = new WorkspaceExecutionEnv(options.workspace, options.shell);
     this.#editRecorder = createEditRecorder((path) => this.#currentContent(path));
   }
 
@@ -1274,22 +1293,27 @@ export class AgentSession {
     console.debug(`[shadow-git] edits-doc fallback: ${reason}`);
   }
 
-  /** Run a shell script and return stdout; "" on any failure. */
-  async #shadowExec(command: string, signal?: AbortSignal): Promise<string> {
+  /** Snapshots and listings are best effort. Explicit restores must report failures. */
+  async #shadowExec(command: string, signal?: AbortSignal, restoring = false): Promise<string> {
     const shell = this.#env.shell;
     if (!shell) return "";
     const chunks: string[] = [];
+    const errors: string[] = [];
     const result = await shell.exec(
       command,
       {
         timeout: 60,
         onOutput: (text: string, _ctx: unknown, meta: { stream: string }) => {
           if (meta.stream === "stdout") chunks.push(text);
+          else if (restoring && meta.stream === "stderr") errors.push(text);
         },
       },
       { abortSignal: signal } as Parameters<typeof shell.exec>[2],
     );
-    if (!result.ok || result.value.exitCode !== 0) return "";
+    if (!result.ok || result.value.exitCode !== 0) {
+      if (restoring) throw new Error(errors.join("").trim() || "Shadow restore failed.");
+      return "";
+    }
     return chunks.join("");
   }
 
@@ -1333,8 +1357,8 @@ export class AgentSession {
     const shell = this.#env.shell;
     if (shell && !id.startsWith("run-")) {
       const root = (shell as { root?: string }).root ?? "/";
-      const out = await this.#shadowExec(shadowRestoreScript(root, id.toLowerCase()));
-      if (out.includes("restored")) return `Workspace restored to checkpoint ${id}.`;
+      const out = await this.#shadowExec(shadowRestoreScript(root, id.toLowerCase()), undefined, true);
+      if (out.trim() === "restored") return `Workspace restored to checkpoint ${id}.`;
       throw new Error(`Shadow restore failed (${out.trim() || "no output"}).`);
     }
     const entryId = id.replace(/^run-/, "");
@@ -1371,50 +1395,112 @@ export class AgentSession {
    * Writes/runs a local OpenAI-compatible bridge that delegates to official OpenCode.
    */
   async openCodeBridgeSetup(cached = false): Promise<{ models: string[] }> {
-    if (!this.#env.shell) {
-      throw new Error("OpenCode butuh folder Terminal-backed (Acode Terminal / Alpine).");
+    const shell = this.#env.shell;
+    if (!shell) throw new Error("OpenCode butuh folder Terminal-backed (Acode Terminal / Alpine).");
+    const root = shell.root ?? this.workspace.info.rootUri;
+    const state: BridgeState = openCodeBridges.get(root) ?? {};
+    openCodeBridges.set(root, state);
+    // Serialize startup through readiness. Each caller still gets its own cached/fresh probe.
+    const pending = (state.pending ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(() => this.#setupBridge(shell, root, state, cached));
+    state.pending = pending;
+    try {
+      return await pending;
+    } finally {
+      if (state.pending === pending) {
+        state.pending = undefined;
+        if (!state.daemon && openCodeBridges.get(root) === state) openCodeBridges.delete(root);
+      }
     }
-    const [bridge, seed] = await loadOpenCodeBridgeAssets();
-    await this.workspace.writeText(OPENCODE_BRIDGE_REL, bridge);
-    await this.workspace.writeText(OPENCODE_BRIDGE_START_REL, OPENCODE_BRIDGE_START);
-    await this.workspace.writeText(OPENCODE_SEED_REL, seed);
-    const installed = await this.#openCodeShell("command -v opencode", undefined, 20);
-    if (!installed.trim()) {
-      throw new Error(
-        "OpenCode resmi belum terpasang. Jalankan di terminal: apk add --no-cache npm && npm install -g @opencode/cli",
-      );
-    }
-    const healthy = async (): Promise<boolean> => {
-      const probe = await this.#openCodeShell(
-        `wget -q -T 2 -O /dev/null ${OPENCODE_BRIDGE_BASE_URL.replace("/v1", "")}/health && echo BRIDGE_OK`,
-        undefined,
-        10,
-      );
-      return probe.includes("BRIDGE_OK");
+  }
+
+  async #setupBridge(shell: TerminalShell, root: string, state: BridgeState, cached: boolean) {
+    const checkActive = () => {
+      if (openCodeBridges.get(root) !== state) throw new Error("OpenCode bridge disposed.");
     };
-    if (!(await healthy())) {
-      await this.#openCodeShell(`node ${OPENCODE_BRIDGE_START_REL}`, undefined, 15);
-    }
-    let models: string[] = [];
-    for (let attempt = 0; attempt < 30; attempt++) {
-      const raw = await this.#openCodeShell(
-        `wget -q -T 10 -O- ${OPENCODE_BRIDGE_BASE_URL}/models${cached ? "?cached=1" : ""}`,
+    checkActive();
+    state.exitCode = undefined;
+    const fetchScript = [
+      "fetch(process.argv[1], { signal: AbortSignal.timeout(Number(process.argv[2]) * 1000) })",
+      '.then((res) => { if (!res.ok) throw new Error("HTTP " + res.status); return res.text(); })',
+      ".then((body) => console.log(body))",
+      ".catch((error) => { console.error(error.cause?.code ?? error.message); process.exitCode = 1; });",
+    ].join("");
+    const probe = (url: string, timeout: number) => {
+      const target = shellQuote(url);
+      return this.#openCodeShell(
+        `if body=$(wget -q -T ${timeout} -O- ${target} 2>/dev/null) && [ -n "$body" ]; then ` +
+          `printf '%s\\n' "$body"; else node -e ${shellQuote(fetchScript)} ${target} ${timeout}; fi`,
+        undefined,
+        timeout * 2 + 5,
+      );
+    };
+    const healthUrl = OPENCODE_BRIDGE_BASE_URL.replace(/\/v1$/, "/health");
+    const healthy = async () => parseOpenCodeBridgeResponse(await probe(healthUrl, 2))?.ok === true;
+    let prepared = false;
+    const start = async () => {
+      checkActive();
+      if (!prepared) {
+        const [bridge, seed] = await loadOpenCodeBridgeAssets();
+        await this.workspace.writeText(OPENCODE_BRIDGE_REL, bridge);
+        if (!shell.startDaemon)
+          await this.workspace.writeText(OPENCODE_BRIDGE_START_REL, OPENCODE_BRIDGE_START);
+        await this.workspace.writeText(OPENCODE_SEED_REL, seed);
+        const installed = await this.#openCodeShell(
+          'for bin in "$OPENCODE_BIN" opencode "$HOME/.opencode/bin/opencode" /usr/local/bin/opencode /usr/bin/opencode; do ' +
+            'file=$(command -v "$bin" 2>/dev/null) && [ -f "$file" ] && [ -x "$file" ] && { echo OPENCODE_OK; break; }; done',
+          undefined,
+          20,
+        );
+        if (!installed.includes("OPENCODE_OK")) {
+          throw new Error(
+            "OpenCode resmi belum terpasang. Jalankan di terminal: apk add --no-cache npm && npm install -g @opencode/cli",
+          );
+        }
+        prepared = true;
+      }
+      checkActive();
+      if (shell.startDaemon) {
+        const old = state.daemon;
+        state.daemon = undefined;
+        await (await old)?.stop();
+        checkActive();
+        await launchBridgeDaemon(shell, root, state);
+        return;
+      }
+      const launcher = `node ${OPENCODE_BRIDGE_START_REL}`;
+      await this.#openCodeShell(
+        `if command -v setsid >/dev/null 2>&1; then setsid ${launcher}; else nohup ${launcher}; fi ` +
+          `</dev/null >> ${OPENCODE_BRIDGE_LOG_REL} 2>&1`,
         undefined,
         15,
       );
-      try {
-        const payload = JSON.parse(raw.trim()) as { data?: Array<{ id?: string }> };
-        models = (payload.data ?? []).map((item) => item.id ?? "").filter(Boolean);
-      } catch {
-        models = [];
+    };
+    if (!(await healthy())) await start();
+    const modelsUrl = `${OPENCODE_BRIDGE_BASE_URL}/models${cached ? "?cached=1" : ""}`;
+    let lastProbe = "";
+    for (let attempt = 0; attempt < 30; attempt++) {
+      checkActive();
+      if (attempt > 2 && state.exitCode !== undefined) break;
+      lastProbe = await probe(modelsUrl, 10);
+      checkActive();
+      const data = parseOpenCodeBridgeResponse(lastProbe)?.data;
+      if (Array.isArray(data)) {
+        const models = data
+          .map((item) => item?.id)
+          .filter((id): id is string => typeof id === "string" && id.length > 0);
+        if (models.length && state.exitCode === undefined) return { models };
       }
-      if (models.length) break;
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (attempt === 2 && !(await healthy())) await start();
+      if (attempt < 29) await new Promise((resolve) => setTimeout(resolve, 1000));
     }
-    if (!models.length) {
-      throw new Error("Bridge OpenCode tidak mengembalikan model free. Cek .acode/opencode/bridge.log");
-    }
-    return { models };
+    checkActive();
+    const detail = await bridgeLogDetail(shell, lastProbe);
+    const exit = state.exitCode === undefined ? "" : ` (exit ${state.exitCode})`;
+    throw new Error(
+      `Bridge OpenCode tidak mengembalikan model free${exit}. Cek ${OPENCODE_BRIDGE_LOG_REL}${detail}`,
+    );
   }
 
   /** GUI/controller entry point: run one OpenCode task and return its parsed output. */
@@ -1428,26 +1514,8 @@ export class AgentSession {
     });
   }
 
-  /** Shell exec for the OpenCode CLI: longer timeout than the web relay and captures stderr. */
-  async #openCodeShell(
-    command: string,
-    signal?: AbortSignal,
-    timeoutSec = 300,
-  ): Promise<string> {
-    const shell = this.#env.shell;
-    if (!shell) return "";
-    const chunks: string[] = [];
-    const result = await shell.exec(
-      command,
-      {
-        timeout: timeoutSec,
-        onOutput: (text: string, _ctx: unknown) => {
-          chunks.push(text);
-        },
-      },
-      { abortSignal: signal } as Parameters<typeof shell.exec>[2],
-    );
-    return chunks.join("") || (result.ok ? "" : "opencode shell command failed");
+  #openCodeShell(command: string, signal?: AbortSignal, timeoutSec?: number): Promise<string> {
+    return openCodeShell(this.#env.shell, command, signal, timeoutSec);
   }
 
   /**
@@ -1800,6 +1868,63 @@ function harnessSettings(settings: () => AgentSettings): HarnessSettings {
       return settings().followUpMode;
     },
   };
+}
+
+/** Shell exec for the OpenCode CLI: longer timeout than the web relay and captures stderr. */
+async function openCodeShell(
+  shell: TerminalShell | undefined,
+  command: string,
+  signal?: AbortSignal,
+  timeoutSec = 300,
+): Promise<string> {
+  if (!shell) return "";
+  const chunks: string[] = [];
+  const result = await shell.exec(
+    command,
+    {
+      timeout: timeoutSec,
+      onOutput: (text: string, _ctx: unknown) => {
+        chunks.push(text);
+      },
+    },
+    { abortSignal: signal } as Parameters<typeof shell.exec>[2],
+  );
+  return chunks.join("") || (result.ok ? "" : "opencode shell command failed");
+}
+
+async function bridgeLogDetail(shell: TerminalShell, fallback = ""): Promise<string> {
+  const log = await openCodeShell(shell, `tail -n 1 ${OPENCODE_BRIDGE_LOG_REL} 2>/dev/null`, undefined, 5);
+  const detail = (log.trim() || fallback.trim()).split(/\r?\n/).pop()?.slice(0, 500);
+  return detail ? ` (${detail})` : "";
+}
+
+// Publish the launch before Executor can emit exit or plugin unload can request stop.
+// The callback retains only the shell, never the chat that started the bridge.
+async function launchBridgeDaemon(shell: TerminalShell, root: string, state: BridgeState) {
+  state.exitCode = undefined;
+  const onExit = (code: number) => {
+    if (openCodeBridges.get(root) !== state || state.daemon !== daemon) return;
+    state.daemon = undefined;
+    state.exitCode = code;
+    if (state.pending) return;
+    openCodeBridges.delete(root);
+    void bridgeLogDetail(shell)
+      .then((detail) => showToast(`Bridge OpenCode berhenti (exit ${code})${detail}`))
+      .catch(() => undefined);
+  };
+  const daemon = Promise.resolve().then(() =>
+    shell.startDaemon!(
+      `exec node ${OPENCODE_BRIDGE_REL} >> ${OPENCODE_BRIDGE_LOG_REL} 2>&1`,
+      { env: { OPENCODE_CLIENT: "desktop" }, onExit },
+    ),
+  );
+  state.daemon = daemon;
+  try {
+    await daemon;
+  } catch (error) {
+    state.daemon = undefined;
+    throw error;
+  }
 }
 
 function totalUsage(usage: UsageState | undefined): { tokens: number; cost: number } {

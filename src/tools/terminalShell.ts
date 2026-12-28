@@ -29,18 +29,69 @@ type ExecutorUseState = {
 
 const executorUse = new WeakMap<TerminalExecutor, ExecutorUseState>();
 
+export type TerminalDaemon = { stop(): Promise<void> };
+export type TerminalShell = Shell & {
+  root?: string;
+  /** Replace the login shell with a foreground command until stopped. */
+  startDaemon?(
+    command: string,
+    opts?: {
+      env?: ShellExecOptions["env"];
+      onData?: (stream: "stdout" | "stderr", text: string) => void;
+      onExit?: (code: number) => void;
+    },
+  ): Promise<TerminalDaemon>;
+};
+
 /**
  * Pi's `Shell` over Acode Terminal's Alpine executor, so Pi's own `bash` tool runs
  * commands for the workspace. Only workspaces backed by Acode Terminal's filesystem get
  * one: SAF, local-storage, FTP, and SFTP roots return undefined because Alpine cannot
  * address those files by their Acode paths.
  */
-export function createTerminalShell(rootUri: string): (Shell & { root: string }) | undefined {
+export function createTerminalShell(rootUri: string): (TerminalShell & { root: string }) | undefined {
   const root = resolveTerminalWorkingDirectory(rootUri);
   const executor = terminalExecutor();
   if (!root || !executor) return undefined;
   return {
     root,
+    async startDaemon(command, opts) {
+      if (!command.trim() || command.includes("\0"))
+        throw new ExecutionError("spawn_error", "Invalid daemon command.");
+      const script = command.trimStart().replace(/^exec\s+/, "");
+      const exports = terminalExports(opts?.env);
+      const wrapped = `bash -lc ${shellQuote(`${exports}cd -- ${shellQuote(root)} && exec ${script}`)}`;
+      // Each Executor.start owns a PRoot --kill-on-exit tree. Keep its service
+      // reference until this process exits, even while short commands finish.
+      await beginAgentExecutorUse(executor);
+      let finished: Promise<void> | undefined;
+      try {
+        const uuid = await executor.start(
+          wrapped,
+          (type, data) => {
+            if (finished) return;
+            if (type === "exit") {
+              finished = endAgentExecutorUse(executor);
+              opts?.onExit?.(Number.parseInt(data, 10) || 0);
+            } else if (opts?.onData) {
+              terminalOutput(type, data, opts.onData);
+            }
+          },
+          true,
+        );
+        return {
+          stop() {
+            return (finished ??= Promise.resolve()
+              .then(() => executor.stop(uuid))
+              .then(() => undefined)
+              .finally(() => endAgentExecutorUse(executor)));
+          },
+        };
+      } catch (error) {
+        await (finished ??= endAgentExecutorUse(executor));
+        throw error;
+      }
+    },
     async exec(
       command: string | readonly string[],
       options: ShellExecOptions | undefined,
@@ -53,10 +104,7 @@ export function createTerminalShell(rootUri: string): (Shell & { root: string })
       const cwd = terminalCwd(root, options?.cwd);
       if (!cwd)
         return err(new ExecutionError("spawn_error", "Working directory escapes the workspace."));
-      const exports = Object.entries(options?.env ?? {})
-        .filter(([key]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key))
-        .map(([key, value]) => `export ${key}=${shellQuote(value)}; `)
-        .join("");
+      const exports = terminalExports(options?.env);
       const wrapped = `bash -lc ${shellQuote(`${exports}cd -- ${shellQuote(cwd)} && ${script}`)}`;
       try {
         const exitCode = await runTerminalCommand(
@@ -205,6 +253,17 @@ function terminalExecutor(): TerminalExecutor | undefined {
     : undefined;
 }
 
+function terminalOutput(
+  type: string,
+  data: string,
+  onData: (stream: "stdout" | "stderr", text: string) => void,
+): void {
+  if (type === "stderr" && /proot warning/i.test(data)) return;
+  // The executor delivers one line per callback without its newline.
+  if (type === "stdout" || type === "unknown" || type === "stderr")
+    onData(type === "stderr" ? "stderr" : "stdout", `${String(data).replace(/[\r\n]+$/, "")}\n`);
+}
+
 async function runTerminalCommand(
   executor: TerminalExecutor,
   command: string,
@@ -265,12 +324,8 @@ async function runTerminalCommand(
           command,
           (type, data) => {
             if (settled) return;
-            if (type === "stderr" && /proot warning/i.test(data)) return;
-            // The executor delivers one line per callback without its newline.
-            if (type === "stdout" || type === "unknown")
-              onData("stdout", `${String(data).replace(/[\r\n]+$/, "")}\n`);
-            if (type === "stderr") onData("stderr", `${String(data).replace(/[\r\n]+$/, "")}\n`);
             if (type === "exit") finish(Number.parseInt(String(data), 10) || 0);
+            else terminalOutput(type, data, onData);
           },
           true,
         )
@@ -356,6 +411,13 @@ async function listExecutorProcesses(
   } catch {
     return { processes: [], known: false };
   }
+}
+
+function terminalExports(env: ShellExecOptions["env"]): string {
+  return Object.entries(env ?? {})
+    .filter(([key]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key))
+    .map(([key, value]) => `export ${key}=${shellQuote(value)}; `)
+    .join("");
 }
 
 function shellQuote(value: string): string {

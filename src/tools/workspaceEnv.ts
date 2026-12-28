@@ -10,14 +10,13 @@ import {
   type FileErrorCode,
   type FileInfo,
   type Result,
-  type Shell,
   type ShellExecOptions,
   type ShellExecResult,
 } from "@earendil-works/pi-durable/env";
 import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
 import { isImagePath } from "../workspace/fileMentions";
 import { describeError, isAbortError } from "./errors";
-import { createTerminalShell } from "./terminalShell";
+import { createTerminalShell, type TerminalShell } from "./terminalShell";
 import { assertTextFile } from "./textFiles";
 
 /**
@@ -31,11 +30,11 @@ export class WorkspaceExecutionEnv implements ExecutionEnv {
   readonly id: string;
   readonly cwd = "/";
   readonly workspace: AcodeWorkspace;
-  readonly shell: Shell | undefined;
+  readonly shell: TerminalShell | undefined;
   #writeTargets = new Map<string, "buffer" | "disk">();
 
   /** `shell`: detected from the workspace when omitted; `null` for none. */
-  constructor(workspace: AcodeWorkspace, shell?: Shell | null) {
+  constructor(workspace: AcodeWorkspace, shell?: TerminalShell | null) {
     this.workspace = workspace;
     this.id = `acode:${workspace.info?.rootUri ?? ""}`;
     this.shell =

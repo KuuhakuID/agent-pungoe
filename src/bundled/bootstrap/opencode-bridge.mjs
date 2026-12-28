@@ -8,11 +8,13 @@
  * reads the assistant message back. This path keeps OpenCode's free-tier entitlement; the
  * standalone `opencode run` CLI can hit a different 429 limit.
  *
- * Env: OPENCODE_BRIDGE_PORT (8781), OPENCODE_CWD (cwd), OPENCODE_BRIDGE_MODELS.
+ * Env: OPENCODE_BRIDGE_PORT (8781), OPENCODE_CWD (cwd), OPENCODE_BRIDGE_MODELS,
+ * OPENCODE_BIN, OPENCODE_RUN_TIMEOUT_MS (120000 idle, 3x hard limit).
  */
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { isIP } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -23,18 +25,50 @@ import { promisify } from "node:util";
 process.env.OPENCODE_CLIENT ||= "desktop";
 
 const execFileAsync = promisify(execFile);
-const OPENCODE_BIN = process.env.OPENCODE_BIN || "opencode";
 const OPENCODE_ENV = { ...process.env, OPENCODE_CLIENT: "desktop" };
 const PORT = Math.max(1, Math.min(Number(process.env.OPENCODE_BRIDGE_PORT) || 8781, 65535));
 const CWD = process.env.OPENCODE_CWD || process.cwd();
 const MODEL_TIMEOUT = 8_000;
-const RUN_TIMEOUT = 120_000;
+const RUN_TIMEOUT = Math.max(
+  10_000, Math.min(3_600_000, Number(process.env.OPENCODE_RUN_TIMEOUT_MS) || 120_000),
+);
 
 let models = [];
 let modelsAt = 0;
 let refreshPromise;
 let service;
-let lastEgress;
+let lookupFlight;
+let restartFlight;
+let generation = 0;
+const egress = new Map();
+let binary;
+
+async function openCodeBin() {
+  if (binary) return binary;
+  const dirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  for (const name of [
+    process.env.OPENCODE_BIN, "opencode",
+    path.join(process.env.HOME || os.homedir(), ".opencode/bin/opencode"),
+    "/usr/local/bin/opencode", "/usr/bin/opencode",
+  ]) {
+    if (!name) continue;
+    const paths = name.includes("/") || name.includes(path.sep)
+      ? [name]
+      : dirs.map((dir) => path.join(dir, name));
+    for (const file of paths) {
+      const candidate = path.resolve(CWD, file);
+      try {
+        await access(candidate, constants.X_OK);
+        if ((await stat(candidate)).isFile()) return (binary = candidate);
+      } catch {
+        // Continue through the executable search path.
+      }
+    }
+  }
+  const message = "OpenCode executable not found. Set OPENCODE_BIN or install opencode on PATH.";
+  console.error(message);
+  throw new Error(message);
+}
 
 const FALLBACK_FREE_MODELS = [
   "opencode/big-pickle",
@@ -69,7 +103,7 @@ async function loadModels(force = false) {
       return models;
     }
     try {
-      const { stdout } = await execFileAsync(OPENCODE_BIN, ["models"], {
+      const { stdout } = await execFileAsync(await openCodeBin(), ["models"], {
         cwd: CWD,
         timeout: MODEL_TIMEOUT,
         maxBuffer: 4 * 1024 * 1024,
@@ -117,103 +151,137 @@ async function readService(signal, fallbackUrl, restarting = false) {
     "/root/.local/state/opencode/service.json",
     "/root/.config/opencode/service.json",
   ].filter(Boolean);
-  let password;
-  let registeredUrl;
-  for (const file of candidates) {
+  let unauthorized;
+  let statusChecked = restarting;
+  const seen = new Set();
+  for (const file of new Set(candidates)) {
+    signal.throwIfAborted();
     try {
       const parsed = JSON.parse(await readFile(file, "utf8"));
-      if (typeof parsed?.password === "string" && parsed.password.trim()) {
-        password = parsed.password.trim();
-        if (typeof parsed?.url === "string" && parsed.url.startsWith("http")) {
-          registeredUrl = parsed.url.trim();
-        }
-        break;
+      if (typeof parsed?.password !== "string" || !parsed.password.trim()) continue;
+      if (!parsed.url && !fallbackUrl && !statusChecked) {
+        statusChecked = true;
+        const status = await execFileAsync(await openCodeBin(), ["service", "status"], {
+          cwd: CWD, timeout: 3000, signal, env: OPENCODE_ENV,
+        }).catch((error) => error);
+        fallbackUrl = String(status.stdout ?? "").match(/https?:\/\/[^\s]+/)?.[0];
       }
-    } catch {
-      // Try the next location.
-    }
-  }
-  if (!password) return;
-
-  const extract = (text) => String(text).match(/https?:\/\/[^\s]+/)?.[0];
-  let url = registeredUrl ?? fallbackUrl;
-  if (!url && !restarting) {
-    try {
-      const status = await execFileAsync(OPENCODE_BIN, ["service", "status"], {
-        cwd: CWD,
-        timeout: 3_000,
-        signal,
-        env: OPENCODE_ENV,
+      const local = new URL(parsed.url || fallbackUrl);
+      if (!["http:", "https:"].includes(local.protocol) ||
+          !["localhost", "127.0.0.1", "[::1]"].includes(local.hostname)) continue;
+      const auth = { authorization: basic(parsed.password.trim()), "x-opencode-client": "desktop" };
+      const key = local.origin + auth.authorization;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const info = { url: local.origin, auth, generation };
+      const status = await timed(signal, restarting ? 1000 : 1500, async (signal) => {
+        const res = await fetch(info.url + "/api/info", { headers: auth, signal, redirect: "error" });
+        await res.body?.cancel();
+        return res.status;
       });
-      url = extract(status.stdout);
-    } catch (error) {
-      url = extract(String(error?.stdout ?? ""));
+      if (status >= 200 && status < 300) return info;
+      if (status === 401) unauthorized ??= { ...info, unauthorized: true };
+    } catch {
+      // A malformed URL or stale registration must not mask the next candidate.
+      signal.throwIfAborted();
     }
   }
-  if (!url) return;
-  const local = new URL(url);
-  if (!["localhost", "127.0.0.1", "[::1]"].includes(local.hostname)) return;
-  return {
-    url: local.origin,
-    auth: { authorization: basic(password), "x-opencode-client": "desktop" },
+  return unauthorized;
+}
+
+export function anySignal(signals) {
+  if (typeof AbortSignal.any === "function") return AbortSignal.any(signals);
+  const controller = new AbortController();
+  const abort = ({ target }) => {
+    for (const signal of signals) signal.removeEventListener("abort", abort);
+    controller.abort(target.reason);
   };
+  for (const signal of signals) {
+    if (signal.aborted) {
+      abort({ target: signal });
+      break;
+    }
+    signal.addEventListener("abort", abort, { once: true });
+  }
+  return controller.signal;
 }
 
-function timed(signal, ms) {
-  return AbortSignal.any([signal, AbortSignal.timeout(ms)]);
-}
-
-async function alive(info, signal, timeout = 1500) {
-  if (!info) return false;
+// End the fallback listeners immediately, including when the body finishes early.
+async function timed(signal, ms, task, timeoutError) {
+  const timer = new AbortController();
+  const id = setTimeout(() => timer.abort(timeoutError ?? new DOMException("Timed out", "TimeoutError")), ms);
   try {
-    const res = await fetch(info.url + "/api/info", {
-      headers: info.auth,
-      signal: timed(signal, timeout),
-      redirect: "error",
-    });
-    await res.body?.cancel?.();
-    return res.ok;
-  } catch {
-    signal.throwIfAborted();
-    return false;
+    return await task(anySignal([signal, timer.signal]));
+  } catch (error) {
+    if (timer.signal.aborted) throw timer.signal.reason;
+    throw error;
+  } finally {
+    clearTimeout(id);
+    timer.abort();
   }
 }
 
-async function serviceInfo(signal) {
+// A disconnect cancels only this waiter, never another chat's shared lookup/restart.
+async function waitForService(flight, signal) {
   signal.throwIfAborted();
-  if (service) return service;
-  const info = await readService(signal);
-  if (!(await alive(info, signal))) throw new Error("OpenCode service connection failed.");
-  return (service = info);
-}
-
-async function restartService(signal) {
-  signal.throwIfAborted();
-  service = undefined;
-  let fallbackUrl;
-  try {
-    const { stdout } = await execFileAsync(OPENCODE_BIN, ["service", "restart"], {
-      cwd: CWD,
-      timeout: 16_000,
-      env: OPENCODE_ENV,
-      signal,
-    });
-    fallbackUrl = stdout.match(/https?:\/\/[^\s]+/)?.[0];
-  } catch {
-    signal.throwIfAborted();
-  }
-  // A restart can rotate both the password and the port.
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    const info = await readService(signal, fallbackUrl, true);
-    const left = deadline - Date.now();
-    if (left <= 0) break;
-    if (await alive(info, signal, Math.min(1000, left))) return (service = info);
-    await sleep(Math.max(0, Math.min(250, deadline - Date.now())), null, { signal });
-  }
-  throw Object.assign(new Error("OpenCode service tidak merespons setelah restart."), {
-    status: 503,
+  let abort;
+  const cancelled = new Promise((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
   });
+  try {
+    return await Promise.race([flight, cancelled]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+async function serviceInfo(signal, stale) {
+  signal.throwIfAborted();
+  if (restartFlight || lookupFlight) return waitForService(restartFlight || lookupFlight, signal);
+  if (service && service !== stale) return service;
+  service = undefined;
+  lookupFlight = readService(AbortSignal.timeout(10_000), stale?.url).then((info) => {
+    if (!info) throw new Error("OpenCode service connection failed.");
+    return (service = info);
+  }).finally(() => { lookupFlight = undefined; });
+  return waitForService(lookupFlight, signal);
+}
+
+function restartService(signal, expected) {
+  signal.throwIfAborted();
+  if (restartFlight) return waitForService(restartFlight, signal);
+  if (generation !== expected) return serviceInfo(signal);
+  restartFlight = (async () => {
+    await lookupFlight?.catch(() => {});
+    service = undefined;
+    const bin = await openCodeBin();
+    let fallbackUrl;
+    try {
+      const { stdout } = await execFileAsync(bin, ["service", "restart"], {
+        cwd: CWD, timeout: 16_000, env: OPENCODE_ENV,
+      });
+      fallbackUrl = stdout.match(/https?:\/\/[^\s]+/)?.[0];
+    } catch {
+      // A timed-out CLI can still have started the service.
+    }
+    const ready = AbortSignal.timeout(5000);
+    try {
+      while (!ready.aborted) {
+        const info = await readService(ready, fallbackUrl, true);
+        if (info?.unauthorized) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+        if (info) {
+          info.generation = ++generation;
+          return (service = info);
+        }
+        await sleep(250, null, { signal: ready });
+      }
+    } catch (error) {
+      if (!ready.aborted) throw error;
+    }
+    throw Object.assign(new Error("OpenCode service tidak merespons setelah restart."), { status: 503 });
+  })().finally(() => { restartFlight = undefined; });
+  return waitForService(restartFlight, signal);
 }
 
 function retryDelay(headers, body) {
@@ -254,26 +322,38 @@ function errorMessage(error, alternate) {
   return "OpenCode gagal tanpa detail.";
 }
 
-async function api(pathname, signal, options = {}) {
-  const request = (info) => fetch(info.url + pathname, {
-    ...options,
-    redirect: "error",
-    signal: timed(signal, 10_000),
-    headers: { ...info.auth, "content-type": "application/json" },
+async function api(pathname, signal, options = {}, run) {
+  const request = (info) => timed(signal, 10_000, async (signal) => {
+    signal.throwIfAborted();
+    if (info.unauthorized) return { res: { status: 401 }, text: "Unauthorized" };
+    if (run && options.method === "POST") run.service = info;
+    const res = await fetch(info.url + pathname, {
+      ...options,
+      redirect: "error",
+      signal,
+      headers: { ...info.auth, "content-type": "application/json" },
+    });
+    return { res, text: await res.text() };
   });
   let info = await serviceInfo(signal);
-  let res = await request(info);
+  const expected = info.generation;
+  let { res, text } = await request(info);
   if (res.status === 401) {
-    if (service === info) service = undefined;
-    const fresh = service ?? await readService(signal, info.url);
-    if (fresh) {
-      await res.body?.cancel();
-      info = service ??= fresh;
-      res = await request(info);
-      if (res.status === 401 && service === info) service = undefined;
+    const fresh = await serviceInfo(signal, info).catch(() => {
+      signal.throwIfAborted();
+      return info;
+    });
+    if (fresh.url !== info.url || fresh.auth.authorization !== info.auth.authorization ||
+        fresh.generation !== expected || (info.unauthorized && !fresh.unauthorized)) {
+      info = fresh;
+      ({ res, text } = await request(info));
     }
+    if (res.status === 401 && !run?.noReplay && generation === expected) {
+      info = await restartService(signal, expected);
+      ({ res, text } = await request(info));
+    }
+    if (res.status === 401 && service === info) service = undefined;
   }
-  const text = await res.text();
   let json;
   try {
     json = JSON.parse(text);
@@ -296,8 +376,7 @@ const SEED_FILE = path.join(CWD, ".acode", "opencode", "seed-session.json");
 let sessionMap;
 let entitledSource;
 let entitledAt = 0;
-let seedTransfer;
-let seedLoaded = false;
+let seedLoad;
 
 async function loadSessionMap() {
   if (sessionMap) return sessionMap;
@@ -315,17 +394,26 @@ async function loadSessionMap() {
   return sessionMap;
 }
 
-async function saveSessionMap() {
-  try {
-    await mkdir(path.dirname(SESSION_MAP_FILE), { recursive: true });
-    await writeFile(
-      SESSION_MAP_FILE,
-      JSON.stringify({ version: SESSION_MAP_VERSION, sessions: sessionMap ?? {} }, null, 2),
-      "utf8",
-    );
-  } catch {
-    // Mapping is only a cache; a lost map just forks another entitled session.
-  }
+let mapQueue = Promise.resolve();
+function updateSessionMapping(id, entry) {
+  const update = mapQueue.then(async () => {
+    const map = await loadSessionMap();
+    if (entry) map[id] = entry;
+    else if (map[id]) delete map[id];
+    else return;
+    const temp = SESSION_MAP_FILE + "." + randomUUID() + ".tmp";
+    try {
+      await mkdir(path.dirname(SESSION_MAP_FILE), { recursive: true });
+      await writeFile(temp, JSON.stringify({ version: SESSION_MAP_VERSION, sessions: map }, null, 2),
+        { encoding: "utf8", flag: "wx" });
+      await rename(temp, SESSION_MAP_FILE);
+    } catch {
+      // The map is a cache. Preserve the last valid file on disk.
+      await unlink(temp).catch(() => {});
+    }
+  });
+  mapQueue = update.catch(() => {});
+  return update;
 }
 
 function isFreeID(id) {
@@ -380,16 +468,9 @@ async function setSessionModel(sessionID, modelID, signal) {
 }
 
 async function importSeedSession(signal) {
-  if (!seedLoaded) {
-    seedLoaded = true;
-    try {
-      const parsed = JSON.parse(await readFile(SEED_FILE, "utf8"));
-      if (parsed?.info?.id) seedTransfer = parsed;
-    } catch {
-      seedTransfer = undefined;
-    }
-  }
-  if (!seedTransfer) return undefined;
+  seedLoad ??= readFile(SEED_FILE, "utf8").then(JSON.parse).catch(() => undefined);
+  const seedTransfer = await seedLoad;
+  if (!seedTransfer?.info?.id) return undefined;
   const seedID = seedTransfer.info.id;
   try {
     await api("/api/experimental/session/import", signal, {
@@ -401,7 +482,7 @@ async function importSeedSession(signal) {
       }),
     });
   } catch (error) {
-    if (signal.aborted || isRetryableError(error) || error.status === 429 || quota(error))
+    if (signal.aborted || isRetryableError(error) || [401, 429].includes(error.status) || quota(error))
       throw error;
     if (![400, 409, 422].includes(Number(error.status))) {
       try {
@@ -418,6 +499,7 @@ async function importSeedSession(signal) {
 }
 
 async function ensureSession(id, modelID, prompt, signal) {
+  await mapQueue;
   const map = await loadSessionMap();
   const existing = map[id];
   if (existing?.id && prompt.matchesPrefix(existing)) {
@@ -532,20 +614,14 @@ function isRetryableError(error) {
   );
 }
 
-async function resetSessionMapping(id) {
-  const map = await loadSessionMap();
-  if (map[id]) {
-    delete map[id];
-    await saveSessionMap();
-  }
-}
+// Race both probes, but compare only answers from the same source and address family.
 
 async function egressIP(signal) {
   const done = new AbortController();
   async function probe(url, trace) {
     const res = await fetch(url, {
       redirect: "error",
-      signal: AbortSignal.any([signal, done.signal, AbortSignal.timeout(2000)]),
+      signal: anySignal([signal, done.signal, AbortSignal.timeout(4000)]),
     });
     if (!res.ok || res.redirected || /html/i.test(res.headers.get("content-type")))
       throw new Error();
@@ -553,7 +629,7 @@ async function egressIP(signal) {
     if (text.includes("<")) throw new Error();
     const ip = trace ? /^ip=([^\s]+)\r?$/m.exec(text)?.[1] : JSON.parse(text)?.ip;
     if (typeof ip !== "string" || ip.includes("%") || !isIP(ip)) throw new Error();
-    return ip;
+    return { key: (trace ? "cf" : "ipify") + isIP(ip), ip };
   }
   try {
     return await Promise.any([
@@ -574,17 +650,29 @@ async function egressIP(signal) {
   }
 }
 
+const isTool = (item) => /^tool(?:[-_]?(?:call|result))?$/i.test(item?.type);
+
+function hasToolProgress(item) {
+  return isTool(item) || item.tool_calls?.length || /^tool[-_]?calls?$/i.test(item.finish) ||
+    [item.parts, item.content].some((parts) => Array.isArray(parts) && parts.some(isTool));
+}
+
 async function runOpenCode(model, prompt, session, { signal, onDelta, onStart }) {
   const modelID = model.replace(/^opencode\//, "");
-  const network = await egressIP(signal);
+  const { key, ip } = await egressIP(signal);
+  const changed = egress.has(key) && egress.get(key) !== ip;
+  egress.set(key, ip);
+  let expected = generation;
   let sentLen = 0;
   let sent = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     signal.throwIfAborted();
-    if (attempt || (lastEgress && lastEgress !== network)) {
-      await resetSessionMapping(session);
-      await restartService(signal);
+    if (attempt || changed) {
+      await Promise.all([updateSessionMapping(session), restartService(signal, expected)]);
     }
+    expected = generation;
+    const run = { noReplay: false };
+    const timeout = Object.assign(new Error("Batas waktu OpenCode tercapai."), { status: 504 });
     let active;
     try {
       const resolved = await ensureSession(session, modelID, prompt, signal);
@@ -592,15 +680,21 @@ async function runOpenCode(model, prompt, session, { signal, onDelta, onStart })
       const promptResult = await api(active + "/prompt", signal, {
         method: "POST",
         body: JSON.stringify({ text: prompt.forSession(resolved), delivery: "queue" }),
-      });
+      }, run);
       const promptID = promptResult?.data?.id;
       signal.throwIfAborted();
       onStart?.();
-      const deadline = Date.now() + RUN_TIMEOUT;
+      const hardDeadline = Date.now() + 3 * RUN_TIMEOUT;
+      let deadline = Date.now() + RUN_TIMEOUT;
+      let previous;
       while (Date.now() < deadline) {
-        await sleep(500, null, { signal });
-        const listing = await api(active + "/message?limit=100&order=desc", signal);
+        const listing = await timed(signal, deadline - Date.now(), async (pollSignal) => {
+          await sleep(500, null, { signal: pollSignal });
+          pollSignal.throwIfAborted();
+          return api(active + "/message?limit=100&order=desc", pollSignal, {}, run);
+        }, timeout);
         signal.throwIfAborted();
+        if (Date.now() >= deadline) break;
         const data = listing.data ?? [];
         const index = promptID ? data.findIndex((message) => message?.id === promptID) : -1;
         if (promptID && index < 0) continue;
@@ -609,6 +703,16 @@ async function runOpenCode(model, prompt, session, { signal, onDelta, onStart })
         const after = (index < 0 ? data : data.slice(0, index)).reverse();
         const assistants = after.filter((message) => message?.type === "assistant");
         const last = assistants.at(-1);
+        const progress = after.filter((item) => item?.type === "assistant" || isTool(item));
+        if (progress.length) {
+          const state = JSON.stringify(progress.map(({ id, parts, content, state, finish, tool_calls }) =>
+            [id, parts, content, state, finish, tool_calls]));
+          if (state !== previous) {
+            deadline = Math.min(hardDeadline, Date.now() + RUN_TIMEOUT);
+            previous = state;
+          }
+          if (progress.some(hasToolProgress)) run.noReplay = true;
+        }
         const failure = assistants.find((item) => item.error)?.error;
         if (failure) throw failure;
         if (last?.finish === "error") {
@@ -624,38 +728,38 @@ async function runOpenCode(model, prompt, session, { signal, onDelta, onStart })
             .map((item) => textOfContent(item.parts?.length ? item.parts : item.content))
             .join("") || (finished ? "(OpenCode selesai tanpa teks balasan)" : "");
         if (onDelta && (text.length > sentLen || finished)) {
-          // A retried stream may only extend the prefix already delivered to Acode.
+          // A single live stream must extend the prefix already delivered to Acode.
           if (!text.startsWith(sent)) throw new Error("OpenCode mengubah balasan saat streaming.");
           if (text.length > sentLen) onDelta(text.slice(sentLen));
           sent = text;
           sentLen = text.length;
+          if (sentLen > 0) run.noReplay = true;
         }
         if (!finished) continue;
-        const map = await loadSessionMap();
-        map[session] = {
+        await updateSessionMapping(session, {
           id: resolved.id,
           turns: prompt.turns,
           systemHash: prompt.systemHash,
           prefixHash: prompt.prefixHash,
           completedPrefixHash: prompt.completedPrefix(text),
-        };
-        await saveSessionMap();
-        lastEgress = network;
+        });
         return text;
       }
-      throw Object.assign(new Error("OpenCode tidak selesai dalam 2 menit."), { status: 504 });
+      throw timeout;
     } catch (error) {
-      if (signal.aborted) {
-        // Independent timeout: the client's signal has already been cancelled.
-        if (active && service) {
-          void api(active + "/abort", AbortSignal.timeout(1500), { method: "POST" }).catch(
-            () => {},
-          );
+      if (signal.aborted || error === timeout) {
+        // Do not consult the mutable cache or restart a service to cancel a run.
+        if (active && run.service) {
+          void fetch(run.service.url + active + "/abort", {
+            headers: run.service.auth, method: "POST", redirect: "error", signal: AbortSignal.timeout(1500),
+          }).then((res) => res.body?.cancel()).catch(() => {});
         }
-        await resetSessionMapping(session);
-        return;
+        await updateSessionMapping(session);
+        if (signal.aborted) return;
+        throw error;
       }
-      if (attempt || !isRetryableError(error)) throw error;
+      if (attempt || run.noReplay || !isRetryableError(error)) throw error;
+      expected = run.service?.generation ?? expected;
     }
   }
 }
@@ -710,6 +814,11 @@ function sessionId(model, firstUser, headers) {
 }
 
 const server = createServer(async (req, res) => {
+  const host = req.headers.host;
+  if (host !== undefined && !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i.test(host)) {
+    res.writeHead(403);
+    return res.end("Loopback Host required");
+  }
   res.setHeader("access-control-allow-origin", "*");
   res.setHeader("access-control-allow-headers", "authorization, content-type, x-acode-session, x-opencode-session");
   res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
@@ -812,6 +921,14 @@ const server = createServer(async (req, res) => {
   } finally {
     clearInterval(heartbeat);
   }
+});
+
+server.on("error", (error) => {
+  const detail = error.code === "EADDRINUSE"
+    ? `EADDRINUSE: 127.0.0.1:${PORT} is already in use`
+    : error.message;
+  console.error("opencode-bridge:", detail);
+  process.exitCode = 1;
 });
 
 server.listen(PORT, "127.0.0.1", async () => {

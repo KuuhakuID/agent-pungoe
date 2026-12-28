@@ -5083,16 +5083,16 @@ label.project-select:hover {
 .acode-agent-root .checkpoint-restore.confirm { background: #b91c1c; border-color: #b91c1c; color: #fff; font-weight: 600; }
 .acode-agent-root .sovereign-rollback-hint { display: inline-flex; align-items: center; gap: 5px; margin: 6px 10px 0; background: transparent; border: 1px dashed var(--line, rgba(127,127,127,.4)); color: inherit; border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; opacity: .85; }
 
-.acode-agent-root .sovereign-settings { display: flex; flex-direction: column; max-height: 80dvh; min-height: 0; }
+.acode-agent-root .sovereign-settings { display: flex; flex-direction: column; max-height: 80vh; max-height: 80dvh; min-height: 0; }
 .acode-agent-root .sovereign-settings .sheet-header { gap: 8px; }
 .acode-agent-root .sovereign-settings button { width: auto; padding: 0 10px; min-height: 40px; border-radius: 8px; background: var(--surface); }
 .acode-agent-root .sovereign-settings button.primary { background: var(--accent); color: var(--accent-ink); }
 .acode-agent-root .sovereign-settings h2 { margin-right: auto; }
 .acode-agent-root .sovereign-settings [role=alert] { padding: 8px 16px; color: var(--danger, #e85555); }
-.acode-agent-root .sovereign-fields { display: grid; gap: 8px; overflow-y: auto; padding: 0 16px 24px; }
+.acode-agent-root .sovereign-fields { display: grid; flex: 1 1 auto; min-height: 0; gap: 8px; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 24px; }
 .acode-agent-root .sovereign-fields label { display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
-.acode-agent-root .sovereign-fields fieldset { display: grid; gap: 6px; min-width: 0; border: 1px solid var(--line); border-radius: 10px; }
-.acode-agent-root .sovereign-fields legend { text-transform: capitalize; }
+.acode-agent-root .sovereign-fields fieldset { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 8px 10px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.acode-agent-root .sovereign-fields legend { text-transform: capitalize; padding: 0 6px; font-size: 12px; font-weight: 600; opacity: 0.85; line-height: 1.2; }
 .acode-agent-root .sovereign-fields input:not([type=checkbox]) { min-width: 0; width: 100%; padding: 9px; background: var(--bg-soft, #8882); color: inherit; border: 1px solid var(--line); border-radius: 8px; }
 .acode-agent-root .sovereign-fields input[type=number] { max-width: 6em; }
 .acode-agent-root .sovereign-fields button { color: var(--accent); }

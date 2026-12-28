@@ -32,7 +32,7 @@ import { createModelCatalogStore } from "../platform/modelCatalogStore";
 import { ChatStore, createChatId, type ChatMeta } from "../session/chatStore";
 import { fromPiSessionJsonl } from "../session/history";
 import { ProviderRegistry } from "../providers/providerRegistry";
-import { AgentSession, type RevertResult } from "../session/agentSession";
+import { AgentSession, disposeOpenCodeBridges, type RevertResult } from "../session/agentSession";
 import { pickGlobalSkillsFolder } from "../session/workspaceResources";
 import {
   finalizeCustomEndpoint,
@@ -1208,6 +1208,7 @@ export class AgentController {
     // Keep a pending browser sign-in so the next plugin load can still receive its callback.
     this.#authAbort?.abort(SIGN_IN_SUSPENDED);
     for (const unsubscribe of this.#hostUnsubscribers.splice(0)) unsubscribe();
+    await disposeOpenCodeBridges();
     await this.#disposeAllSessions();
     this.changes.clear();
   }
