@@ -34,11 +34,11 @@ function fakeStorage() {
 describe("mergeDiscoveredModels", () => {
   it("keeps existing order and appends only genuinely new ids", () => {
     const { models, added } = mergeDiscoveredModels(
-      ["devora-01/a", "devora-01/b"],
-      ["devora-01/b", "devora-02/c", "devora-01/a", "devora-02/d"],
+      ["gateway-01/a", "gateway-01/b"],
+      ["gateway-01/b", "gateway-02/c", "gateway-01/a", "gateway-02/d"],
     );
-    expect(models).toEqual(["devora-01/a", "devora-01/b", "devora-02/c", "devora-02/d"]);
-    expect(added).toEqual(["devora-02/c", "devora-02/d"]);
+    expect(models).toEqual(["gateway-01/a", "gateway-01/b", "gateway-02/c", "gateway-02/d"]);
+    expect(added).toEqual(["gateway-02/c", "gateway-02/d"]);
   });
 
   it("never removes a hand-typed model that the provider no longer lists", () => {
@@ -87,9 +87,9 @@ describe("catalog sync timestamp store", () => {
   });
   it("tracks per-provider timestamps independently of the global clock", () => {
     fakeStorage();
-    writeProviderCatalogSync("devora", 111);
+    writeProviderCatalogSync("gateway", 111);
     writeProviderCatalogSync("other", 222);
-    expect(readProviderCatalogSync("devora")).toBe(111);
+    expect(readProviderCatalogSync("gateway")).toBe(111);
     expect(readProviderCatalogSync("other")).toBe(222);
     expect(readProviderCatalogSync("missing")).toBe(0);
     // Global clock untouched by scoped stamps.

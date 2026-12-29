@@ -23,6 +23,8 @@ import skillLocalLlm from "./skills/local-llm-mesh/SKILL.md?raw";
 import skillFullstack from "./skills/fullstack-builder/SKILL.md?raw";
 import skillSecurity from "./skills/security-code-auditor/SKILL.md?raw";
 import skillShadow from "./skills/shadow-git-recovery/SKILL.md?raw";
+import skillDeviceCompat from "./skills/device-compat-doctor/SKILL.md?raw";
+import skillPersistence from "./skills/persistence-recovery/SKILL.md?raw";
 
 import promptPlan from "./prompts/plan.md?raw";
 import promptGod from "./prompts/god.md?raw";
@@ -58,6 +60,8 @@ export const BUNDLED_GLOBAL_FILES: BundledFile[] = [
   { path: "skills/fullstack-builder/SKILL.md", content: skillFullstack, kind: "skill" },
   { path: "skills/security-code-auditor/SKILL.md", content: skillSecurity, kind: "skill" },
   { path: "skills/shadow-git-recovery/SKILL.md", content: skillShadow, kind: "skill" },
+  { path: "skills/device-compat-doctor/SKILL.md", content: skillDeviceCompat, kind: "skill" },
+  { path: "skills/persistence-recovery/SKILL.md", content: skillPersistence, kind: "skill" },
   { path: "prompts/plan.md", content: promptPlan, kind: "prompt" },
   { path: "prompts/god.md", content: promptGod, kind: "prompt" },
   { path: "prompts/audit.md", content: promptAudit, kind: "prompt" },

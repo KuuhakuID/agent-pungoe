@@ -1,3 +1,9 @@
+# 1.0.11
+
+- Added device compatibility and recovery skills, plus verified fallback guidance for authorized workspaces and Android labs.
+- Kept cloud metadata IPs blocked with LAN unlock enabled and added 25 deterministic recovery contract tests.
+- Added GitHub community guides and issue forms, scrubbed gateway examples, and enabled initial Acode Store submission through CI.
+
 # 1.0.10
 
 - Rebranded as **Agent Pungoe** (`id.kuuhakuid.pungoe`) by KuuhakuID, hosted at [KuuhakuID/agent-pungoe](https://github.com/KuuhakuID/agent-pungoe) and forked from Acode AI Agent (MIT).
@@ -69,7 +75,7 @@
 
 # 0.9.3
 
-- Added: **Use OpenCode in Acode** — registers OpenCode's free models as a real Acode provider (`opencode-acode`) through a local OpenAI-compatible bridge backed by the official OpenCode CLI. The models appear in Acode's normal model picker, so Devora and OpenCode can be switched in the same chat session.
+- Added: **Use OpenCode in Acode** — registers OpenCode's free models as a real Acode provider (`opencode-acode`) through a local OpenAI-compatible bridge backed by the official OpenCode CLI. The models appear in Acode's normal model picker, so you can switch between a custom provider and OpenCode in the same chat session.
 - The bridge maps each conversation to an OpenCode session (`ses_acode_<hash>`), runs `opencode run --format json --session ... --auto`, and returns the final answer (OpenCode executes its own tools in the workspace).
 
 # 0.9.2

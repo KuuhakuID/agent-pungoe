@@ -1,0 +1,47 @@
+name: Bug report
+description: Report a reproducible problem with Agent Pungoe.
+title: "[Bug] "
+body:
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Agent Pungoe version
+      placeholder: v1.0.11
+    validations:
+      required: true
+  - type: input
+    id: android-acode-version
+    attributes:
+      label: Android and Acode versions
+      placeholder: Android 15, Acode 1.13.6
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Manufacturer and device model
+    validations:
+      required: true
+  - type: dropdown
+    id: storage-mode
+    attributes:
+      label: Workspace storage mode
+      options:
+        - SAF (Android folder picker)
+        - Terminal (Alpine/PRoot)
+        - Other or unsure
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the expected and actual results.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs
+      description: Remove API keys, tokens, pairing codes, private paths, and other personal details.
+      render: text

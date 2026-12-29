@@ -1,6 +1,6 @@
-# Contributing
+# Development reference
 
-Development, extension, and release documentation for Acode AI Agent. For installation and usage, see the [README](readme.md).
+Extension, consent, and release documentation inherited from Acode AI Agent. For Agent Pungoe setup and checks, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Development
 
@@ -11,7 +11,7 @@ npm test
 npm run build
 ```
 
-`npm run build` typechecks, bundles for Chrome 90 WebView, rejects Node imports, enforces a 2.95 MB limit on `dist/main.js`, and writes `plugin.zip`.
+`npm run build` typechecks, bundles for Chrome 90 WebView, rejects Node imports, requires `dist/main.js` to stay below 3,100,000 bytes, and writes `plugin.zip`.
 
 `npm run dev` serves on port 3000 and rebuilds on change for plugin reload.
 
@@ -19,7 +19,7 @@ The code must stay WebView-compatible: no Node built-ins, child processes, IPC o
 
 For Elo, copy `.env.example` to the ignored `.env.local` and supply the publisher and Android ad-unit IDs, or set them in the build environment. The iOS ad unit is separate; leave it empty until its App Store property is ready. These are public SDK identifiers. Never ship Elo's server API key. Builds without IDs make no ad requests. The plugin uses Elo’s React-free core. The pinned SDK runs in Acode’s WebView with access to its bridge, DOM and storage. Before updating the SDK, verify that it still reads TCF/GPP synchronously inside `init()`, since the plugin restores shared WebView storage immediately afterward. Review its networking, identifier storage and tracking as well.
 
-For store releases, configure the same public IDs as GitHub Actions variables in the `acode-store` environment. The publish build requires the Android pair. The iOS ID stays optional while the listing is pending.
+The store workflow reads optional public Elo IDs from repository Actions variables. Sponsored suggestions stay off unless the relevant IDs are configured.
 
 Elo counts a render when the view mounts and an impression after at least half the view is visible for one continuous second. Tap telemetry uses SDK 0.8.1 with a fresh native consent check and the abort signal supplied by `mountEloAd`. Removing the view, including on consent withdrawal, aborts that signal and stops unsent tap retries; already-aborted taps are dropped. Requests already sent are not cancelled. Opening a link still uses the SDK’s consent-checked click notices. Link opening waits at most one second for a fresh consent check, with progress feedback after 250 ms. If consent cannot be verified, the view stops, pending tracking is cancelled, and the user sees a retry message. The SDK’s `opened` tap field describes an open attempt, not confirmation that the native browser opened successfully.
 

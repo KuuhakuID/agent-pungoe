@@ -1,5 +1,10 @@
 # Agent Pungoe
 
+[![Release](https://img.shields.io/github/v/release/KuuhakuID/agent-pungoe)](https://github.com/KuuhakuID/agent-pungoe/releases/latest)
+[![Stars](https://img.shields.io/github/stars/KuuhakuID/agent-pungoe)](https://github.com/KuuhakuID/agent-pungoe/stargazers)
+[![Issues](https://img.shields.io/github/issues/KuuhakuID/agent-pungoe)](https://github.com/KuuhakuID/agent-pungoe/issues)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue)](https://github.com/KuuhakuID/agent-pungoe/blob/sovereign/LICENSE)
+
 Plugin Omni-Harness untuk Acode (`id.kuuhakuid.pungoe`) oleh **KuuhakuID**. Agent Pungoe adalah fork berlisensi MIT dari [Acode-Foundation/acode-ai-agent](https://github.com/Acode-Foundation/acode-ai-agent). Keduanya bisa dipasang berdampingan karena ID plugin berbeda.
 
 ## Instalasi di Acode
@@ -11,8 +16,9 @@ https://github.com/KuuhakuID/agent-pungoe/releases/latest/download/plugin.zip
 - **File lokal**. Jalankan `npm ci` dan `npm run build` untuk membuat `plugin.zip`. Salin ZIP ke HP dan pilih **Settings → Plugins → + → LOCAL**.
 - **Server lokal**. Jalankan `npm run dev` (mode `--serve`) di komputer, lalu masukkan `http://<IP-laptop>:3000/plugin.zip` di **REMOTE** dari HP di jaringan yang sama.
 
-## Sorotan v1.0.10
+## Sorotan v1.0.11
 
+- Skill `device-compat-doctor` dan `persistence-recovery` memandu diagnosis perangkat dan pemulihan lewat jalur resmi. Agent memeriksa akses dan hasil aktual sebelum menyimpulkan pekerjaan selesai atau terblokir.
 - **OpenCode Option A bridge** menghubungkan chat Acode ke layanan OpenCode dan mengisolasi sesi per workspace.
 - **WorkLog** menampilkan panggilan tool OpenCode saat berjalan dan bisa diciutkan atau dibuka kembali untuk melihat perintah, hasil, dan error.
 - **ADB non-root** memakai Android shell `uid=2000`. Setelah reboot, jalankan skrip bawaan `adb-reconnect.sh` untuk menemukan kembali Wireless Debugging. Shizuku `rish` tersedia sebagai fallback bila sudah diotorisasi.
@@ -38,7 +44,7 @@ Fitur tambahan dibangun di atas Pi durable harness, MutationGate, EditsDoc, dan 
 - **Auto-sync katalog model**: saat plugin dibuka dan saat provider dipilih, model yang baru dipublikasikan di `GET /v1/models` provider aktif otomatis digabung ke daftar (model lama/ketikan operator tidak pernah dihapus). Throttle default 6 jam, bisa dipaksa dengan chip **Sync** di Sovereign bar. Untuk provider bawaan, remote catalog Pi ikut direfresh.
 - **Device bridge**: `device_daemon` (start/stop/logs/health daemon Alpine), `device_webhook`, dan **`device_adb`** Wireless ADB opsional/eksperimental (terisolasi; absennya `adb` sekali pun tidak memblokir startup).
 - **Sovereign UI**: bar mode (Antigravity/Codex/OpenCode/Hermes/God) + profil + LAN + model; **Artifact drawer** (`task.md`, `implementation_plan.md`, `walkthrough.md`); **Checkpoint timeline**.
-- **Zero-setup bundled** (`src/bundled/`): AGENTS.md konstitusi, TASTE/MEMORY/USER, hooks.json, mcp.presets.json, `.acode-shadow-ignore`, 8 skills, 6 prompt (`/plan /god /audit /craft-skill /device /rollback`), `setup-sovereign-env.sh`. FirstBoot seed ke `DATA_STORAGE/acode-sovereign/` (idempotent, tidak menimpa kustomisasi) dan mendaftarkannya sebagai global skill roots.
+- **Zero-setup bundled** (`src/bundled/`): AGENTS.md konstitusi, TASTE/MEMORY/USER, hooks.json, mcp.presets.json, `.acode-shadow-ignore`, 10 skills, 6 prompt (`/plan /god /audit /craft-skill /device /rollback`), `setup-sovereign-env.sh`. FirstBoot seed ke `DATA_STORAGE/acode-sovereign/` (idempotent, tidak menimpa kustomisasi) dan mendaftarkannya sebagai global skill roots.
 
 ### Konfigurasi profil & model
 
@@ -79,13 +85,13 @@ node .acode/opencode/opencode-cli.mjs serve --port 4096
 
 `serve` membuka endpoint OpenAI-compatible lokal (`http://127.0.0.1:4096/v1`) yang bisa dipakai sebagai provider di Acode. Tool bawaan: `read`, `write`, `edit`, `list`, `grep`, dan `bash` (opt-in dengan `--allow-bash`/`--yolo`; `--read-only` mematikan mutasi). Semua path file dijail ke workspace.
 
-Config manual (mis. untuk gateway Devora):
+Contoh konfigurasi gateway manual.
 
 ```json
 {
-  "baseUrl": "https://api.devora.my.id/v1",
+  "baseUrl": "https://api.example.com/v1",
   "apiKey": "sk-...",
-  "model": "devora-02/deepseek/deepseek-v4.1-flash-1017"
+  "model": "provider/model-id"
 }
 ```
 
@@ -414,9 +420,11 @@ When an eligible ad request is about to start, the current prompt and up to four
 
 Suggestions appear as a compact card above the message input after you opt in, stay through the reply, and hide while you compose. You can dismiss them or turn them off in AI settings. If Acode cannot supply the required advertising consent signals, suggestions stay off. Turning suggestions off clears advertising identities and cached cards.
 
-## Contributing
+## Contributing, Issues & Stars
 
-See [contributing.md](https://github.com/Acode-Foundation/acode-ai-agent/blob/main/contributing.md) for development setup, the extension API, advertising configuration, and release checks.
+Ikuti [panduan kontribusi](CONTRIBUTING.md) untuk pengembangan dan PR. Laporkan bug atau usulkan fitur lewat [GitHub Issues](https://github.com/KuuhakuID/agent-pungoe/issues/new/choose). Jika plugin ini membantu, beri [bintang di GitHub](https://github.com/KuuhakuID/agent-pungoe).
+
+Untuk pengajuan resmi ke Acode Store, simpan `ACODE_API_KEY` dengan izin yang sesuai sebagai repository secret. [publish.yml](.github/workflows/publish.yml) memakai action resmi Acode untuk mengajukan plugin baru ke review atau menerbitkan pembaruan. [Panduan penerbitan Acode](https://docs.acode.app/docs/getting-started/publish-from-ci)
 
 ## License
 

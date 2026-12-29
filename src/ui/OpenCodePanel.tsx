@@ -65,7 +65,7 @@ export function OpenCodePanel({
       setModelId(report.models[0] ?? "");
       setStatus(
         `${report.models.length} model OpenCode masuk model picker Acode. ` +
-          "Tutup panel, lalu pilih model OpenCode di picker chat — bisa ganti ke Devora kapan saja.",
+          "Tutup panel, lalu pilih model OpenCode di picker chat. Kamu bisa kembali ke provider sebelumnya kapan saja.",
       );
     } catch (cause) {
       setStatus("");
@@ -152,7 +152,7 @@ export function OpenCodePanel({
             <div class="oc-target">
               <Terminal size={14} strokeWidth={2} aria-hidden="true" />
               <span>
-                {endpoint ? `${endpoint.name} · ${modelId || "no model"}` : "Butuh custom endpoint (Devora/OpenAI-compatible)"}
+                {endpoint ? `${endpoint.name} · ${modelId || "no model"}` : "Butuh endpoint OpenAI-compatible"}
               </span>
             </div>
 
@@ -166,7 +166,7 @@ export function OpenCodePanel({
                 <Wand2 size={15} strokeWidth={2} aria-hidden="true" />
                 {bridgeBusy ? "Menambahkan…" : "Use OpenCode in Acode"}
               </button>
-              <span>Masuk ke model picker Acode — ganti Devora ↔ OpenCode kapan saja</span>
+              <span>Pilih OpenCode atau provider lain di model picker Acode</span>
             </div>
 
             <label class="oc-field">

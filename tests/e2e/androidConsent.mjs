@@ -1,7 +1,7 @@
 // Run only against a disposable emulator with a debuggable free Acode build.
 // Forward its webview_devtools_remote_<pid> socket to CDP_PORT (default 9555).
 // The UMP form labels/classes are private DOM, verified with UMP 4.0.0 / WebView 124.
-// Re-run before releases and after Acode, UMP, or WebView upgrades; see contributing.md.
+// Re-run before releases and after Acode, UMP, or WebView upgrades. See docs/development.md.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";

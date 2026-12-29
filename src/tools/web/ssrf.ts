@@ -4,8 +4,15 @@ const BLOCKED_HOSTS = new Set([
   "0.0.0.0",
   "::1",
   "::",
+]);
+
+const METADATA_HOSTS = new Set([
   "metadata.google.internal",
   "metadata.goog",
+  "169.254.169.254",
+  "::ffff:a9fe:a9fe", // IPv4-mapped metadata address, normalized by URL.
+  "::a9fe:a9fe",
+  "fd00:ec2::254",
 ]);
 
 const PRIVATE_V4 = [
@@ -32,7 +39,7 @@ export function assertPublicHttpUrl(value: string, options: { allowPrivate?: boo
   const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (!host) throw new Error("URL is missing a hostname.");
   // Cloud metadata endpoints stay blocked even with LAN unlock on.
-  if (host === "metadata.google.internal" || host === "metadata.goog") {
+  if (METADATA_HOSTS.has(host.replace(/\.$/, ""))) {
     throw new Error("Local and internal hosts are blocked.");
   }
   if (options.allowPrivate) {

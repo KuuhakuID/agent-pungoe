@@ -124,12 +124,9 @@ it("reconnect keeps an already verified local connection", async () => {
   ]);
 });
 
-it.each([
-  ["192.168.1.5", true],
-  ["", false],
-] as const)("reconnect attempts promotion with local IPs %j (promotion succeeds: %s)", async (localIps, promoted) => {
+it.each([true, false])("reconnect attempts promotion on a known local IP (promotion succeeds: %s)", async (promoted) => {
   const { run, commands } = fixture(
-    ["", "", tlsConnected, promoted ? connected : "", tlsConnected], undefined, { mdns, localIps },
+    ["", "", tlsConnected, promoted ? connected : "", tlsConnected], undefined, { mdns, localIps: "192.168.1.5" },
   );
   const result = await run("reconnect");
   expect(commands()).toContain(`adb connect '${tls}' 2>&1`);

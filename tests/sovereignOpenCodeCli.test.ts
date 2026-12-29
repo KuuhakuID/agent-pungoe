@@ -28,13 +28,13 @@ describe("OpenCode CLI argument and config parsing", () => {
       "fix",
       "the",
       "bug",
-      "--model=devora/model",
+      "--model=gateway/model",
       "--allow-bash",
       "--max-steps",
       "7",
     ]);
     expect(flags._).toEqual(["run", "fix", "the", "bug"]);
-    expect(flags.model).toBe("devora/model");
+    expect(flags.model).toBe("gateway/model");
     expect(flags["allow-bash"]).toBe(true);
     expect(flags["max-steps"]).toBe("7");
   });
@@ -57,15 +57,15 @@ describe("OpenCode CLI argument and config parsing", () => {
   it("normalizes an OpenCode-style provider config and strips the provider prefix", () => {
     const config = cli.normalizeConfig(
       {
-        model: "devora/model-a",
+        model: "gateway/model-a",
         provider: {
-          devora: {
+          gateway: {
             options: { baseURL: "https://api.example.com/v1", apiKey: "sk-test" },
             models: { "model-a": { name: "Model A" } },
           },
         },
       },
-      { model: "devora/model-a" },
+      { model: "gateway/model-a" },
     );
     expect(config.baseUrl).toBe("https://api.example.com/v1");
     expect(config.apiKey).toBe("sk-test");

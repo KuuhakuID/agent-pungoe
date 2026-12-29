@@ -4,10 +4,10 @@ import { loadOpenCodeBridge } from "../src/opencode/bridgeSource";
 import { ensureOpenCodeCli, runOpenCodeCli } from "../src/opencode/runtime";
 import { buildOpenCodeConfig, createOpenCodeTools, shellQuote } from "../src/tools/opencodeCli";
 
-const model = { providerId: "devora", modelId: "deepseek/test", thinkingLevel: "off" };
+const model = { providerId: "gateway", modelId: "deepseek/test", thinkingLevel: "off" };
 const settings = {
   customEndpoints: [
-    { id: "devora", name: "Devora", baseUrl: "https://api.devora.my.id/v1", models: [] },
+    { id: "gateway", name: "Gateway", baseUrl: "https://api.example.com/v1", models: [] },
   ],
 };
 const loadAsset = async (file: string) =>
@@ -39,16 +39,16 @@ describe("OpenCode plugin bridge helpers", () => {
   it("builds a config without dropping the key and trims trailing slashes", () => {
     expect(
       buildOpenCodeConfig({
-        baseUrl: "https://api.devora.my.id/v1///",
-        model: "devora-02/deepseek/deepseek-v4.1-flash-1017",
+        baseUrl: "https://api.example.com/v1///",
+        model: "gateway/model-id",
         apiKey: "sk-test",
-        name: "Devora",
+        name: "Gateway",
       }),
     ).toEqual({
-      baseUrl: "https://api.devora.my.id/v1",
-      model: "devora-02/deepseek/deepseek-v4.1-flash-1017",
+      baseUrl: "https://api.example.com/v1",
+      model: "gateway/model-id",
       apiKey: "sk-test",
-      name: "Devora",
+      name: "Gateway",
     });
   });
 
@@ -97,7 +97,7 @@ describe("OpenCode GUI runtime", () => {
           session: "/tmp/session.json",
         }),
       prompt: "fix the bug",
-      model: "devora-02/deepseek/deepseek-v4.1-flash-1017",
+      model: "gateway/model-id",
     });
     expect(result).toMatchObject({
       ok: true,
@@ -189,7 +189,7 @@ describe("OpenCode setup tool", () => {
     const decoded = JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
     expect(decoded).toMatchObject({
       apiKey: "sk-test",
-      baseUrl: "https://api.devora.my.id/v1",
+      baseUrl: "https://api.example.com/v1",
       model: "deepseek/test",
     });
     expect(workspace.files.get(".acode/opencode/config.example.json")).not.toContain("sk-test");

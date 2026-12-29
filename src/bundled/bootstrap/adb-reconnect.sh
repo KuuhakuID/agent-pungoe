@@ -54,8 +54,8 @@ mdns_endpoints() {
         for (i = 1; i <= n; i++) {
             ip = tolower(ips[i])
             if (ip ~ /^127[.]/ || ip == "::1") continue
-            if (ipv4(ip)) { own[ip] = 1; known = 1 }
-            else if (ipv6(ip)) { own["[" ip "]"] = 1; known = 1 }
+            if (ipv4(ip)) own[ip] = 1
+            else if (ipv6(ip)) own["[" ip "]"] = 1
         }
     }
     { sub(/\r$/, "") }
@@ -64,7 +64,7 @@ mdns_endpoints() {
         host = tolower($3)
         sub(/:[0-9]+$/, "", host)
         if (host ~ /^(127[.]|\[::1\]$)/) loopback[++local_count] = $3
-        else if (!known || host in own) remote[++remote_count] = $3
+        else if (host in own) remote[++remote_count] = $3
     }
     END {
         for (i = 1; i <= local_count && count < 3; i++) { print loopback[i]; count++ }

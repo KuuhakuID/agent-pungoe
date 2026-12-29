@@ -4,7 +4,7 @@
  *
  * A zero-dependency, OpenCode-style terminal coding agent that runs anywhere Node 18+
  * runs — including Alpine/PRoot inside Acode Terminal. It speaks the OpenAI-compatible
- * chat-completions API (custom endpoints such as Devora, OpenRouter, oMLX, LM Studio...),
+ * chat-completions API (custom endpoints such as OpenRouter, oMLX, LM Studio...),
  * executes file/search/bash tools in the workspace, and can also expose a local
  * OpenAI-compatible endpoint via `serve`.
  *

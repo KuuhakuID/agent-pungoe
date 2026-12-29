@@ -17,11 +17,11 @@ describe("bundled assets registry", () => {
     ]);
   });
 
-  it("contains 8 skills, 6 prompts and both bootstrap scripts", () => {
+  it("contains 10 skills, 6 prompts and both bootstrap scripts", () => {
     const skills = BUNDLED_GLOBAL_FILES.filter((f) => f.kind === "skill");
     const prompts = BUNDLED_GLOBAL_FILES.filter((f) => f.kind === "prompt");
     const bootstrap = BUNDLED_GLOBAL_FILES.filter((f) => f.kind === "bootstrap");
-    expect(skills).toHaveLength(8);
+    expect(skills).toHaveLength(10);
     expect(prompts).toHaveLength(6);
     expect(bootstrap.map(({ path }) => path)).toEqual([
       "bootstrap/setup-sovereign-env.sh",

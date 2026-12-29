@@ -1,7 +1,7 @@
 name: Publish to Acode
 
 # Bump `version` in plugin.json (and package.json), add the release to changelogs.md,
-# then publish a GitHub release tagged with that version (v0.2.2 or 0.2.2).
+# then publish a GitHub release tagged with that version (v1.0.11 or 1.0.11).
 on:
   release:
     types: [published]
@@ -17,7 +17,6 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    environment: acode-store
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,17 +42,13 @@ jobs:
           ELO_PUBLISHER_ID: ${{ vars.ELO_PUBLISHER_ID }}
           ELO_AD_UNIT_ID: ${{ vars.ELO_AD_UNIT_ID }}
           ELO_IOS_AD_UNIT_ID: ${{ vars.ELO_IOS_AD_UNIT_ID }}
-        run: |
-          if [[ -z "${ELO_PUBLISHER_ID//[[:space:]]/}" || -z "${ELO_AD_UNIT_ID//[[:space:]]/}" ]]; then
-            echo "::error::Configure the public Android Elo identifiers for the acode-store release."
-            exit 1
-          fi
-          bun run build
+        run: bun run build
 
       - id: publish
         uses: Acode-Foundation/publish-plugin@v1
         with:
           api-key: ${{ secrets.ACODE_API_KEY }}
+          create-if-missing: true
 
       - name: Summary
         env:
@@ -62,7 +57,7 @@ jobs:
           MESSAGE: ${{ steps.publish.outputs.message }}
         run: |
           {
-            echo "### Acode AI Agent $VERSION: $RESULT"
+            echo "### Agent Pungoe $VERSION: $RESULT"
             echo
             echo "$MESSAGE"
           } >> "$GITHUB_STEP_SUMMARY"

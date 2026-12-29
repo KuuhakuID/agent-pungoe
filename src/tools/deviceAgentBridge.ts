@@ -281,7 +281,7 @@ async function resolveAdbTarget(
 
   const localHosts = new Set<string>();
   const isLocal = (endpoint: string) => {
-    if (!localHosts.size) return true;
+    if (!reconnect) return true;
     const host = isIpEndpoint(endpoint) ? endpointHost(endpoint) : "";
     return LOOPBACK_HOST.test(host) || localHosts.has(host);
   };

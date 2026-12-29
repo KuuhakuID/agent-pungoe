@@ -195,8 +195,8 @@ const buildConfig = {
       );
     }
     // Keep the agent and provider SDKs within the mobile bundle budget.
-    if ((output?.bytes ?? 0) > 3_100_000) {
-      throw new Error(`AI bundle exceeds the 3.10 MB sovereign budget: ${output.bytes} bytes`);
+    if (output.bytes >= 3_100_000) {
+      throw new Error(`AI bundle must be under 3,100,000 bytes: ${output.bytes} bytes`);
     }
     await packZip();
     console.log("Production build complete.");

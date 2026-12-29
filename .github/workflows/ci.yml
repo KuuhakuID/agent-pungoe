@@ -45,7 +45,7 @@ jobs:
             file=$(bun -p "require('./plugin.json').$key")
             unzip -p plugin.zip "$file" | cmp - "$file"
           done
-          if unzip -Z1 plugin.zip | grep -Eq '(^|/)contributing\.md$'; then exit 1; fi
+          if unzip -Z1 plugin.zip | grep -Eiq '(^|/)contributing\.md$'; then exit 1; fi
           for file in LICENSE NOTICE; do
             unzip -p plugin.zip "licenses/elo/$file" | cmp - "node_modules/@elo-ads/web-sdk/$file"
           done
