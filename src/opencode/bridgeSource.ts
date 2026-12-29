@@ -23,7 +23,7 @@ export const OPENCODE_BRIDGE_START = [
   "});",
 ].join("\n");
 export const OPENCODE_BRIDGE_PORT = 8781;
-export const OPENCODE_BRIDGE_VERSION = "1.2.2";
+export const OPENCODE_BRIDGE_VERSION = "1.2.3";
 export const OPENCODE_BRIDGE_PROVIDER_ID = "opencode-acode";
 export const OPENCODE_BRIDGE_NAME = "OpenCode Free (Acode)";
 export const OPENCODE_BRIDGE_BASE_URL = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/v1`;

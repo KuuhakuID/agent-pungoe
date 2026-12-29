@@ -98,7 +98,7 @@ describe("Sovereign OpenCode bridge setup", () => {
 
   const modelList = '{"data":[{"id":"opencode/fixture-free"}]}';
   const models = ["opencode/fixture-free"];
-  const health = '{"ok":true,"version":"1.2.2"}';
+  const health = '{"ok":true,"version":"1.2.3"}';
 
   afterEach(async () => {
     await disposeOpenCodeBridges();

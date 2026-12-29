@@ -1,3 +1,9 @@
+# 2.1.3
+
+Refines OpenCode fallback rotation timing and placeholder filtering (`vivo V2158` live verification).
+
+- **OpenCode Bridge `v1.2.3`**: Widens fallback probe timeout from `15s` to `22s` (accommodates cold-start warm-up and Web Search turns) and treats `"(OpenCode finished with no text response)"` as empty during fallback rotation so healthy models keep answering cleanly.
+
 # 2.1.2
 
 Fixes empty fallback responses during OpenCode auto-rotation (live-verified on `vivo V2158` Android 14).

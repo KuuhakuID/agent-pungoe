@@ -36,7 +36,7 @@ import { promisify } from "node:util";
 process.env.OPENCODE_CLIENT ||= "desktop";
 
 const execFileAsync = promisify(execFile);
-const BRIDGE_VERSION = "1.2.2";
+const BRIDGE_VERSION = "1.2.3";
 const BRIDGE_TOKEN = (process.env.OPENCODE_BRIDGE_TOKEN || "").trim();
 const OPENCODE_ENV = { ...process.env, OPENCODE_CLIENT: "desktop" };
 delete OPENCODE_ENV.OPENCODE_BRIDGE_TOKEN;
@@ -361,7 +361,7 @@ const FREE_LIMIT_DEFAULT_COOLDOWN_MS = 60_000;
 const FALLBACK_STALL_COOLDOWN_MS = 120_000;
 const ROTATE_PROBE_TIMEOUT_MS = Math.max(
   5_000,
-  Math.min(RUN_TIMEOUT, Number(process.env.OPENCODE_ROTATE_PROBE_MS) || 15_000),
+  Math.min(RUN_TIMEOUT, Number(process.env.OPENCODE_ROTATE_PROBE_MS) || 22_000),
 );
 const modelCooldowns = new Map();
 const nonReplayableErrors = new WeakSet();
@@ -1493,12 +1493,13 @@ const server = createServer(async (req, res) => {
               : undefined,
           });
           if (closed()) return;
+          const trimmed = String(text ?? "").trim();
           if (
             isFallback &&
             !emitted &&
             !chunk &&
             !res.headersSent &&
-            (probeTimedOut || !String(text ?? "").trim())
+            (probeTimedOut || !trimmed || trimmed === "(OpenCode finished with no text response)")
           ) {
             modelCooldowns.set(candidate, Date.now() + FALLBACK_STALL_COOLDOWN_MS);
             continue;
