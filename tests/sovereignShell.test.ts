@@ -279,7 +279,6 @@ describe("Sovereign OpenCode bridge setup", () => {
           "  esac",
           '  FIXTURE="$fixture" command node -e "globalThis.fetch = async () => new Response(process.env.FIXTURE); $2" "$3" "$4"',
           "}",
-          "export -f wget node",
           command,
         ].join("\n"),
       );
