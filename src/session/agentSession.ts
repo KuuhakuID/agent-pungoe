@@ -151,8 +151,9 @@ import {
   OPENCODE_BRIDGE_REL,
   OPENCODE_BRIDGE_START,
   OPENCODE_BRIDGE_START_REL,
-  OPENCODE_SEED_REL,
-  loadOpenCodeBridgeAssets,
+  OPENCODE_BRIDGE_PROVIDER_ID,
+  OPENCODE_BRIDGE_VERSION,
+  loadOpenCodeBridge,
   parseOpenCodeBridgeResponse,
 } from "../opencode/bridgeSource";
 import { showToast } from "../platform/toast";
@@ -193,6 +194,7 @@ export type RevertResult = {
 
 // Chats share a workspace's foreground Executor. Only plugin unload owns teardown.
 type BridgeState = {
+  token?: string;
   daemon?: Promise<TerminalDaemon>;
   pending?: Promise<{ models: string[] }>;
   exitCode?: number;
@@ -957,7 +959,8 @@ export class AgentSession {
         // Wireless ADB: optional/experimental, isolated (checks for adb at runtime).
         ...createWirelessAdbTools({
           hasShell: Boolean(this.#env.shell),
-          shellExec: (command, signal) => this.#relayExec(command, signal),
+          shellExec: (command, signal, timeoutSec = 30) =>
+            this.#openCodeShell(command, signal, timeoutSec),
         }),
         // Sovereign OpenCode CLI: zero-dependency agent shipped in plugin.zip, run via
         // the Terminal shell. Setup keeps provider keys in $HOME, never in the project.
@@ -1111,8 +1114,25 @@ export class AgentSession {
             },
             // Sovereign Interleaved Thinking: replay reasoning verbatim for OpenAI-compatible APIs.
             beforeProviderRequest: (request) => {
-              if (!isOpenAICompletionsModel(request.model)) return undefined;
-              return { payload: applyInterleavedThinking(request.payload) };
+              const bridge = request.model.provider === OPENCODE_BRIDGE_PROVIDER_ID;
+              if (!bridge && !isOpenAICompletionsModel(request.model)) return undefined;
+              const payload = applyInterleavedThinking(request.payload);
+              if (bridge && payload && typeof payload === "object" && !Array.isArray(payload)) {
+                return {
+                  payload: {
+                    ...payload,
+                    acode_bridge: {
+                      sessionId: this.id,
+                      permissionMode: this.#settings().permissionMode,
+                      godMode: sovereignSettings().value.godMode,
+                      cwd: this.#env.shell?.root,
+                      token: openCodeBridges.get(this.#env.shell?.root ?? this.workspace.info.rootUri)?.token,
+                      structuredTools: true,
+                    },
+                  },
+                };
+              }
+              return { payload };
             },
             // Sovereign lifecycle hooks: OnFinish (Hermes skill reflection threshold).
             afterRun: () => {
@@ -1405,12 +1425,15 @@ export class AgentSession {
       .catch(() => undefined)
       .then(() => this.#setupBridge(shell, root, state, cached));
     state.pending = pending;
+    let ready = false;
     try {
-      return await pending;
+      const result = await pending;
+      ready = true;
+      return result;
     } finally {
       if (state.pending === pending) {
         state.pending = undefined;
-        if (!state.daemon && openCodeBridges.get(root) === state) openCodeBridges.delete(root);
+        if (!ready && !state.daemon && openCodeBridges.get(root) === state) openCodeBridges.delete(root);
       }
     }
   }
@@ -1422,31 +1445,39 @@ export class AgentSession {
     checkActive();
     state.exitCode = undefined;
     const fetchScript = [
-      "fetch(process.argv[1], { signal: AbortSignal.timeout(Number(process.argv[2]) * 1000) })",
+      "const token = process.env.OPENCODE_BRIDGE_TOKEN;",
+      'fetch(process.argv[1], { headers: token ? { "x-acode-bridge-token": token } : {}, signal: AbortSignal.timeout(Number(process.argv[2]) * 1000) })',
       '.then((res) => { if (!res.ok) throw new Error("HTTP " + res.status); return res.text(); })',
       ".then((body) => console.log(body))",
       ".catch((error) => { console.error(error.cause?.code ?? error.message); process.exitCode = 1; });",
     ].join("");
-    const probe = (url: string, timeout: number) => {
+    const probe = (url: string, timeout: number, token?: string) => {
       const target = shellQuote(url);
-      return this.#openCodeShell(
-        `if body=$(wget -q -T ${timeout} -O- ${target} 2>/dev/null) && [ -n "$body" ]; then ` +
-          `printf '%s\\n' "$body"; else node -e ${shellQuote(fetchScript)} ${target} ${timeout}; fi`,
+      const fetch = `node -e ${shellQuote(fetchScript)} ${target} ${timeout}`;
+      return openCodeShell(
+        shell,
+        token ? fetch :
+          `if body=$(wget -q -T ${timeout} -O- ${target} 2>/dev/null) && [ -n "$body" ]; then ` +
+          `printf '%s\\n' "$body"; else ${fetch}; fi`,
         undefined,
         timeout * 2 + 5,
+        token ? { OPENCODE_BRIDGE_TOKEN: token } : undefined,
       );
     };
     const healthUrl = OPENCODE_BRIDGE_BASE_URL.replace(/\/v1$/, "/health");
-    const healthy = async () => parseOpenCodeBridgeResponse(await probe(healthUrl, 2))?.ok === true;
+    const healthy = async () => {
+      if (!state.token) return false;
+      const health = parseOpenCodeBridgeResponse(await probe(healthUrl, 2, state.token));
+      return health?.ok === true && health.version === OPENCODE_BRIDGE_VERSION;
+    };
     let prepared = false;
     const start = async () => {
       checkActive();
       if (!prepared) {
-        const [bridge, seed] = await loadOpenCodeBridgeAssets();
+        const bridge = await loadOpenCodeBridge();
         await this.workspace.writeText(OPENCODE_BRIDGE_REL, bridge);
         if (!shell.startDaemon)
           await this.workspace.writeText(OPENCODE_BRIDGE_START_REL, OPENCODE_BRIDGE_START);
-        await this.workspace.writeText(OPENCODE_SEED_REL, seed);
         const installed = await this.#openCodeShell(
           'for bin in "$OPENCODE_BIN" opencode "$HOME/.opencode/bin/opencode" /usr/local/bin/opencode /usr/bin/opencode; do ' +
             'file=$(command -v "$bin" 2>/dev/null) && [ -f "$file" ] && [ -x "$file" ] && { echo OPENCODE_OK; break; }; done',
@@ -1461,23 +1492,31 @@ export class AgentSession {
         prepared = true;
       }
       checkActive();
+      const old = state.daemon;
+      state.daemon = undefined;
+      if (old) await (await old).stop();
+      else await this.#openCodeShell(`node ${OPENCODE_BRIDGE_REL} --stop`, undefined, 10);
+      checkActive();
+      state.token ??= globalThis.crypto?.randomUUID?.() ??
+        Array.from(globalThis.crypto.getRandomValues(new Uint8Array(24)), (byte) =>
+          byte.toString(16).padStart(2, "0"),
+        ).join("");
       if (shell.startDaemon) {
-        const old = state.daemon;
-        state.daemon = undefined;
-        await (await old)?.stop();
-        checkActive();
-        await launchBridgeDaemon(shell, root, state);
+        await launchBridgeDaemon(shell, root, state, state.token);
         return;
       }
       const launcher = `node ${OPENCODE_BRIDGE_START_REL}`;
-      await this.#openCodeShell(
+      await openCodeShell(
+        shell,
         `if command -v setsid >/dev/null 2>&1; then setsid ${launcher}; else nohup ${launcher}; fi ` +
           `</dev/null >> ${OPENCODE_BRIDGE_LOG_REL} 2>&1`,
         undefined,
         15,
+        { OPENCODE_BRIDGE_TOKEN: state.token },
       );
     };
-    if (!(await healthy())) await start();
+    let ready = await healthy();
+    if (!ready) await start();
     const modelsUrl = `${OPENCODE_BRIDGE_BASE_URL}/models${cached ? "?cached=1" : ""}`;
     let lastProbe = "";
     for (let attempt = 0; attempt < 30; attempt++) {
@@ -1490,9 +1529,13 @@ export class AgentSession {
         const models = data
           .map((item) => item?.id)
           .filter((id): id is string => typeof id === "string" && id.length > 0);
-        if (models.length && state.exitCode === undefined) return { models };
+        if (models.length && state.exitCode === undefined) {
+          ready ||= await healthy();
+          checkActive();
+          if (ready && state.exitCode === undefined) return { models };
+        }
       }
-      if (attempt === 2 && !(await healthy())) await start();
+      if (attempt === 2 && !(ready ||= await healthy())) await start();
       if (attempt < 29) await new Promise((resolve) => setTimeout(resolve, 1000));
     }
     checkActive();
@@ -1876,6 +1919,7 @@ async function openCodeShell(
   command: string,
   signal?: AbortSignal,
   timeoutSec = 300,
+  env?: NonNullable<Parameters<TerminalShell["exec"]>[1]>["env"],
 ): Promise<string> {
   if (!shell) return "";
   const chunks: string[] = [];
@@ -1883,6 +1927,7 @@ async function openCodeShell(
     command,
     {
       timeout: timeoutSec,
+      env,
       onOutput: (text: string, _ctx: unknown) => {
         chunks.push(text);
       },
@@ -1900,7 +1945,7 @@ async function bridgeLogDetail(shell: TerminalShell, fallback = ""): Promise<str
 
 // Publish the launch before Executor can emit exit or plugin unload can request stop.
 // The callback retains only the shell, never the chat that started the bridge.
-async function launchBridgeDaemon(shell: TerminalShell, root: string, state: BridgeState) {
+async function launchBridgeDaemon(shell: TerminalShell, root: string, state: BridgeState, token: string) {
   state.exitCode = undefined;
   const onExit = (code: number) => {
     if (openCodeBridges.get(root) !== state || state.daemon !== daemon) return;
@@ -1915,7 +1960,7 @@ async function launchBridgeDaemon(shell: TerminalShell, root: string, state: Bri
   const daemon = Promise.resolve().then(() =>
     shell.startDaemon!(
       `exec node ${OPENCODE_BRIDGE_REL} >> ${OPENCODE_BRIDGE_LOG_REL} 2>&1`,
-      { env: { OPENCODE_CLIENT: "desktop" }, onExit },
+      { env: { OPENCODE_CLIENT: "desktop", OPENCODE_BRIDGE_TOKEN: token }, onExit },
     ),
   );
   state.daemon = daemon;

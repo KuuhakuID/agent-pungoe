@@ -1261,11 +1261,15 @@
 .file-result-link:hover .file-result-open {
   opacity: 0.8;
 }
-.terminal-output {
+.terminal-body {
   margin: 3px 0 9px 19px;
   width: calc(100% - 19px);
   min-width: 0;
   max-width: calc(100% - 19px);
+}
+.terminal-cmd,
+.terminal-output {
+  margin: 0;
   max-height: 260px;
   overflow-y: auto;
   overflow-x: hidden;
@@ -1282,6 +1286,12 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+.terminal-cmd {
+  margin-bottom: 3px;
+  padding: 5px 10px;
+  background: var(--surface);
+  color: var(--fg);
 }
 .terminal-output.empty {
   color: var(--muted);

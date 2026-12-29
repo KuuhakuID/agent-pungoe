@@ -76,6 +76,7 @@ describe("Sovereign OpenCode bridge setup", () => {
 
   const modelList = '{"data":[{"id":"opencode/fixture-free"}]}';
   const models = ["opencode/fixture-free"];
+  const health = '{"ok":true,"version":"1.0.9"}';
 
   afterEach(async () => {
     await disposeOpenCodeBridges();
@@ -84,15 +85,18 @@ describe("Sovereign OpenCode bridge setup", () => {
   });
 
   it("extracts model JSON surrounded by shell noise and reuses the healthy bridge", async () => {
-    const startDaemon = vi.fn();
+    const startDaemon = vi.fn(async () => ({ stop: async () => {} }));
     const { session, starts, workspace } = bridgeSession((command) => {
-      if (command.includes("/health")) return '{"ok":true}';
+      if (command.includes("/health")) return health;
+      if (command.includes("OPENCODE_OK")) return "OPENCODE_OK";
+      if (command.includes("--stop")) return "";
       expect(command).toContain("/v1/models?cached=1");
       return `Alpine shell\n\x1b[32m${modelList}\x1b[0m\nDone`;
     }, startDaemon);
     await expect(session.openCodeBridgeSetup(true)).resolves.toEqual({ models });
-    expect(workspace.writeText).not.toHaveBeenCalled();
-    expect(startDaemon).not.toHaveBeenCalled();
+    await expect(session.openCodeBridgeSetup(true)).resolves.toEqual({ models });
+    expect(workspace.writeText).toHaveBeenCalledOnce();
+    expect(startDaemon).toHaveBeenCalledOnce();
     expect(starts()).toHaveLength(0);
   });
 
@@ -100,7 +104,7 @@ describe("Sovereign OpenCode bridge setup", () => {
     const stop = vi.fn(async () => {});
     const startDaemon = vi.fn(async () => ({ stop }));
     const run = (command: string) => {
-      if (command.includes("/health")) return startDaemon.mock.calls.length ? '{"ok":true}' : "";
+      if (command.includes("/health")) return startDaemon.mock.calls.length ? health : "";
       if (command.includes("OPENCODE_OK")) return "OPENCODE_OK";
       return modelList;
     };
@@ -109,7 +113,7 @@ describe("Sovereign OpenCode bridge setup", () => {
     await Promise.all([first.session.openCodeBridgeSetup(true), second.session.openCodeBridgeSetup()]);
     expect(startDaemon).toHaveBeenCalledExactlyOnceWith(
       "exec node .acode/opencode/opencode-bridge.mjs >> .acode/opencode/bridge.log 2>&1",
-      { env: { OPENCODE_CLIENT: "desktop" }, onExit: expect.any(Function) },
+      { env: { OPENCODE_CLIENT: "desktop", OPENCODE_BRIDGE_TOKEN: expect.any(String) }, onExit: expect.any(Function) },
     );
     expect(first.starts()).toHaveLength(0);
     expect(first.workspace.writeText).not.toHaveBeenCalledWith(expect.stringContaining("start-bridge"), expect.anything());
@@ -128,7 +132,8 @@ describe("Sovereign OpenCode bridge setup", () => {
     let launches = 0;
     const { session, starts } = bridgeSession((command) => {
       if (command.includes("OPENCODE_OK")) return "OPENCODE_OK";
-      if (command.includes("/health")) return "";
+      if (command.includes("/health")) return launches === 2 ? health : "";
+      if (command.includes("--stop")) return "";
       events.push("probe");
       return launches === 2 ? modelList : "";
     }, async (_command, opts) => {
@@ -196,7 +201,7 @@ describe("Sovereign OpenCode bridge setup", () => {
     let exit!: (code: number) => void;
     const { session } = bridgeSession((command) => {
       if (command.includes("OPENCODE_OK")) return "OPENCODE_OK";
-      if (command.includes("/health")) return "";
+      if (command.includes("/health")) return health;
       if (command.includes("tail -n 1")) return "noise\nbridge stopped";
       return modelList;
     }, async (_command, opts) => {
@@ -212,14 +217,15 @@ describe("Sovereign OpenCode bridge setup", () => {
 
   it.each([0, 1])("falls back to Node when wget returns no body with status %i", async (status) => {
     const { session, starts } = bridgeSession((command) => {
-      if (command.includes("command -v")) return "OPENCODE_OK";
+      if (command.includes("OPENCODE_OK")) return "OPENCODE_OK";
+      if (command.includes("--stop") || command.includes("start-bridge.mjs")) return "";
       // Run the real probe script in Bash, substituting only wget and the HTTP response.
       return runShell([
         `wget() { return ${status}; }`,
         'node() {',
         '  [ "$1" = -e ] || return 1',
         '  case "$3" in',
-        `    */health) fixture='{"ok":true}' ;;`,
+        `    */health) fixture='${health}' ;;`,
         `    */v1/models) fixture='${modelList}' ;;`,
         '    *) return 1 ;;',
         '  esac',
@@ -230,7 +236,8 @@ describe("Sovereign OpenCode bridge setup", () => {
       ].join("\n"));
     });
     await expect(session.openCodeBridgeSetup()).resolves.toEqual({ models });
-    expect(starts()).toHaveLength(0);
+    await expect(session.openCodeBridgeSetup()).resolves.toEqual({ models });
+    expect(starts()).toHaveLength(1);
   });
 
   it.each([true, false])("falls back without startDaemon, retries once and reports the log, recovers=%s", async (recovers) => {
@@ -246,7 +253,8 @@ describe("Sovereign OpenCode bridge setup", () => {
         return "";
       }
       if (command.includes("OPENCODE_OK")) return "OPENCODE_OK";
-      if (command.includes("/health")) return "ECONNREFUSED";
+      if (command.includes("--stop")) return "";
+      if (command.includes("/health")) return launches === 2 && recovers ? health : "ECONNREFUSED";
       if (command.includes("tail -n 1")) return "opencode-bridge: startup failed";
       probes++;
       return launches === 2 && recovers ? modelList : "ECONNREFUSED";

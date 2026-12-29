@@ -1,3 +1,9 @@
+# 1.0.9
+
+- OpenCode isolates chats by workspace, handles permission requests and pending forms, and interrupts cancelled runs. Private session exports stay out of the plugin.
+- The work log shows live OpenCode tool calls with expandable commands, results and errors.
+- Android device tools can connect to local ADB and run shell commands with the configured approval mode.
+
 # 1.0.5
 
 - Added: public-egress IP check before each prompt. If the IP changed (Wi-Fi/mobile switch), the bridge restarts OpenCode service and re-forks before asking, so stale provider connections cannot hang.

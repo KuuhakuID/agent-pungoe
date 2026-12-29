@@ -59,6 +59,8 @@ zip
 function loadFile(root, folder) {
   const distFiles = fs.readdirSync(folder);
   distFiles.forEach((file) => {
+    // Older builds may have left a private session export in dist.
+    if (file.toLowerCase() === "opencode-seed.json") return;
     const stat = fs.statSync(path.join(folder, file));
 
     if (stat.isDirectory()) {

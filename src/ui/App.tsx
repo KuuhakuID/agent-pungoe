@@ -129,7 +129,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
   useEffect(() => {
     setDismissedTray("");
   }, [state.activeChatId]);
-  const followKey = `${state.activeChatId}:${state.messages.length}:${running ? "run" : "idle"}:${state.queued.length}:${state.compacting ? "c" : ""}:${state.activities.length}:${state.activities.at(-1)?.status ?? ""}:${state.approval?.id ?? ""}:${state.questionnaire?.id ?? ""}:${state.recovery?.kind ?? ""}:${state.retry?.attempt ?? ""}`;
+  const followKey = `${state.activeChatId}:${state.messages.length}:${running ? "run" : "idle"}:${state.queued.length}:${state.compacting ? "c" : ""}:${state.activities.length}:${state.activities[state.activities.length - 1]?.status ?? ""}:${state.approval?.id ?? ""}:${state.questionnaire?.id ?? ""}:${state.recovery?.kind ?? ""}:${state.retry?.attempt ?? ""}`;
   const { showLatest, jumpToLatest, pin, captureThread } = useChatScroll(scrollRef, followKey);
 
   const turns = useMemo(() => {
@@ -293,7 +293,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
   const [versions, setVersions] = useState<Map<string, PromptVersions>>(new Map());
   // On an empty branch of a chat that has history elsewhere: the newest entry to restore.
   const [elsewhere, setElsewhere] = useState<string>();
-  const versionsKey = `${state.activeChatId}:${state.messages.length}:${state.messages.at(-1)?.timestamp ?? ""}`;
+  const versionsKey = `${state.activeChatId}:${state.messages.length}:${state.messages[state.messages.length - 1]?.timestamp ?? ""}`;
   useEffect(() => {
     if (running) return;
     let live = true;
@@ -459,7 +459,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
       : undefined,
   };
   const stateErrorShown = Boolean(state.error && !turns.some((turn) => turn.error === state.error));
-  const lastTurnError = turns.at(-1)?.error;
+  const lastTurnError = turns[turns.length - 1]?.error;
 
   return (
     <div class="agent-shell" ref={shellRef}>
@@ -663,7 +663,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
             {running &&
               !state.compacting &&
               !turns.some((turn) => turn.streaming) &&
-              !turns.at(-1)?.answer && <WorkingIndicator label={workingLabel} />}
+              !turns[turns.length - 1]?.answer && <WorkingIndicator label={workingLabel} />}
           </div>
         )}
         {stateErrorShown && <ErrorNotice message={state.error!} {...failureActions} />}

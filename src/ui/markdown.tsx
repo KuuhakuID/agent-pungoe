@@ -131,7 +131,7 @@ function openWorkspacePath(path: string, workspace?: WorkspaceInfo): void {
       return;
     }
     const EditorFile = acode.require("EditorFile");
-    const name = uri.split(/[/\\]/).filter(Boolean).at(-1) || uri;
+    const name = uri.split(/[/\\]/).filter(Boolean).pop() || uri;
     new EditorFile(name, { uri, render: true });
   } catch {
     // Opening is best-effort for host-specific paths.

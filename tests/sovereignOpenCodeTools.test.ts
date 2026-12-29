@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
-import { loadOpenCodeBridgeAssets } from "../src/opencode/bridgeSource";
+import { loadOpenCodeBridge } from "../src/opencode/bridgeSource";
 import { ensureOpenCodeCli, runOpenCodeCli } from "../src/opencode/runtime";
 import { buildOpenCodeConfig, createOpenCodeTools, shellQuote } from "../src/tools/opencodeCli";
 
@@ -65,12 +65,11 @@ describe("OpenCode plugin bridge helpers", () => {
 });
 
 describe("OpenCode GUI runtime", () => {
-  it("loads bridge and seed from separate plugin assets", async () => {
+  it("loads the bridge without requiring a private session export", async () => {
     const load = vi.fn(loadAsset);
-    const [bridge, seed] = await loadOpenCodeBridgeAssets(load);
-    expect(load.mock.calls).toEqual([["opencode-bridge.mjs"], ["opencode-seed.json"]]);
+    const bridge = await loadOpenCodeBridge(load);
+    expect(load.mock.calls).toEqual([["opencode-bridge.mjs"]]);
     expect(bridge).toContain("node:");
-    expect(JSON.parse(seed)).toBeTypeOf("object");
   });
 
   it.each(["OpenCode CLI for Acode", "x".repeat(10_001)])(

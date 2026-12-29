@@ -1,4 +1,5 @@
 import type { ToolActivity, TranscriptMessage } from "../core/types";
+import { OPENCODE_BRIDGE_PROVIDER_ID } from "../opencode/bridgeSource";
 
 type AgentMessage = TranscriptMessage;
 import { userPartsFromMessage, type UserPart } from "./composerDraft";
@@ -203,6 +204,8 @@ export function presentTool(
   const path = firstString(args, ["path", "file_path", "filePath", "filename", "target"]);
   const query = firstString(args, ["query", "pattern", "search", "needle"]);
   switch (name) {
+    case "read_file":
+    case "file_read":
     case "read":
       return { kind: "read", label: "Read file", detail: readDetail(path, args, output) };
     case "list_dir":
@@ -211,6 +214,8 @@ export function presentTool(
         label: "Listed folder",
         detail: path && path !== "." ? path : undefined,
       };
+    case "grep_search":
+    case "search":
     case "grep":
       return { kind: "search", label: "Searched files", detail: query };
     case "glob":
@@ -227,8 +232,12 @@ export function presentTool(
         label: "Fetched page",
         detail: firstString(args, ["url"]) ?? fetchTitle(output),
       };
+    case "write_file":
+    case "file_write":
     case "write":
       return { kind: "change", label: "Wrote file", detail: path };
+    case "edit_file":
+    case "file_edit":
     case "edit":
       return { kind: "change", label: "Changed files", detail: path };
     case "move_path":
@@ -248,11 +257,21 @@ export function presentTool(
       return { kind: "change", label: "Deleted", detail: path };
     case "create_directory":
       return { kind: "change", label: "Created folder", detail: path };
+    case "shell":
     case "bash":
       return {
         kind: "terminal",
         label: "Ran command",
-        detail: inlinePreview(firstString(args, ["command", "cmd"])),
+        detail: inlinePreview(firstString(args, ["command", "cmd", "description"])),
+      };
+    case "device_adb":
+      return {
+        kind: "terminal",
+        label: "ADB device",
+        detail: inlinePreview(
+          [firstString(args, ["action"]), firstString(args, ["command", "cmd", "ip"])]
+            .filter(Boolean).join(" "),
+        ),
       };
     case "thinking":
       return { kind: "think", label: "Reasoned", detail: undefined };
@@ -319,7 +338,7 @@ export function parseToolFileResults(name: string, output?: string): FileResult[
       .map((path) => ({ path }));
     return matches.length ? matches : [];
   }
-  if (name !== "grep") return undefined;
+  if (!["grep", "grep_search", "search"].includes(name)) return undefined;
   const matches = output.split("\n").flatMap((line) => {
     const match = /^(.+?):(\d+):\s?(.*)$/.exec(line);
     if (!match) return [];
@@ -535,6 +554,76 @@ type FlatPart =
       images?: Array<{ data: string; mimeType: string }>;
     };
 
+// The delimiter can also occur inside a quoted command or nested JSON arrays.
+function markerEnd(text: string, from: number): number {
+  let quoted = false;
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\n") return -1;
+    if (quoted && ch === "\\") i++;
+    else if (ch === '"') quoted = !quoted;
+    else if (!quoted) {
+      if (depth === 0 && ch === "]" && text[i + 1] === "]") return i;
+      if (ch === "[") depth++;
+      if (ch === "]" && depth) depth--;
+    }
+  }
+  return -1;
+}
+
+export function parseStructuredToolText(text: string): FlatPart[] {
+  const parts: FlatPart[] = [];
+  const marker = /\n?\[\[ACODE_TOOL_(START|END):/g;
+  const plain = (value: string) => {
+    if (value.trim()) parts.push({ kind: "text", text: value });
+  };
+  let offset = 0;
+  let match;
+  while ((match = marker.exec(text))) {
+    const end = markerEnd(text, marker.lastIndex);
+    if (end < 0) {
+      // Leave closed malformed lines intact. A partial last line is still streaming.
+      if (text.indexOf("\n", marker.lastIndex) >= 0) continue;
+      plain(text.slice(offset, match.index));
+      return parts;
+    }
+    const json = text.slice(marker.lastIndex, end);
+    marker.lastIndex = end + 2;
+    try {
+      const { id, name, args, error, output, status, durationMs } = JSON.parse(json);
+      if (typeof id !== "string" || typeof name !== "string") continue;
+      plain(text.slice(offset, match.index));
+      if (match[1] === "START") {
+        parts.push({
+          kind: "tool",
+          id,
+          name,
+          args: args && typeof args === "object" && !Array.isArray(args) ? args : {},
+        });
+      } else {
+        parts.push({
+          kind: "result",
+          id,
+          name,
+          text: String(error || output || ""),
+          error: status === "error",
+          durationMs: typeof durationMs === "number" ? durationMs : undefined,
+        });
+      }
+      offset = marker.lastIndex;
+      if (text[offset] === "\n") offset++;
+      marker.lastIndex = offset;
+    } catch {
+      // Keep the original text if the closed marker contains invalid JSON.
+    }
+  }
+  plain(text.slice(offset).replace(/\n?(\[\[ACODE[A-Z_]*)$/, (tail, prefix: string) =>
+    ["[[ACODE_TOOL_START:", "[[ACODE_TOOL_END:"].some((marker) => marker.startsWith(prefix)) ? "" : tail,
+  ));
+  return parts;
+}
+
 function flatten(messages: AgentMessage[]): FlatPart[] {
   const parts: FlatPart[] = [];
   for (const message of messages) {
@@ -545,8 +634,11 @@ function flatten(messages: AgentMessage[]): FlatPart[] {
           parts.push({ kind: "thinking", text: part.thinking });
         else if (part.type === "toolCall")
           parts.push({ kind: "tool", id: part.id, name: part.name, args: part.arguments ?? {} });
-        else if (part.type === "text" && part.text.trim())
-          parts.push({ kind: "text", text: part.text });
+        else if (part.type === "text" && part.text.trim()) {
+          if (message.provider === OPENCODE_BRIDGE_PROVIDER_ID)
+            parts.push(...parseStructuredToolText(part.text));
+          else parts.push({ kind: "text", text: part.text });
+        }
       }
       continue;
     }

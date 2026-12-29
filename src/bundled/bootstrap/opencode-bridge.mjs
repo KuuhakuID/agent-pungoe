@@ -9,12 +9,13 @@
  * standalone `opencode run` CLI can hit a different 429 limit.
  *
  * Env: OPENCODE_BRIDGE_PORT (8781), OPENCODE_CWD (cwd), OPENCODE_BRIDGE_MODELS,
- * OPENCODE_BIN, OPENCODE_RUN_TIMEOUT_MS (120000 idle, 3x hard limit).
+ * OPENCODE_BRIDGE_TOKEN, OPENCODE_ALLOWED_CWDS, OPENCODE_BIN,
+ * OPENCODE_RUN_TIMEOUT_MS (180000 idle, 10x hard limit).
  */
 import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { constants } from "node:fs";
-import { access, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { isIP } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -25,12 +26,16 @@ import { promisify } from "node:util";
 process.env.OPENCODE_CLIENT ||= "desktop";
 
 const execFileAsync = promisify(execFile);
+const BRIDGE_VERSION = "1.0.9";
+const BRIDGE_TOKEN = (process.env.OPENCODE_BRIDGE_TOKEN || "").trim();
 const OPENCODE_ENV = { ...process.env, OPENCODE_CLIENT: "desktop" };
+delete OPENCODE_ENV.OPENCODE_BRIDGE_TOKEN;
 const PORT = Math.max(1, Math.min(Number(process.env.OPENCODE_BRIDGE_PORT) || 8781, 65535));
 const CWD = process.env.OPENCODE_CWD || process.cwd();
+const ALLOWED_CWDS = (process.env.OPENCODE_ALLOWED_CWDS || "").split(",").map((dir) => dir.trim());
 const MODEL_TIMEOUT = 8_000;
 const RUN_TIMEOUT = Math.max(
-  10_000, Math.min(3_600_000, Number(process.env.OPENCODE_RUN_TIMEOUT_MS) || 120_000),
+  10_000, Math.min(3_600_000, Number(process.env.OPENCODE_RUN_TIMEOUT_MS) || 180_000),
 );
 
 let models = [];
@@ -309,13 +314,13 @@ function quota(error) {
   );
 }
 
-function errorMessage(error, alternate) {
+function errorMessage(error, alternate, limit = 1200) {
   for (const message of [error?.data?.message, error?.message, error, alternate]) {
-    if (typeof message === "string" && message.trim()) return message.slice(0, 1200);
+    if (typeof message === "string" && message.trim()) return message.slice(0, limit);
   }
   try {
     const serialized = JSON.stringify(error);
-    if (serialized) return serialized.slice(0, 1200);
+    if (serialized) return serialized.slice(0, limit);
   } catch {
     // Error objects may not be serializable.
   }
@@ -375,6 +380,7 @@ const SESSION_MAP_VERSION = 3;
 const SEED_FILE = path.join(CWD, ".acode", "opencode", "seed-session.json");
 let sessionMap;
 let entitledSource;
+let entitledDirectory;
 let entitledAt = 0;
 let seedLoad;
 
@@ -420,16 +426,21 @@ function isFreeID(id) {
   return id === "big-pickle" || (typeof id === "string" && id.includes("-free"));
 }
 
-async function findEntitledSource(signal) {
-  if (entitledSource && Date.now() - entitledAt < 60_000) return entitledSource;
+async function findEntitledSource(signal, effectiveCwd) {
+  if (entitledSource && entitledDirectory === effectiveCwd && Date.now() - entitledAt < 60_000)
+    return entitledSource;
   const listing = await api("/api/session?limit=100&order=desc", signal);
   const candidates = (listing.data ?? []).filter(
     (item) =>
       item?.model?.providerID === "opencode" &&
+      (item.location?.directory ?? item.directory ?? CWD) === effectiveCwd &&
+      !item.id?.startsWith("ses_acode_") &&
+      !item.permissions?.some?.((rule) => rule?.effect === "allow" && rule.action === "*") &&
       isFreeID(item.model.id) &&
       (item.outcome === "succeeded" || (!item.outcome && (item.tokens?.output ?? 0) > 0)),
   );
   entitledSource = (candidates.find((item) => (item.tokens?.output ?? 0) > 0) ?? candidates[0])?.id;
+  entitledDirectory = effectiveCwd;
   entitledAt = Date.now();
   return entitledSource;
 }
@@ -467,42 +478,45 @@ async function setSessionModel(sessionID, modelID, signal) {
   }
 }
 
-async function importSeedSession(signal) {
+async function importSeedSession(signal, effectiveCwd) {
   seedLoad ??= readFile(SEED_FILE, "utf8").then(JSON.parse).catch(() => undefined);
   const seedTransfer = await seedLoad;
   if (!seedTransfer?.info?.id) return undefined;
-  const seedID = seedTransfer.info.id;
+  const info = { ...seedTransfer.info };
+  delete info.permissions;
+  const seedID = info.id;
   try {
     await api("/api/experimental/session/import", signal, {
       method: "POST",
       body: JSON.stringify({
-        info: seedTransfer.info,
+        info,
         messages: seedTransfer.messages ?? [],
-        location: { directory: CWD },
+        location: { directory: effectiveCwd },
       }),
     });
   } catch (error) {
     if (signal.aborted || isRetryableError(error) || [401, 429].includes(error.status) || quota(error))
       throw error;
-    if (![400, 409, 422].includes(Number(error.status))) {
-      try {
-        await api(`/api/session/${encodeURIComponent(seedID)}`, signal);
-      } catch (missing) {
-        if (missing.status !== 404) throw missing;
-        return undefined;
-      }
+    try {
+      const existing = await api(`/api/session/${encodeURIComponent(seedID)}`, signal);
+      if (!existing.data || existing.data.permissions?.length) return undefined;
+    } catch (missing) {
+      if (missing.status !== 404) throw missing;
+      return undefined;
     }
   }
   entitledSource = seedID;
+  entitledDirectory = effectiveCwd;
   entitledAt = Date.now();
   return seedID;
 }
 
-async function ensureSession(id, modelID, prompt, signal) {
+async function ensureSession(id, modelID, prompt, signal, { effectiveCwd, autoApprove }) {
   await mapQueue;
   const map = await loadSessionMap();
   const existing = map[id];
-  if (existing?.id && prompt.matchesPrefix(existing)) {
+  // A session created with wildcard permissions must never carry them into Ask.
+  if (existing?.id && (!existing.autoApprove || autoApprove) && prompt.matchesPrefix(existing)) {
     try {
       const info = await api(`/api/session/${encodeURIComponent(existing.id)}`, signal);
       if (info.data && info.data.outcome !== "failed") {
@@ -514,7 +528,8 @@ async function ensureSession(id, modelID, prompt, signal) {
     }
   }
 
-  const source = (await importSeedSession(signal)) ?? (await findEntitledSource(signal));
+  const source = (await importSeedSession(signal, effectiveCwd)) ??
+    (await findEntitledSource(signal, effectiveCwd));
   const forkID = source && (await forkEntitled(source, signal));
   if (forkID) {
     await setSessionModel(forkID, modelID, signal);
@@ -523,14 +538,18 @@ async function ensureSession(id, modelID, prompt, signal) {
 
   // No seed on a fresh install. Never resume stale history when resetting.
   const fresh = id + "_" + randomUUID().replaceAll("-", "");
-  const created = await api("/api/session", signal, {
-    method: "POST",
-    body: JSON.stringify({
-      id: fresh,
-      title: "Acode",
-      model: { id: modelID, providerID: "opencode", variant: "default" },
-      location: { directory: CWD },
-    }),
+  const body = {
+    id: fresh,
+    title: "Acode",
+    model: { id: modelID, providerID: "opencode", variant: "default" },
+    location: { directory: effectiveCwd },
+  };
+  if (autoApprove) body.permissions = [{ action: "*", resource: "*", effect: "allow" }];
+  const create = () => api("/api/session", signal, { method: "POST", body: JSON.stringify(body) });
+  const created = await create().catch((error) => {
+    if (!autoApprove || signal.aborted || ![400, 422].includes(error.status)) throw error;
+    delete body.permissions;
+    return create();
   });
   return { id: created.data?.id ?? fresh, turns: 0 };
 }
@@ -657,14 +676,143 @@ function hasToolProgress(item) {
     [item.parts, item.content].some((parts) => Array.isArray(parts) && parts.some(isTool));
 }
 
-async function runOpenCode(model, prompt, session, { signal, onDelta, onStart }) {
+// All inputs here came from JSON, so the only non-record objects are arrays.
+function isObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function toolArgs(part) {
+  const input = [part.state?.input, part.input, part.arguments].find(isObject) ?? {};
+  const args = Object.create(null);
+  let size = 2;
+  for (const [key, value] of Object.entries(input)) {
+    const json = JSON.stringify(value, (_, item) =>
+      typeof item === "string" ? item.slice(0, 1500) : item);
+    const cost = JSON.stringify(key).length + json.length + 2;
+    if (size + cost > 2000) continue;
+    args[key] = JSON.parse(json);
+    size += cost;
+  }
+  return args;
+}
+
+function capResult(text) {
+  return text.length > 6000 ? text.slice(0, 1000) + "\n… truncated …\n" + text.slice(-4800) : text;
+}
+
+function toolOutput(part) {
+  for (const value of [part.state?.content, part.state?.output, part.output]) {
+    if (typeof value === "string" && value) return capResult(value);
+    if (Array.isArray(value)) {
+      const text = value.filter((item) => item?.type === "text").map((item) => item.text).join("\n");
+      if (text) return capResult(text);
+    }
+  }
+  return "";
+}
+
+// Snapshots can grow earlier parts after later parts have already reached the client.
+function assistantOutput(structuredTools, onDelta) {
+  const toolStates = new Map();
+  const textSnapshots = new Map();
+  let emitted = "";
+  let sentLen = 0;
+
+  function appendTool(part, id) {
+    const status = String(part.state?.status ?? "").toLowerCase();
+    const finished = status === "completed" || status === "error";
+    if (!finished && status && status !== "running") return;
+    const st = toolStates.get(id) ?? { started: false, ended: false };
+    if (st.ended) return;
+    const name = String(part.name ?? part.tool ?? part.toolName ?? part.function?.name ?? "tool").slice(0, 80);
+    if (!st.started) {
+      st.started = true;
+      toolStates.set(id, st);
+      const args = toolArgs(part);
+      const command = args.command ?? args.cmd;
+      const preview = typeof command === "string" ? " — " + command.replace(/\s+/g, " ").slice(0, 160) : "";
+      emitted += structuredTools
+        ? `\n[[ACODE_TOOL_START:${JSON.stringify({ id, name, args })}]]\n`
+        : `\n> **${name}**${preview}\n`;
+    }
+    if (!finished) return;
+    st.ended = true;
+    const output = toolOutput(part);
+    const error = part.state?.error ? capResult(errorMessage(part.state.error, undefined, Infinity)) : "";
+    const start = part.time?.ran ?? part.time?.created;
+    const end = part.time?.completed;
+    const durationMs = typeof start === "number" && typeof end === "number" && end >= start
+      ? end - start : undefined;
+    if (structuredTools) {
+      const result = { id, name, status: status === "error" ? "error" : "done", output, error, durationMs };
+      emitted += `\n[[ACODE_TOOL_END:${JSON.stringify(result)}]]\n`;
+    } else if (error || output) {
+      emitted += `\n> ${status === "error" ? "Error: " : ""}${(error || output).replace(/\s+/g, " ").slice(0, 300)}\n`;
+    }
+  }
+
+  return {
+    append(msg, msgIdx) {
+      const content = msg.parts?.length ? msg.parts : msg.content;
+      const parts = typeof content === "string" ? [{ type: "text", text: content }] : content;
+      if (!Array.isArray(parts)) return;
+      parts.forEach((part, partIdx) => {
+        if (["tool", "tool-call", "tool_call", "toolCall"].includes(part?.type)) {
+          appendTool(part, String(part.id || `${msg.id || "m"}_${partIdx}`));
+        } else if (part?.type === "text" && typeof part.text === "string") {
+          const key = `${msg.id ?? msgIdx}:${part.id ?? partIdx}`;
+          const prev = textSnapshots.get(key) ?? "";
+          if (part.text.length > prev.length && part.text.startsWith(prev)) {
+            emitted += part.text.slice(prev.length);
+            textSnapshots.set(key, part.text);
+          }
+        }
+      });
+    },
+    flush(extra = "") {
+      emitted += extra;
+      if (onDelta && emitted.length > sentLen) onDelta(emitted.slice(sentLen));
+      sentLen = emitted.length;
+      return emitted;
+    },
+  };
+}
+
+async function pendingRequests(pathname, signal) {
+  signal.throwIfAborted();
+  try {
+    const response = await api(pathname, signal, {}, { noReplay: true });
+    const data = response.data ?? response;
+    return Array.isArray(data) ? data : data?.id ? [data] : [];
+  } catch {
+    signal.throwIfAborted();
+    return []; // Older services may not implement these routes.
+  }
+}
+
+async function interrupt(service, active) {
+  // Always target the service that accepted the prompt, even during a refresh.
+  if (!active || !service) return;
+  for (const endpoint of ["/interrupt", "/abort"]) {
+    const res = await fetch(service.url + active + endpoint, {
+      headers: service.auth, method: "POST", redirect: "error", signal: AbortSignal.timeout(1500),
+    }).catch(() => undefined);
+    await res?.body?.cancel().catch(() => {});
+    if (res && ![404, 405, 501].includes(res.status)) break;
+  }
+}
+
+const ASK_MESSAGE = "Acode berada di mode Ask. Aktifkan God Mode atau Full access untuk mengizinkan aksi OpenCode ini.";
+const ALLOW_EDITS_MESSAGE = "Acode berada di mode Allow edits (hanya edit file yang diizinkan otomatis). Aktifkan God Mode atau Full access untuk mengizinkan aksi ini.";
+const EDIT_ACTION = /^(?:read|list|glob|grep|search|edit|write|patch|file_read|file_write|file_edit|create_directory)$/i;
+
+async function runOpenCode(model, prompt, session, opts) {
+  const { signal, onDelta, onStart, autoApprove, allowEdits, structuredTools } = opts;
   const modelID = model.replace(/^opencode\//, "");
   const { key, ip } = await egressIP(signal);
   const changed = egress.has(key) && egress.get(key) !== ip;
   egress.set(key, ip);
   let expected = generation;
-  let sentLen = 0;
-  let sent = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     signal.throwIfAborted();
     if (attempt || changed) {
@@ -675,7 +823,7 @@ async function runOpenCode(model, prompt, session, { signal, onDelta, onStart })
     const timeout = Object.assign(new Error("Batas waktu OpenCode tercapai."), { status: 504 });
     let active;
     try {
-      const resolved = await ensureSession(session, modelID, prompt, signal);
+      const resolved = await ensureSession(session, modelID, prompt, signal, opts);
       active = `/api/session/${encodeURIComponent(resolved.id)}`;
       const promptResult = await api(active + "/prompt", signal, {
         method: "POST",
@@ -684,23 +832,30 @@ async function runOpenCode(model, prompt, session, { signal, onDelta, onStart })
       const promptID = promptResult?.data?.id;
       signal.throwIfAborted();
       onStart?.();
-      const hardDeadline = Date.now() + 3 * RUN_TIMEOUT;
+      const output = assistantOutput(structuredTools, onDelta);
+      const handled = new Set();
+      const seenForms = new Set();
+      const hardDeadline = Date.now() + 10 * RUN_TIMEOUT;
       let deadline = Date.now() + RUN_TIMEOUT;
+      const refresh = () => { deadline = Math.min(hardDeadline, Date.now() + RUN_TIMEOUT); };
       let previous;
       while (Date.now() < deadline) {
-        const listing = await timed(signal, deadline - Date.now(), async (pollSignal) => {
+        const [listing, permissions, forms] = await timed(signal, deadline - Date.now(), async (pollSignal) => {
           await sleep(500, null, { signal: pollSignal });
           pollSignal.throwIfAborted();
-          return api(active + "/message?limit=100&order=desc", pollSignal, {}, run);
+          return Promise.all([
+            api(active + "/message?limit=100&order=desc", pollSignal, {}, run),
+            pendingRequests(active + "/permission", pollSignal),
+            pendingRequests(active + "/form", pollSignal),
+          ]);
         }, timeout);
         signal.throwIfAborted();
         if (Date.now() >= deadline) break;
         const data = listing.data ?? [];
         const index = promptID ? data.findIndex((message) => message?.id === promptID) : -1;
-        if (promptID && index < 0) continue;
         // Newest first. When the prompt is still at index zero, all other
         // entries belong to previous turns, even if they look complete.
-        const after = (index < 0 ? data : data.slice(0, index)).reverse();
+        const after = (promptID ? data.slice(0, Math.max(index, 0)) : data).reverse();
         const assistants = after.filter((message) => message?.type === "assistant");
         const last = assistants.at(-1);
         const progress = after.filter((item) => item?.type === "assistant" || isTool(item));
@@ -708,10 +863,53 @@ async function runOpenCode(model, prompt, session, { signal, onDelta, onStart })
           const state = JSON.stringify(progress.map(({ id, parts, content, state, finish, tool_calls }) =>
             [id, parts, content, state, finish, tool_calls]));
           if (state !== previous) {
-            deadline = Math.min(hardDeadline, Date.now() + RUN_TIMEOUT);
+            refresh();
             previous = state;
           }
           if (progress.some(hasToolProgress)) run.noReplay = true;
+        }
+        assistants.forEach(output.append);
+        let text = output.flush();
+        if (onDelta && text) run.noReplay = true;
+
+        let notice = "";
+        let rejected = false;
+        for (const req of permissions) {
+          if (!req?.id || handled.has(req.id)) continue;
+          handled.add(req.id);
+          run.noReplay = true;
+          const approve = autoApprove || (allowEdits && EDIT_ACTION.test(req.action));
+          const message = allowEdits ? ALLOW_EDITS_MESSAGE : ASK_MESSAGE;
+          if (approve || !rejected) {
+            const decision = approve ? { decision: "once" } : { decision: "reject", message };
+            await api(active + "/permission/" + encodeURIComponent(req.id) + "/reply", signal, {
+              method: "POST", body: JSON.stringify(decision),
+            }, { noReplay: true }).catch((error) => {
+              if (signal.aborted || ![404, 409].includes(error.status)) throw error;
+            });
+          }
+          if (approve) {
+            refresh();
+            continue;
+          }
+          rejected = true;
+          const resources = [req.resources ?? ""].flat()
+            .map((value) => typeof value === "string" ? value : JSON.stringify(value))
+            .join(", ").slice(0, 300);
+          const action = String(req.action || "aksi").slice(0, 100);
+          notice += `\n\nOpenCode memblokir ${action}${resources ? " " + resources : ""}. ${message}\n`;
+        }
+        for (const form of forms) {
+          if (!form || seenForms.has(form.id)) continue;
+          seenForms.add(form.id);
+          const title = form.title || form.questions?.[0]?.question || form.id || "";
+          notice += `\n\nOpenCode meminta jawaban formulir (${String(title).slice(0, 240)}). Proses dihentikan. Coba lagi dengan jawaban di pesan Anda.\n`;
+        }
+        if (notice) {
+          text = output.flush(notice);
+          await interrupt(run.service, active);
+          await updateSessionMapping(session);
+          return text;
         }
         const failure = assistants.find((item) => item.error)?.error;
         if (failure) throw failure;
@@ -723,21 +921,11 @@ async function runOpenCode(model, prompt, session, { signal, onDelta, onStart })
           (last &&
             (last.finish || last.time?.completed) &&
             !/^tool[-_]?calls?$/i.test(last.finish));
-        const text =
-          assistants
-            .map((item) => textOfContent(item.parts?.length ? item.parts : item.content))
-            .join("") || (finished ? "(OpenCode selesai tanpa teks balasan)" : "");
-        if (onDelta && (text.length > sentLen || finished)) {
-          // A single live stream must extend the prefix already delivered to Acode.
-          if (!text.startsWith(sent)) throw new Error("OpenCode mengubah balasan saat streaming.");
-          if (text.length > sentLen) onDelta(text.slice(sentLen));
-          sent = text;
-          sentLen = text.length;
-          if (sentLen > 0) run.noReplay = true;
-        }
         if (!finished) continue;
+        if (!text) text = output.flush("(OpenCode selesai tanpa teks balasan)");
         await updateSessionMapping(session, {
           id: resolved.id,
+          autoApprove,
           turns: prompt.turns,
           systemHash: prompt.systemHash,
           prefixHash: prompt.prefixHash,
@@ -747,16 +935,11 @@ async function runOpenCode(model, prompt, session, { signal, onDelta, onStart })
       }
       throw timeout;
     } catch (error) {
-      if (signal.aborted || error === timeout) {
-        // Do not consult the mutable cache or restart a service to cancel a run.
-        if (active && run.service) {
-          void fetch(run.service.url + active + "/abort", {
-            headers: run.service.auth, method: "POST", redirect: "error", signal: AbortSignal.timeout(1500),
-          }).then((res) => res.body?.cancel()).catch(() => {});
-        }
+      if (signal.aborted || error === timeout || error.name === "TimeoutError") {
+        await interrupt(run.service, active);
         await updateSessionMapping(session);
         if (signal.aborted) return;
-        throw error;
+        if (error === timeout) throw error;
       }
       if (attempt || run.noReplay || !isRetryableError(error)) throw error;
       expected = run.service?.generation ?? expected;
@@ -767,7 +950,6 @@ async function runOpenCode(model, prompt, session, { signal, onDelta, onStart })
 function json(res, status, body, extraHeaders = {}) {
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
-    "access-control-allow-origin": "*",
     ...extraHeaders,
   });
   res.end(JSON.stringify(body));
@@ -789,7 +971,6 @@ function streamCompletion(res, model) {
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-cache",
     connection: "keep-alive",
-    "access-control-allow-origin": "*",
   });
   const id = `chatcmpl-${Date.now().toString(36)}`;
   const created = Math.floor(Date.now() / 1000);
@@ -805,22 +986,74 @@ function streamCompletion(res, model) {
   return chunk;
 }
 
-function sessionId(model, firstUser, headers) {
-  const client = [headers["x-acode-session"], headers["x-opencode-session"]]
+function tokenMatches(token) {
+  if (typeof token !== "string") return false;
+  const expected = Buffer.from(BRIDGE_TOKEN);
+  const received = Buffer.from(token);
+  return received.length === expected.length && timingSafeEqual(received, expected);
+}
+
+async function workspaceCwd(candidate, trusted) {
+  const root = await realpath(CWD);
+  if ((BRIDGE_TOKEN && !trusted) || typeof candidate !== "string" || !path.isAbsolute(candidate))
+    return root;
+  try {
+    const dir = await realpath(candidate);
+    if (!(await stat(dir)).isDirectory()) return root;
+    const roots = trusted ? ALLOWED_CWDS.filter((dir) => path.isAbsolute(dir)) : [];
+    for (const allowed of [root, ...roots]) {
+      const base = allowed === root ? root : await realpath(allowed).catch(() => undefined);
+      if (!base) continue;
+      const rel = path.relative(base, dir);
+      if (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) return dir;
+    }
+  } catch { /* Use the bridge workspace for missing or inaccessible paths. */ }
+  return root;
+}
+
+async function bridgeOptions(payload, headers) {
+  const opts = isObject(payload.acode_bridge) ? payload.acode_bridge : {};
+  const trusted = BRIDGE_TOKEN.length > 0 &&
+    (tokenMatches(opts.token) || tokenMatches(headers["x-acode-bridge-token"]));
+  const permissionMode = trusted ? opts.permissionMode || headers["x-acode-permission-mode"] || "ask" : "ask";
+  const godMode = trusted && (opts.godMode === true || headers["x-acode-god-mode"] === "true");
+  const fullAuto = Boolean(godMode || permissionMode === "full-access");
+  const candidate = typeof opts.cwd === "string" && opts.cwd.trim() ? opts.cwd : headers["x-acode-cwd"];
+  return {
+    clientSession: opts.sessionId || headers["x-acode-session"] || headers["x-opencode-session"],
+    autoApprove: fullAuto,
+    allowEdits: !fullAuto && permissionMode === "allow-edits",
+    structuredTools: opts.structuredTools === true || headers["x-acode-structured-tools"] === "1",
+    effectiveCwd: await workspaceCwd(candidate, trusted),
+  };
+}
+
+function sessionId(model, firstUser, headers, effectiveCwd, clientSession) {
+  const client = [clientSession, headers["x-acode-session"], headers["x-opencode-session"]]
     .find((value) => typeof value === "string" && value.trim());
-  const key = client ? JSON.stringify([model, client.trim()]) : `${model}\n${firstUser}`;
+  const key = JSON.stringify([model, client?.trim() ?? null, effectiveCwd, client ? null : firstUser]);
   const hash = createHash("sha1").update(key).digest("hex").slice(0, 24);
   return `ses_acode_${hash}`;
 }
 
 const server = createServer(async (req, res) => {
+  res.setHeader("vary", "Origin");
+  const origin = req.headers.origin;
+  if (origin !== undefined) {
+    if (origin !== "capacitor://localhost" &&
+        !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(origin)) {
+      return res.writeHead(403).end("Origin not allowed");
+    }
+    res.setHeader("access-control-allow-origin", origin);
+  }
   const host = req.headers.host;
   if (host !== undefined && !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i.test(host)) {
     res.writeHead(403);
     return res.end("Loopback Host required");
   }
-  res.setHeader("access-control-allow-origin", "*");
-  res.setHeader("access-control-allow-headers", "authorization, content-type, x-acode-session, x-opencode-session");
+  res.setHeader("access-control-allow-headers",
+    "authorization, content-type, x-acode-session, x-opencode-session, " +
+    "x-acode-permission-mode, x-acode-god-mode, x-acode-cwd, x-acode-structured-tools, x-acode-bridge-token");
   res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
   if (req.method === "OPTIONS") {
     res.writeHead(204).end();
@@ -836,7 +1069,10 @@ const server = createServer(async (req, res) => {
   let heartbeat;
   try {
     if (req.method === "GET" && (req.url === "/health" || req.url === "/")) {
-      return json(res, 200, { ok: true, models: models.length, cwd: CWD });
+      const token = req.headers["x-acode-bridge-token"];
+      if (token !== undefined && (!BRIDGE_TOKEN || !tokenMatches(token)))
+        return json(res, 403, { ok: false });
+      return json(res, 200, { ok: true, version: BRIDGE_VERSION, models: models.length });
     }
     if (req.method === "GET" && req.url?.startsWith("/v1/models")) {
       if (!req.url.includes("cached=1")) await loadModels(true);
@@ -864,7 +1100,10 @@ const server = createServer(async (req, res) => {
       const prompt = buildPrompt(messages);
       if (!prompt) return json(res, 400, { error: { message: "Pesan user kosong." } });
       let chunk;
-      const text = await runOpenCode(model, prompt, sessionId(model, prompt.firstUser, req.headers), {
+      const bridgeOpts = await bridgeOptions(payload, req.headers);
+      const session = sessionId(model, prompt.firstUser, req.headers, bridgeOpts.effectiveCwd, bridgeOpts.clientSession);
+      const text = await runOpenCode(model, prompt, session, {
+        ...bridgeOpts,
         signal,
         onStart: payload.stream
           ? () => {
@@ -931,7 +1170,37 @@ server.on("error", (error) => {
   process.exitCode = 1;
 });
 
-server.listen(PORT, "127.0.0.1", async () => {
-  console.log(`opencode-bridge listening on http://127.0.0.1:${PORT}/v1 (cwd ${CWD})`);
-  await loadModels(true).catch((error) => console.error("models:", error?.message ?? error));
-});
+async function stopWorkspaceBridge() {
+  const root = await realpath(process.cwd());
+  const script = path.relative(root, process.argv[1]);
+  // Older detached launchers have no Executor handle or PID file.
+  async function isWorkspaceBridge(pid) {
+    try {
+      const proc = `/proc/${pid}`;
+      if (await realpath(`${proc}/cwd`) !== root) return false;
+      if (!/^(?:node|nodejs)\n$/.test(await readFile(`${proc}/comm`, "utf8"))) return false;
+      const [bin, entry, extra] = (await readFile(`${proc}/cmdline`, "utf8")).split("\0");
+      return /^(?:node|nodejs)$/.test(path.basename(bin)) && entry === script && !extra;
+    } catch {
+      return false;
+    }
+  }
+  for (const pid of await readdir("/proc")) {
+    if (!/^\d+$/.test(pid) || Number(pid) === process.pid || !(await isWorkspaceBridge(pid))) continue;
+    try {
+      process.kill(Number(pid), "SIGTERM");
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+    for (let attempt = 0; attempt < 20 && await isWorkspaceBridge(pid); attempt++) await sleep(50);
+  }
+}
+
+if (process.argv[2] === "--stop") {
+  await stopWorkspaceBridge();
+} else {
+  server.listen(PORT, "127.0.0.1", async () => {
+    console.log(`opencode-bridge listening on http://127.0.0.1:${PORT}/v1 (cwd ${CWD})`);
+    await loadModels(true).catch((error) => console.error("models:", error?.message ?? error));
+  });
+}

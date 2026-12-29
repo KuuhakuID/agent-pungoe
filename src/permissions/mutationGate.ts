@@ -55,7 +55,7 @@ export class MutationGate {
     onPrompt: (() => void) | undefined,
   ): Promise<{ block?: boolean; reason?: string }> {
     const ui = toolName === ACODE_UI_TOOL ? acodeUiApproval(args) : undefined;
-    const category = ui ? UI_CATEGORIES[ui.risk ?? "free"] : categoryOf(toolName);
+    const category = ui ? UI_CATEGORIES[ui.risk ?? "free"] : categoryOf(toolName, args.action);
     if (!category) return {};
     // Sovereign God Mode covers even risky UI taps; off by default, so upstream behavior is unchanged.
     const godMode = sovereignSettings().value.godMode;
@@ -125,6 +125,12 @@ export class MutationGate {
     workspace: AcodeWorkspace,
   ): Promise<string> {
     if (toolName === "bash") return truncate(String(args.command ?? ""), 2_800);
+    if (toolName === "device_adb") {
+      const target = args.ip && args.port ? `${args.ip}:${args.port}` : "auto";
+      const details = [args.command, args.intentAction, args.intentData, args.x, args.y,
+        args.x2, args.y2, args.durationMs].filter((value) => value !== undefined);
+      return truncate(`ADB (${target}) · ${args.action} ${details.join(" ")}`.trim(), 2_800);
+    }
     if (categoryOf(toolName) === "acode")
       return truncate(acodeActionPreview(toolName, args), 2_800);
     if (typeof args.image === "string")
@@ -206,7 +212,9 @@ const NOUNS: Record<Category, string> = {
 };
 
 /** Edits pass in Allow edits mode; deletes, shell commands and Acode changes still ask. */
-function categoryOf(toolName: string): Category | undefined {
+function categoryOf(toolName: string, action?: unknown): Category | undefined {
+  if (toolName === "device_adb")
+    return ["status", "auto_connect", "logcat", "battery"].includes(String(action)) ? undefined : "shell";
   if (toolName === "bash") return "shell";
   if (toolName === ACODE_SETTINGS_TOOL || toolName === ACODE_RUN_COMMAND_TOOL) return "acode";
   if (toolName === "delete_path") return "delete";
@@ -215,6 +223,8 @@ function categoryOf(toolName: string): Category | undefined {
 
 function approvalTitle(toolName: string, path: string): string {
   switch (toolName) {
+    case "device_adb":
+      return "Run ADB device command";
     case "bash":
       return "Run terminal command";
     case ACODE_SETTINGS_TOOL:

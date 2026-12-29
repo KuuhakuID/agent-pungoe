@@ -24,7 +24,7 @@ import { nativeFetch } from "../platform/nativeHttp";
 export type DeviceBridgeDeps = {
   hasShell: boolean;
   /** Run a command in the Terminal shell, return stdout. "" when unavailable. */
-  shellExec?: (command: string, signal?: AbortSignal) => Promise<string>;
+  shellExec?: (command: string, signal?: AbortSignal, timeoutSec?: number) => Promise<string>;
   /** Workspace shell root (guest path) for daemon working dirs. */
   shellRoot?: string;
 };
@@ -161,19 +161,44 @@ export function createDeviceBridgeTools(deps: DeviceBridgeDeps): ToolRegistratio
   return [daemon, webhook];
 }
 
-/**
- * Wireless ADB module — OPTIONAL and EXPERIMENTAL.
- * Registered only when the `android-tools` package check passes at runtime; any
- * failure here is swallowed so it can never block core startup. Android 11+
- * Wireless Debugging rotates ports on reconnect/reboot, so pairing is per-session.
- */
+const LOCAL_ADB = "127.0.0.1:5555";
+const ADB_OFFLINE =
+  "No online ADB device. Port 5555 may be closed after reboot. Run adb tcpip 5555 over USB " +
+  "or use Wireless Debugging with pair and connect on the current ports.";
+const ADB_UNAUTHORIZED =
+  `${LOCAL_ADB} unauthorized. Tap "Selalu izinkan" and "Allow" on the phone screen, then retry.`;
+
+function adbTarget(serial: string) {
+  return { target: `-s ${shellQuote(serial)}`, serial };
+}
+
+function onlineTarget(devices: string) {
+  const rows = devices.split(/\r?\n/).map((line) => line.trim().split("\t"));
+  const online = rows.filter(([, state]) => state === "device").map(([serial]) => serial);
+  if (online.includes(LOCAL_ADB)) return adbTarget(LOCAL_ADB);
+  if (online[0]) return adbTarget(online[0]);
+  if (rows.some(([serial, state]) => serial === LOCAL_ADB && state === "unauthorized"))
+    return { unauthorized: true };
+}
+
+async function resolveAdbTarget(run: (cmd: string) => Promise<string>, ip?: string, port?: number) {
+  if (ip && port) return adbTarget(`${ip}:${port}`);
+  const current = onlineTarget(await run("adb devices"));
+  if (current) return current;
+  await run(`adb connect ${LOCAL_ADB} 2>&1`);
+  return onlineTarget(await run("adb devices")) ?? { error: ADB_OFFLINE };
+}
+
+/** Optional Android shell access via Alpine android-tools. */
 export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration[] {
   const adb = defineTool({
     name: "device_adb",
     description:
-      "[Experimental] Wireless ADB (Alpine android-tools): pair/connect, tap/swipe, intent, logcat, battery.",
+      "Android ADB (Alpine android-tools): auto_connect, shell, pair/connect, tap/swipe, intent, logcat, battery.",
     parameters: obj({
-      action: oneOf(["status", "pair", "connect", "tap", "swipe", "intent", "logcat", "battery"]),
+      action: oneOf(["status", "auto_connect", "shell", "pair", "connect", "tap", "swipe", "intent", "logcat", "battery"]),
+      command: opt(str({ description: "Android shell command for action=shell (uid=2000), e.g. pm list packages" })),
+      timeoutSec: opt(num({ description: "Timeout in seconds for action=shell (default 20, max 90)" })),
       ip: opt(str({ description: "Device IP for pair/connect, e.g. 127.0.0.1 or a LAN IP" })),
       port: opt(num({ description: "Wireless debugging port (changes after reconnect/reboot)" })),
       code: opt(str({ description: "6-digit pairing code for pair" })),
@@ -199,7 +224,6 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
       }
       const run = (cmd: string) => deps.shellExec!(cmd, signal);
       const t = args.ip && args.port ? `${args.ip}:${args.port}` : "";
-      const target = t ? `-s ${shellQuote(t)}` : "";
       const ri = Math.round;
       switch (args.action) {
         case "status":
@@ -211,6 +235,42 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
         case "connect": {
           if (!t) throw new Error("connect needs ip and port.");
           return textResult((await run(`adb connect ${shellQuote(t)} 2>&1 | head -5`)) ?? "");
+        }
+        case "auto_connect": {
+          await run(`adb connect ${LOCAL_ADB} 2>&1`);
+          const device = onlineTarget(await run("adb devices"));
+          if (!device) return textResult(ADB_OFFLINE);
+          if ("unauthorized" in device) return textResult(ADB_UNAUTHORIZED);
+          const adb = `adb ${device.target} shell`;
+          const identity = await run(`${adb} id 2>&1`);
+          if (!/\buid=2000\(shell\)/.test(identity))
+            return textResult(`${device.serial}: could not verify uid=2000(shell). ${identity.trim()}`);
+          const shizuku = await run(`${adb} ps -ef | grep -i shizuku | grep -v grep`);
+          return textResult(
+            `ADB connected to ${device.serial} as uid=2000(shell). Shizuku: ${/shizuku/i.test(shizuku) ? "running" : "not detected"}.`,
+          );
+        }
+      }
+      if (args.action === "shell" && !args.command?.trim()) throw new Error("shell needs a command.");
+      const device = await resolveAdbTarget(run, args.ip, args.port);
+      if ("unauthorized" in device) return textResult(ADB_UNAUTHORIZED);
+      if ("error" in device) return textResult(device.error);
+      const { target } = device;
+      switch (args.action) {
+        case "shell": {
+          const seconds = Math.max(3, Math.min(90, ri(args.timeoutSec ?? 20)));
+          const raw = await deps.shellExec(
+            `timeout ${seconds} adb ${target} shell ${shellQuote(args.command!)} 2>&1; rc=$?; printf '\\n__RC__:%s' "$rc"`,
+            signal,
+            seconds + 5,
+          );
+          const match = /\r?\n__RC__:(\d+)\s*$/.exec(raw);
+          const output = match ? raw.slice(0, match.index) : raw;
+          const note = !match ? "\n[ADB exit code unavailable]" :
+            match[1] === "0" ? "" : `\n[exit code ${match[1]}]`;
+          const limit = 16_000 - note.length;
+          const cut = "\n… truncated …";
+          return textResult((output.length > limit ? output.slice(0, limit - cut.length) + cut : output) + note);
         }
         case "tap": {
           if (args.x === undefined || args.y === undefined) throw new Error("tap needs x and y.");

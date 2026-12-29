@@ -129,7 +129,6 @@ const sovereignBridge = {
           "mcp-bridge-daemon.mjs",
           "opencode-cli.mjs",
           "opencode-bridge.mjs",
-          "opencode-seed.json",
         ].map((file) => fs.copyFile(`src/bundled/bootstrap/${file}`, `dist/${file}`)),
       );
     });

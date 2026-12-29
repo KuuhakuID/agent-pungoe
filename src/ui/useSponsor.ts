@@ -38,7 +38,7 @@ export function useSponsor(
   budget: SponsorBudget,
   composing = false,
 ) {
-  const turn = turns.at(-1);
+  const turn = turns[turns.length - 1];
   const optInRef = useRef<HTMLElement>(null);
   const [, redraw] = useReducer((revision: number) => revision + 1, 0);
   const [hidden, setHidden] = useState(true);

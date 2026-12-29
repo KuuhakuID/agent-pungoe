@@ -1,12 +1,8 @@
 import { readPluginTextAsset, type PluginAssetLoader } from "../platform/pluginAssets";
 
-export function loadOpenCodeBridgeAssets(loadAsset?: PluginAssetLoader) {
-  return Promise.all([
-    readPluginTextAsset("opencode-bridge.mjs", loadAsset),
-    readPluginTextAsset("opencode-seed.json", loadAsset),
-  ]);
+export function loadOpenCodeBridge(loadAsset?: PluginAssetLoader) {
+  return readPluginTextAsset("opencode-bridge.mjs", loadAsset);
 }
-export const OPENCODE_SEED_REL = ".acode/opencode/seed-session.json";
 export const OPENCODE_BRIDGE_REL = ".acode/opencode/opencode-bridge.mjs";
 export const OPENCODE_BRIDGE_START_REL = ".acode/opencode/start-bridge.mjs";
 export const OPENCODE_BRIDGE_LOG_REL = ".acode/opencode/bridge.log";
@@ -27,12 +23,14 @@ export const OPENCODE_BRIDGE_START = [
   "});",
 ].join("\n");
 export const OPENCODE_BRIDGE_PORT = 8781;
+export const OPENCODE_BRIDGE_VERSION = "1.0.9";
 export const OPENCODE_BRIDGE_PROVIDER_ID = "opencode-acode";
 export const OPENCODE_BRIDGE_NAME = "OpenCode Free (Acode)";
 export const OPENCODE_BRIDGE_BASE_URL = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/v1`;
 
 export function parseOpenCodeBridgeResponse(raw: string): {
   ok?: boolean;
+  version?: string;
   data?: Array<{ id?: string }>;
 } | undefined {
   const start = raw.indexOf("{");

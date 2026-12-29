@@ -174,7 +174,7 @@ function classifyMarkdownRef(href: string): "web" | "file" | "plain" {
   if (/^(mailto|tel|sms|javascript):/i.test(href) || href.startsWith("#")) return "plain";
   if (/^file:\/\//i.test(href)) return "file";
   const path = stripHrefMetadata(href);
-  const fileName = path.split(/[/\\]/).filter(Boolean).at(-1) || "";
+  const fileName = path.split(/[/\\]/).filter(Boolean).pop() || "";
   if (!fileName || fileName === "." || fileName === "..") return "plain";
   if (/[/\\]/.test(path) || /\.[\w]{1,12}$/.test(fileName)) return "file";
   return "plain";

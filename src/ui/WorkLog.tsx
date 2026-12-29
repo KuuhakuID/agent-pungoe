@@ -636,7 +636,7 @@ function ToolRow({
   const path = toolPath(entry);
   const directFileAction =
     entry.type === "tool" &&
-    entry.name === "read" &&
+    isRead(entry.name) &&
     entry.status !== "error" &&
     Boolean(path && workspace);
   const hasBody =
@@ -740,6 +740,8 @@ function ToolBody({
   webSearch: ReturnType<typeof parseWebSearchOutput>;
   workspace?: WorkspaceInfo;
 }) {
+  if (entry.kind === "terminal")
+    return <TerminalBody entry={entry} />;
   if (entry.status === "error") return <ToolError output={entry.output} />;
   if (entry.kind === "change") return <ChangeBody entry={entry} workspace={workspace} />;
   if (listing)
@@ -761,7 +763,6 @@ function ToolBody({
     );
   if (entry.name === "todo_write" || entry.name === "ask_user_question")
     return <pre class="work-body">{entry.output}</pre>;
-  if (entry.kind === "terminal") return <TerminalBody output={entry.output} />;
   return <GenericToolBody entry={entry} />;
 }
 
@@ -772,10 +773,11 @@ function hasToolBody(
   webSearch: ReturnType<typeof parseWebSearchOutput>,
 ): boolean {
   if (entry.status === "error") return true;
-  if (entry.name === "read") return false;
+  if (entry.kind === "terminal") return true;
+  if (isRead(entry.name)) return false;
   if (entry.name === "todo_write" || entry.name === "ask_user_question")
     return Boolean(entry.output);
-  if (entry.kind === "change") return Boolean(changeInput(entry));
+  if (entry.kind === "change") return Boolean(changeInput(entry) || entry.output);
   if (listing || fileResults || webSearch) return true;
   return Boolean(entry.output || (entry.args && Object.keys(entry.args).length));
 }
@@ -852,7 +854,7 @@ function ChangeBody({ entry, workspace }: { entry: WorkEntry; workspace?: Worksp
   return (
     <div class="change-card">
       <div class="change-card-head">
-        <span>{entry.name === "edit" ? "Edit preview" : "Written contents"}</span>
+        <span>{isEdit(entry.name) ? "Edit preview" : "Written contents"}</span>
         <button
           type="button"
           class="change-open-file"
@@ -914,11 +916,18 @@ function CodeMirrorDiff({
   );
 }
 
-function TerminalBody({ output }: { output?: string }) {
+function TerminalBody({ entry }: { entry: WorkEntry }) {
+  const { output, status } = entry;
+  const command = stringArg(entry.args, "command", "cmd");
   return (
-    <pre class={`terminal-output${output ? "" : " empty"}`}>
-      {output || "Command finished with no output."}
-    </pre>
+    <div class="terminal-body">
+      {command && <div class="terminal-cmd">$ {command}</div>}
+      {status === "error" ? <ToolError output={output} /> : (
+        <pre class={`terminal-output${output ? "" : " empty"}`}>
+          {output || (status === "running" ? "Running command…" : "Command finished with no output.")}
+        </pre>
+      )}
+    </div>
   );
 }
 
@@ -968,12 +977,20 @@ function WebSearchBody({
   );
 }
 
+function isRead(name: string): boolean {
+  return ["read", "read_file", "file_read"].includes(name);
+}
+
+function isEdit(name: string): boolean {
+  return ["edit", "edit_file", "file_edit"].includes(name);
+}
+
 function changeInput(
   entry: WorkEntry,
 ): { path: string; oldContents: string; newContents: string } | undefined {
   const path = toolPath(entry);
   if (!path) return undefined;
-  if (entry.name === "edit") {
+  if (isEdit(entry.name)) {
     const pairs = editPairs(entry.args);
     if (!pairs.length) return undefined;
     return {
@@ -982,7 +999,7 @@ function changeInput(
       newContents: pairs.map((pair) => pair.newText).join("\n\n"),
     };
   }
-  if (entry.name === "write") {
+  if (["write", "write_file", "file_write"].includes(entry.name)) {
     const newContents = stringArg(entry.args, "content");
     if (newContents === undefined) return undefined;
     return { path, oldContents: "", newContents };

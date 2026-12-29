@@ -31,6 +31,14 @@ else
   log "android-tools skipped (optional). Wireless ADB tool will report how to install it later."
 fi
 
+if command -v adb >/dev/null 2>&1; then
+  if adb devices 2>/dev/null | grep -q '^127\.0\.0\.1:5555[[:space:]]*device[[:space:]]*$'; then
+    log "Local ADB 127.0.0.1:5555 ready."
+  else
+    log "Local ADB 127.0.0.1:5555 not connected. Try device_adb auto_connect."
+  fi
+fi
+
 # Sovereign dirs for daemon logs.
 mkdir -p "$HOME/.sovereign/daemons"
 if [ -f "$HOME/.sovereign/mcp-bridge-daemon.mjs" ]; then

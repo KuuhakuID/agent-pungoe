@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Harness } from "@earendil-works/pi-durable";
+import { ok } from "@earendil-works/pi-durable/env";
 import { createModels, getCurrentTools } from "@earendil-works/pi-ai";
 import {
   fauxAssistantMessage,
@@ -14,13 +15,17 @@ import { ExtensionRegistry } from "../src/core/extensionRegistry";
 import { sovereignSettings, setSovereignSettingsStore } from "../src/core/sovereignSettings";
 import { DEFAULT_SETTINGS } from "../src/core/settings";
 import { MutationGate } from "../src/permissions/mutationGate";
+import { OPENCODE_BRIDGE_REL, OPENCODE_BRIDGE_VERSION } from "../src/opencode/bridgeSource";
 import { openAgentDatabase } from "../src/platform/idbFileSystem";
+import { setPluginBaseUrl } from "../src/platform/pluginAssets";
 import type { ProviderRegistry } from "../src/providers/providerRegistry";
-import { AgentSession, type AgentSessionSnapshot } from "../src/session/agentSession";
+import { createOpenAICompatibleProvider } from "../src/providers/customEndpoints";
+import { AgentSession, disposeOpenCodeBridges, type AgentSessionSnapshot } from "../src/session/agentSession";
 import { ChatStore, type ChatMeta } from "../src/session/chatStore";
 import { fromPiSessionJsonl } from "../src/session/history";
 import { createSessionTools } from "../src/session/sessionTools";
 import { createCodemodeTool } from "../src/codemode/createCodemodeTool";
+import type { TerminalShell } from "../src/tools/terminalShell";
 import type { AcodeWorkspace } from "../src/workspace/acodeWorkspace";
 import { inProcessRuntime, runTool } from "./toolHarness";
 
@@ -54,7 +59,7 @@ test("only deleting the chat with the unanswered sponsor offer releases it", asy
   expect(controller.sponsorBudget.optInChatId).toBeUndefined();
 });
 
-function environment(rootUri = "file:///workspace") {
+function environment(rootUri = "file:///workspace", shell?: TerminalShell) {
   vi.stubGlobal("window", { editorManager: { files: [] } });
   vi.stubGlobal("acode", { require: () => undefined });
   databases += 1;
@@ -114,6 +119,7 @@ function environment(rootUri = "file:///workspace") {
     const session = new AgentSession({
       meta,
       workspace,
+      shell,
       providers,
       extensions,
       settings: () => settings,
@@ -132,7 +138,7 @@ function environment(rootUri = "file:///workspace") {
     createdAt: 1,
     updatedAt: 1,
   });
-  return { store, faux, settings, files, workspace, open, newMeta };
+  return { store, faux, settings, files, workspace, open, newMeta, models };
 }
 
 function settle(session: AgentSession, done: (snapshot: AgentSessionSnapshot) => boolean) {
@@ -148,6 +154,87 @@ function settle(session: AgentSession, done: (snapshot: AgentSessionSnapshot) =>
 
 const idle = (snapshot: AgentSessionSnapshot) =>
   !snapshot.isRunning && snapshot.messages.length > 0;
+
+function bridgeShell() {
+  let token: string | undefined;
+  let version: string | undefined;
+  const stop = vi.fn(async () => { token = undefined; });
+  const startDaemon = vi.fn<NonNullable<TerminalShell["startDaemon"]>>(async (_command, options) => {
+    token = options?.env?.OPENCODE_BRIDGE_TOKEN;
+    version = OPENCODE_BRIDGE_VERSION;
+    return { stop };
+  });
+  const shell: TerminalShell = {
+    root: "/workspace",
+    startDaemon,
+    async exec(command, options, ctx) {
+      const script = String(command);
+      let output = "";
+      if (script.includes("OPENCODE_OK")) output = "OPENCODE_OK";
+      else if (script.includes("/health") && token === options?.env?.OPENCODE_BRIDGE_TOKEN) {
+        output = JSON.stringify({ ok: true, version });
+      } else if (script.includes("/v1/models")) output = '{"data":[{"id":"fixture"}]}';
+      options?.onOutput?.(output, ctx, { stream: "stdout" });
+      return ok({ exitCode: 0 });
+    },
+    async cleanup() {},
+  };
+  setPluginBaseUrl("https://plugin.example.test");
+  cleanups.push(async () => { await disposeOpenCodeBridges(); setPluginBaseUrl(""); });
+  vi.stubGlobal("fetch", async () => new Response("bridge fixture"));
+  return { shell, startDaemon, stop, setVersion: (value?: string) => { version = value; } };
+}
+
+test.each(["1.0.8", undefined])("restarts the running bridge when health reports version %s", async (staleVersion) => {
+  const { shell, startDaemon, stop, setVersion } = bridgeShell();
+  const env = environment(undefined, shell);
+  const { session } = await env.open(env.newMeta("bridge-upgrade"));
+  await expect(session.openCodeBridgeSetup(true)).resolves.toEqual({ models: ["fixture"] });
+  setVersion(staleVersion);
+  await expect(session.openCodeBridgeSetup(true)).resolves.toEqual({ models: ["fixture"] });
+  expect(startDaemon).toHaveBeenCalledTimes(2);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(env.workspace.writeText).toHaveBeenCalledTimes(2);
+  expect(env.workspace.writeText).toHaveBeenLastCalledWith(OPENCODE_BRIDGE_REL, "bridge fixture");
+});
+
+test.each(["opencode-acode", "other-local"])("scopes bridge metadata on the Pi request to %s", async (id) => {
+  const { shell, startDaemon } = bridgeShell();
+  const env = environment(undefined, shell);
+  const endpoint = {
+    id, name: "Test", baseUrl: "http://127.0.0.1:8781/v1", models: ["fixture"],
+    fetchModels: false, vision: false, reasoning: false, localCompat: true,
+  };
+  env.models.setProvider(createOpenAICompatibleProvider(endpoint));
+  Object.assign(env.settings, { providerId: id, modelId: "fixture", permissionMode: "allow-edits" });
+  const meta = env.newMeta("bridge-chat");
+  await env.store.save(meta);
+  const { session } = await env.open(meta);
+  await session.openCodeBridgeSetup(true);
+  const token = startDaemon.mock.calls[0]?.[1]?.env?.OPENCODE_BRIDGE_TOKEN;
+  expect(token?.length).toBeGreaterThanOrEqual(32);
+  expect(env.files[OPENCODE_BRIDGE_REL]).toBe("bridge fixture");
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo, init?: RequestInit) => {
+    bodies.push(await new Request(input, init).json());
+    const chunk = { id: "chat", choices: [{ index: 0, delta: { content: "Hello" }, finish_reason: "stop" }] };
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+      headers: { "content-type": "text/event-stream" },
+    });
+  });
+  await session.prompt("hello");
+  await settle(session, idle);
+  expect(bodies).toHaveLength(1);
+  if (id === "opencode-acode") {
+    expect(bodies[0]?.acode_bridge).toEqual({
+      sessionId: meta.id, permissionMode: "allow-edits", godMode: false, structuredTools: true,
+      cwd: shell.root, token,
+    });
+  } else {
+    expect(bodies[0]).not.toHaveProperty("acode_bridge");
+  }
+  expect(session.snapshot.messages.find((message) => message.role === "assistant")?.provider).toBe(id);
+});
 
 test("runs a prompt through Pi and reopens the chat from IndexedDB", async () => {
   const env = environment();

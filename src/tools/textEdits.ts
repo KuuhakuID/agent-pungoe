@@ -2,7 +2,7 @@ export type EditPair = { oldText: string; newText: string };
 
 /**
  * The replacements in an `edit` call: Pi's `edits: [{ oldText, newText }]`, a single
- * `oldText`/`newText`, or the earlier `old_string`/`new_string` arguments stored in older sessions.
+ * `oldText`/`newText`, OpenCode's `oldString`/`newString`, or legacy `old_string`/`new_string`.
  */
 export function editPairs(args: Record<string, unknown> | undefined): EditPair[] {
   if (!args) return [];
@@ -45,8 +45,8 @@ export function legacyEditArguments(args: unknown): unknown {
 function toPair(value: unknown): EditPair | undefined {
   if (!value || typeof value !== "object") return undefined;
   const record = value as Record<string, unknown>;
-  const oldText = record.oldText ?? record.old_string;
-  const newText = record.newText ?? record.new_string;
+  const oldText = record.oldText ?? record.oldString ?? record.old_string;
+  const newText = record.newText ?? record.newString ?? record.new_string;
   return typeof oldText === "string" && typeof newText === "string"
     ? { oldText, newText }
     : undefined;
