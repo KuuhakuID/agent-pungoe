@@ -14,8 +14,8 @@ Two execution surfaces matter on every device:
 
 ## Tested baseline
 
-| Device | OS | Verified on hardware | Shell identity | Notes |
-| --- | --- | --- | --- | --- |
+| Device     | OS                       | Verified on hardware  | Shell identity                  | Notes                                                                                                                                                 |
+| ---------- | ------------------------ | --------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | vivo V2158 | Android 14 (Funtouch OS) | Yes — non-root, stock | `uid=2000(shell)` via local ADB | Primary test device for Agent Pungoe screenshots and non-root ADB flows. Alpine PRoot and SAF workspaces work without unlocking or rooting the phone. |
 
 Everything outside the tested baseline below is community-reported or expected
@@ -24,13 +24,13 @@ maintainers on each model and firmware build.
 
 ## OEM matrix
 
-| OEM / skin | Android versions covered | SAF workspace | Alpine PRoot | Local ADB `uid=2000` | Shizuku `rish` | Background reliability |
-| --- | --- | --- | --- | --- | --- | --- |
-| vivo / iQOO · Funtouch OS | Tested: Android 14 (`vivo V2158`) | Verified | Verified | Verified as `uid=2000(shell)` | Expected when Shizuku is authorized; not separately verified on this unit | Good after enabling Autostart and background power use |
-| Xiaomi / Redmi / POCO · HyperOS (and MIUI) | Android 11–15, expected | Expected | Expected | Expected; Wireless Debugging support varies by build | Expected after authorization | Aggressive background limits; configure autostart and battery manually |
-| OPPO / realme / OnePlus · ColorOS | Android 11–15, expected | Expected | Expected | Expected; wireless pairing UI varies by build | Expected after authorization | May drop background processes when battery optimization is strict |
-| Samsung · One UI | Android 11–15, expected | Expected | Expected | Expected; Wireless Debugging on modern builds | Expected after authorization | Usually stable after adding Acode to Never sleeping apps |
-| Google Pixel · stock Android | Android 11–15 notes | Expected | Expected | Expected as `uid=2000(shell)` | Expected after authorization | Minimal OEM restrictions; standard Android background limits apply |
+| OEM / skin                                 | Android versions covered          | SAF workspace | Alpine PRoot | Local ADB `uid=2000`                                 | Shizuku `rish`                                                            | Background reliability                                                 |
+| ------------------------------------------ | --------------------------------- | ------------- | ------------ | ---------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| vivo / iQOO · Funtouch OS                  | Tested: Android 14 (`vivo V2158`) | Verified      | Verified     | Verified as `uid=2000(shell)`                        | Expected when Shizuku is authorized; not separately verified on this unit | Good after enabling Autostart and background power use                 |
+| Xiaomi / Redmi / POCO · HyperOS (and MIUI) | Android 11–15, expected           | Expected      | Expected     | Expected; Wireless Debugging support varies by build | Expected after authorization                                              | Aggressive background limits; configure autostart and battery manually |
+| OPPO / realme / OnePlus · ColorOS          | Android 11–15, expected           | Expected      | Expected     | Expected; wireless pairing UI varies by build        | Expected after authorization                                              | May drop background processes when battery optimization is strict      |
+| Samsung · One UI                           | Android 11–15, expected           | Expected      | Expected     | Expected; Wireless Debugging on modern builds        | Expected after authorization                                              | Usually stable after adding Acode to Never sleeping apps               |
+| Google Pixel · stock Android               | Android 11–15 notes               | Expected      | Expected     | Expected as `uid=2000(shell)`                        | Expected after authorization                                              | Minimal OEM restrictions; standard Android background limits apply     |
 
 ## vivo / iQOO · Funtouch OS
 
