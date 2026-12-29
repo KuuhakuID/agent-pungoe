@@ -10,10 +10,10 @@
  * MEMORY.md, USER.md, hooks.json, mcp.presets.json, .acode-shadow-ignore)
  * into the active project, again without overwriting customized files.
  */
-import { BUNDLED_GLOBAL_FILES, BUNDLED_WORKSPACE_FILES, SOVEREIGN_SEED_DIR } from "./assets";
 import plugin from "../../plugin.json";
 import { readPluginTextAsset, type PluginAssetLoader } from "../platform/pluginAssets";
 import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import { loadBundledAssets, SOVEREIGN_SEED_DIR } from "./runtimeAssets";
 
 export const SOVEREIGN_VERSION = plugin.version;
 const MARKER_FILE = ".sovereign-version";
@@ -121,7 +121,7 @@ async function seedInto(
  * Seed the global sovereign assets (skills/prompts/bootstrap) under DATA_STORAGE.
  * A current version marker skips seeding. The roots are returned on every boot.
  */
-export async function seedGlobalAssets(): Promise<SeedReport> {
+export async function seedGlobalAssets(loadAsset?: PluginAssetLoader): Promise<SeedReport> {
   const root = dataStorageRoot();
   const target = uriTarget();
   if (!root || !target) return { seeded: [], skipped: [], globalRoots: [] };
@@ -134,7 +134,8 @@ export async function seedGlobalAssets(): Promise<SeedReport> {
       return { seeded: [], skipped: [], globalRoots };
     }
   }
-  const report = await seedInto(target, base, BUNDLED_GLOBAL_FILES);
+  const { global } = await loadBundledAssets(loadAsset);
+  const report = await seedInto(target, base, global);
   await target.write(marker, `${SOVEREIGN_VERSION}\n`, true);
   return { ...report, globalRoots };
 }
@@ -175,10 +176,14 @@ export async function ensureAlpineMcpDaemon(
  * Copy the bundled workspace set into a project without overwriting anything.
  * Existing AGENTS.md/MEMORY.md/etc. are reported as skipped.
  */
-export async function syncWorkspaceAssets(workspace: AcodeWorkspace): Promise<SeedReport> {
+export async function syncWorkspaceAssets(
+  workspace: AcodeWorkspace,
+  loadAsset?: PluginAssetLoader,
+): Promise<SeedReport> {
+  const assets = await loadBundledAssets(loadAsset);
   const seeded: string[] = [];
   const skipped: string[] = [];
-  for (const file of BUNDLED_WORKSPACE_FILES) {
+  for (const file of assets.workspace) {
     let exists = false;
     try {
       await workspace.stat(file.path);

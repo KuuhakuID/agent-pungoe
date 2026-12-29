@@ -89,7 +89,16 @@ describe("first-boot seed planning is idempotent and non-destructive", () => {
         }),
       });
       try {
-        const upgraded = await seedGlobalAssets();
+        const upgraded = await seedGlobalAssets(
+          async () =>
+            new TextEncoder().encode(
+              JSON.stringify({
+                version: plugin.version,
+                workspace: BUNDLED_WORKSPACE_FILES,
+                global: BUNDLED_GLOBAL_FILES,
+              }),
+            ).buffer,
+        );
         expect(upgraded[expected]).toContain(setupPath);
         expect(upgraded.skipped).toEqual(
           expected === "skipped" ? [skillPath, promptPath, setupPath] : [skillPath, promptPath],

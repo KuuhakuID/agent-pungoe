@@ -1,7 +1,6 @@
 /**
- * Bundled sovereign assets, inlined into main.js by esbuild's text loader.
- * `FirstBootBootstrapper` seeds these into DATA_STORAGE on first activation and can
- * sync the workspace set into any opened project without overwriting customizations.
+ * Registry used by tests and by the build that creates sovereign-assets.json.
+ * The plugin reads the generated manifest at runtime.
  *
  * Order matters for idempotency reporting only; seeding skips existing files.
  */
@@ -80,10 +79,9 @@ export const BUNDLED_GLOBAL_FILES: BundledFile[] = [
   { path: "bootstrap/adb-reconnect.sh", content: adbReconnectSh, kind: "bootstrap" },
 ];
 
-/** Directory (relative to DATA_STORAGE) the global seed lives under. */
-export const SOVEREIGN_SEED_DIR = "acode-sovereign";
+export { SOVEREIGN_SEED_DIR } from "./runtimeAssets";
 
-/** Declared .md/.json/.sh text inlining for bundlers that need it spelled out. */
+/** All file paths in the workspace and global seed sets. */
 export const BUNDLED_ASSET_PATHS = [
   ...BUNDLED_WORKSPACE_FILES.map((f) => f.path),
   ...BUNDLED_GLOBAL_FILES.map((f) => f.path),

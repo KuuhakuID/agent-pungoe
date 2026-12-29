@@ -2,6 +2,7 @@ import {
   Crown,
   GitBranch,
   History,
+  HeartPulse,
   RefreshCw,
   RotateCcw,
   Settings,
@@ -39,6 +40,7 @@ export function SovereignBar({
   onOpenArtifacts,
   onOpenSettings,
   onOpenOpenCode,
+  onOpenDeviceDoctor,
   onToast,
 }: {
   controller: AgentController;
@@ -46,6 +48,7 @@ export function SovereignBar({
   onOpenArtifacts: () => void;
   onOpenSettings: () => void;
   onOpenOpenCode: () => void;
+  onOpenDeviceDoctor: () => void;
   onToast: (message: string) => void;
 }) {
   const [settings, setSettings] = useState(sovereignSettings().value);
@@ -197,6 +200,15 @@ export function SovereignBar({
       >
         <Terminal size={13} strokeWidth={2} aria-hidden="true" />
         <span>OpenCode</span>
+      </button>
+      <button
+        type="button"
+        class="sovereign-chip"
+        onClick={onOpenDeviceDoctor}
+        aria-label="Device Doctor"
+        title="Device Doctor"
+      >
+        <HeartPulse size={13} strokeWidth={2} aria-hidden="true" />
       </button>
       <span class="sovereign-model" title={controller.state.model?.id ?? ""}>
         {controller.state.model?.name ?? "—"}

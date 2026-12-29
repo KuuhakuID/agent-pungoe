@@ -97,6 +97,26 @@ export function zenRateLimitGuidance(error: unknown): string | undefined {
   return undefined;
 }
 
+export type ZenHealth = "Zen Ready" | "Offline (Cached)" | "429 Rate Limited";
+
+export function zenHealthLabel(probe: ZenHealth, latestZenError?: unknown): ZenHealth {
+  return zenRateLimitGuidance(latestZenError) ? "429 Rate Limited" : probe;
+}
+
+export async function probeZenHealth(fetchFn: typeof fetch): Promise<ZenHealth> {
+  let rateLimited = false;
+  const models = await fetchZenFreeModels(async (input, init) => {
+    const response = await fetchFn(input, init);
+    rateLimited = Boolean(zenRateLimitGuidance(response));
+    return response;
+  });
+  return rateLimited
+    ? "429 Rate Limited"
+    : models === OPENCODE_ZEN_DEFAULT_FREE_MODELS
+      ? "Offline (Cached)"
+      : "Zen Ready";
+}
+
 export function zenSessionId(): string {
   const cryptoApi = globalThis.crypto;
   if (cryptoApi && typeof cryptoApi.randomUUID === "function") return cryptoApi.randomUUID();

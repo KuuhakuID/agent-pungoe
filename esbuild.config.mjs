@@ -70,10 +70,10 @@ const portableNodeGuard = {
   },
 };
 
-const minifiedCssText = {
-  name: "minified-css-text",
+const sidebarCssText = {
+  name: "sidebar-css-text",
   setup(build) {
-    build.onLoad({ filter: /\.css$/ }, async ({ path }) => {
+    build.onLoad({ filter: /sidebar\.css$/ }, async ({ path }) => {
       const source = await fs.readFile(path, "utf8");
       const { code } = await esbuild.transform(source, { loader: "css", minify: true });
       return { contents: `export default ${JSON.stringify(code)}`, loader: "js" };
@@ -93,11 +93,13 @@ const quickJsWasm = {
   },
 };
 
-// Sovereign bundled text imports use `?raw` (vite convention); strip the query and
-// load the file as text. Covers .md/.sh assets and the extensionless ignore file.
+// Resolve the registry's raw imports only in the build that produces the manifest.
 const sovereignRawText = {
   name: "sovereign-raw-text",
   setup(build) {
+    build.onResolve({ filter: /opencode-seed\.json(\?raw)?$/ }, () => ({
+      errors: [{ text: "opencode-seed.json is forbidden in the sovereign asset registry" }],
+    }));
     // Resolve relative to the importing file. Missing raw assets fail the build.
     build.onResolve({ filter: /\?raw$/ }, (args) => {
       const clean = args.path.replace(/\?raw$/, "");
@@ -112,6 +114,72 @@ const sovereignRawText = {
         return { contents: `export default ${JSON.stringify(source)}`, loader: "js" };
       } catch (error) {
         return { errors: [{ text: `Cannot read raw asset ${file}: ${error.message}` }] };
+      }
+    });
+  },
+};
+
+const packagedAssets = {
+  name: "packaged-assets",
+  setup(build) {
+    const stylesSource = "src/ui/styles.css";
+    const assetNames = ["sovereign-assets.json", "styles.css"];
+    const outputDir = build.initialOptions.outdir;
+    build.onLoad(
+      { filter: /[\\/]src[\\/]bundled[\\/]runtimeAssets\.ts$/ },
+      async ({ path: file }) => {
+        const [registry, styles, metadata, contents] = await Promise.all([
+          esbuild.build({
+            entryPoints: ["src/bundled/assets.ts"],
+            bundle: true,
+            format: "esm",
+            write: false,
+            metafile: true,
+            plugins: [sovereignRawText],
+          }),
+          fs.readFile(stylesSource, "utf8"),
+          fs.readFile("plugin.json", "utf8"),
+          fs.readFile(file, "utf8"),
+        ]);
+        // This in-memory build reads the same files and applies the same formatting
+        // as assets.ts without pulling any of its text into the WebView entry points.
+        const registryUrl = `data:text/javascript;base64,${Buffer.from(registry.outputFiles[0].contents).toString("base64")}`;
+        const { BUNDLED_WORKSPACE_FILES, BUNDLED_GLOBAL_FILES } = await import(registryUrl);
+        const manifest = {
+          version: JSON.parse(metadata).version,
+          workspace: BUNDLED_WORKSPACE_FILES,
+          global: BUNDLED_GLOBAL_FILES,
+        };
+        const { code } = await esbuild.transform(styles, { loader: "css", minify: true });
+        await fs.mkdir(outputDir, { recursive: true });
+        await Promise.all([
+          fs.writeFile(path.join(outputDir, assetNames[0]), JSON.stringify(manifest) + "\n"),
+          fs.writeFile(path.join(outputDir, assetNames[1]), code),
+        ]);
+        return {
+          contents,
+          loader: "ts",
+          watchFiles: [
+            file,
+            stylesSource,
+            "plugin.json",
+            ...Object.keys(registry.metafile.inputs).map((input) =>
+              input.replace(/^sovereign-text:/, ""),
+            ),
+          ].map((input) => path.resolve(input)),
+        };
+      },
+    );
+    build.onEnd(async (result) => {
+      if (result.errors.length) return;
+      for (const name of assetNames) {
+        const file = path.join(outputDir, name);
+        const contents = await fs.readFile(file, "utf8");
+        if (!contents.trim() || /opencode-seed\.json/i.test(contents)) {
+          throw new Error(
+            `Invalid packaged asset: ${file} is empty or references opencode-seed.json`,
+          );
+        }
       }
     });
   },
@@ -159,17 +227,14 @@ const buildConfig = {
   metafile: true,
   outdir: "dist",
   loader: {
-    ".css": "text",
     ".svg": "text",
-    ".md": "text",
-    ".sh": "text",
   },
   plugins: [
     portableNodeGuard,
-    minifiedCssText,
+    sidebarCssText,
     quickJsWasm,
     sovereignBridge,
-    sovereignRawText,
+    packagedAssets,
     zipPlugin,
   ],
 };
@@ -191,6 +256,12 @@ const buildConfig = {
     console.log("Building for production...");
     const result = await esbuild.build(buildConfig);
     const output = result.metafile.outputs["dist/main.js"];
+    const topInputs = Object.entries(output.inputs)
+      .sort(([, a], [, b]) => b.bytesInOutput - a.bytesInOutput)
+      .slice(0, 12);
+    console.log("Top 12 inputs in dist/main.js (bytesInOutput)");
+    for (const [file, { bytesInOutput }] of topInputs) console.log(`  ${bytesInOutput}  ${file}`);
+    console.log(`dist/main.js: ${output.bytes} bytes, ${3_100_000 - output.bytes} bytes headroom`);
     const externalImports = Object.values(result.metafile.outputs).flatMap((entry) =>
       entry.imports.filter((item) => item.external),
     );

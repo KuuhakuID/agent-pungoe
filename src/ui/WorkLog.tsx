@@ -46,6 +46,7 @@ import {
   presentTool,
   scriptCalls,
   splitWorkBurst,
+  toolDisplayName,
   turnDurationMs,
   type ChatTurn,
   type DirEntry,
@@ -466,8 +467,7 @@ function ScriptCard({
             <ul class="script-calls">
               {calls.map((call, index) => {
                 const presented = presentTool(call.name, call.args);
-                // Labels are past tense ("Wrote file"); a call that did not finish shows its tool.
-                const label = call.status === "ok" ? presented.label : call.name;
+                const label = call.status === "ok" ? presented.label : toolDisplayName(call.name);
                 return (
                   <li class={`script-call ${call.status}`} key={index}>
                     <span class="script-call-status" aria-label={call.status}>

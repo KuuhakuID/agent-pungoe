@@ -33,7 +33,12 @@ import { createModelCatalogStore } from "../platform/modelCatalogStore";
 import { ChatStore, createChatId, type ChatMeta } from "../session/chatStore";
 import { fromPiSessionJsonl } from "../session/history";
 import { ProviderRegistry } from "../providers/providerRegistry";
-import { AgentSession, disposeOpenCodeBridges, type RevertResult } from "../session/agentSession";
+import {
+  AgentSession,
+  disposeOpenCodeBridges,
+  probeOpenCodeBridgeHealth,
+  type RevertResult,
+} from "../session/agentSession";
 import { pickGlobalSkillsFolder } from "../session/workspaceResources";
 import {
   finalizeCustomEndpoint,
@@ -52,11 +57,13 @@ import {
   writeProviderCatalogSync,
 } from "../core/catalogSync";
 import { sovereignSettings } from "../core/sovereignSettings";
+import { fallbackChain, nextInChain } from "../core/omniModelRouter";
 import type { OpenCodeRunResult, OpenCodeTaskOptions } from "../opencode/runtime";
 import {
   OPENCODE_BRIDGE_BASE_URL,
   OPENCODE_BRIDGE_NAME,
   OPENCODE_BRIDGE_PROVIDER_ID,
+  type OpenCodeBridgeHealth,
 } from "../opencode/bridgeSource";
 import {
   OPENCODE_ZEN_BASE_URL,
@@ -65,6 +72,7 @@ import {
   OPENCODE_ZEN_PUBLIC_KEY,
   fetchZenFreeModels,
   isZenFreeModel,
+  probeZenHealth,
   zenEndpoint,
   zenRateLimitGuidance,
 } from "../opencode/zen";
@@ -484,6 +492,18 @@ export class AgentController {
     return session.readWorkspaceText(path);
   }
 
+  async writeWorkspaceText(path: string, text: string): Promise<"buffer" | "disk"> {
+    const workspace = this.#activeSession()?.workspace;
+    if (!workspace) throw new Error("Open a project folder before saving a report.");
+    return workspace.writeText(path, text);
+  }
+
+  async checkDeviceDoctor(): Promise<string> {
+    return (
+      this.#activeSession()?.checkDeviceDoctor() ?? "Open a Terminal-backed folder to check ADB."
+    );
+  }
+
   /** Sovereign UI: checkpoint timeline data (Shadow Git or SAF edits). */
   async shadowCheckpoints(): Promise<Awaited<ReturnType<AgentSession["shadowCheckpoints"]>>> {
     const session = this.#activeSession();
@@ -628,6 +648,48 @@ export class AgentController {
       endpointName: endpoint.name,
       models,
     };
+  }
+
+  getZenHealth() {
+    return probeZenHealth(nativeFetch);
+  }
+
+  getOpenCodeBridgeHealth(): Promise<OpenCodeBridgeHealth> {
+    return this.#activeSession()?.getOpenCodeBridgeHealth() ?? probeOpenCodeBridgeHealth();
+  }
+
+  async repairOpenCodeBridge(): Promise<OpenCodeBridgeHealth> {
+    const session = this.#activeSession();
+    if (!session) throw new Error("Open a Terminal-backed folder to repair OpenCode Bridge.");
+    await session.openCodeBridgeSetup(true);
+    return session.getOpenCodeBridgeHealth();
+  }
+
+  async failoverOpenCode(): Promise<string> {
+    const current = this.#model();
+    const customEndpoints = this.settings.value.customEndpoints ?? [];
+    const chain = fallbackChain({ current, customEndpoints });
+    const next = nextInChain(
+      chain.filter((ref, index) => index === 0 || ref.providerId !== current.providerId),
+      current,
+    );
+    if (next) {
+      const model = this.providers.resolveModel(next.providerId, next.modelId);
+      if (next.providerId === OPENCODE_BRIDGE_PROVIDER_ID) await this.repairOpenCodeBridge();
+      const selection = {
+        ...next,
+        modelId: model.id,
+        thinkingLevel: clampThinkingLevel(model, current.thinkingLevel),
+      };
+      await this.#activeSession()?.applyModel(selection);
+      this.#state.model = model;
+      this.settings.update(selection);
+      this.#refreshModels();
+      return model.name ?? model.id;
+    }
+    if (current.providerId === OPENCODE_BRIDGE_PROVIDER_ID)
+      throw new Error("Set a provider fallback in Sovereign settings to switch from Local Bridge.");
+    return (await this.installOpenCodeBridge()).endpointName;
   }
 
   /** Prepare the bundled OpenCode CLI for the active workspace (GUI button). */

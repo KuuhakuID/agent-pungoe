@@ -27,6 +27,23 @@ export const OPENCODE_BRIDGE_VERSION = "1.0.9";
 export const OPENCODE_BRIDGE_PROVIDER_ID = "opencode-acode";
 export const OPENCODE_BRIDGE_NAME = "OpenCode Free (Acode)";
 export const OPENCODE_BRIDGE_BASE_URL = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/v1`;
+export const OPENCODE_BRIDGE_HEALTH_URL = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/health`;
+
+export type OpenCodeBridgeHealth = {
+  ok: boolean;
+  version?: string;
+  models: string[];
+  error?: string;
+};
+
+export function parseOpenCodeBridgeModels(raw: string): string[] {
+  const data = parseOpenCodeBridgeResponse(raw)?.data;
+  return Array.isArray(data)
+    ? data
+        .map((item) => item?.id)
+        .filter((id): id is string => typeof id === "string" && id.length > 0)
+    : [];
+}
 
 export function parseOpenCodeBridgeResponse(raw: string):
   | {

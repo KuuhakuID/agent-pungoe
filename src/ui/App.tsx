@@ -47,7 +47,7 @@ import { AskCard } from "./AskCard";
 import { TaskSheet, TaskTray, taskStatusLine } from "./TaskTray";
 import { SovereignSettingsSheet } from "./SovereignSettingsSheet";
 import { SovereignBar } from "./SovereignBar";
-import { ArtifactDrawer, CheckpointTimeline } from "./SovereignPanels";
+import { ArtifactDrawer, CheckpointTimeline, DeviceDoctorSheet } from "./SovereignPanels";
 import { OpenCodePanel } from "./OpenCodePanel";
 import { ChangedFiles } from "./ChangedFiles";
 import { shareFileIconStyles } from "./hostIcons";
@@ -92,6 +92,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
   const [checkpointsOpen, setCheckpointsOpen] = useState(false);
   const [sovereignOpen, setSovereignOpen] = useState(false);
   const [openCodeOpen, setOpenCodeOpen] = useState(false);
+  const [deviceDoctorOpen, setDeviceDoctorOpen] = useState(false);
   const [dismissedTray, setDismissedTray] = useState("");
   const [resuming, setResuming] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -169,6 +170,8 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
     Boolean(
       settingsOpen ||
       sovereignOpen ||
+      deviceDoctorOpen ||
+      openCodeOpen ||
       piSettingsOpen ||
       configView ||
       chatsOpen ||
@@ -746,6 +749,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
           onOpenArtifacts={() => setArtifactsOpen(true)}
           onOpenSettings={() => setSovereignOpen(true)}
           onOpenOpenCode={() => setOpenCodeOpen(true)}
+          onOpenDeviceDoctor={() => setDeviceDoctorOpen(true)}
           onToast={showToast}
         />
         <Composer
@@ -802,6 +806,13 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
       {sovereignOpen && <SovereignSettingsSheet onClose={() => setSovereignOpen(false)} />}
       {openCodeOpen && (
         <OpenCodePanel controller={controller} onClose={() => setOpenCodeOpen(false)} />
+      )}
+      {deviceDoctorOpen && (
+        <DeviceDoctorSheet
+          key={state.workspace?.id}
+          controller={controller}
+          onClose={() => setDeviceDoctorOpen(false)}
+        />
       )}
       {checkpointsOpen && (
         <CheckpointTimeline

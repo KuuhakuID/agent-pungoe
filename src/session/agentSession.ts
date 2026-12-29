@@ -43,6 +43,8 @@ import { systemPromptSections } from "../context/contextBuilder";
 import { Signal } from "../core/events";
 import type { ExtensionRegistry } from "../core/extensionRegistry";
 import { browserImageProcessor } from "../platform/readImageProcessor";
+import { nativeFetch } from "../platform/nativeHttp";
+import { redactOutboundMessages, redactProviderExtras } from "../platform/secretRedaction";
 import { resourceSlashCommands, type SlashCommand } from "../core/slashCommands";
 import type {
   AgentSettings,
@@ -153,6 +155,7 @@ import {
 } from "../opencode/runtime";
 import {
   OPENCODE_BRIDGE_BASE_URL,
+  OPENCODE_BRIDGE_HEALTH_URL,
   OPENCODE_BRIDGE_LOG_REL,
   OPENCODE_BRIDGE_REL,
   OPENCODE_BRIDGE_START,
@@ -160,11 +163,17 @@ import {
   OPENCODE_BRIDGE_PROVIDER_ID,
   OPENCODE_BRIDGE_VERSION,
   loadOpenCodeBridge,
+  parseOpenCodeBridgeModels,
   parseOpenCodeBridgeResponse,
+  type OpenCodeBridgeHealth,
 } from "../opencode/bridgeSource";
 import { OPENCODE_ZEN_PROVIDER_ID, zenRateLimitGuidance } from "../opencode/zen";
 import { showToast } from "../platform/toast";
-import { createDeviceBridgeTools, createWirelessAdbTools } from "../tools/deviceAgentBridge";
+import {
+  checkDeviceAdb,
+  createDeviceBridgeTools,
+  createWirelessAdbTools,
+} from "../tools/deviceAgentBridge";
 import { createSessionTools } from "./sessionTools";
 import { loadWorkspaceResources } from "./workspaceResources";
 
@@ -349,7 +358,7 @@ export class AgentSession {
     this.#harness = await Harness.open(
       storage,
       {
-        models: this.#providers.harnessModels,
+        models: this.#harnessModels(),
         registry: this.#registry,
         settings: harnessSettings(this.#settings),
         env: () => this.#env,
@@ -1118,17 +1127,29 @@ export class AgentSession {
           hook(GenerationTask, {
             beforeRequest: (request, api) => {
               const messages = restoreThinkingSignatures(request.messages);
-              if (api.conversationId === this.#conversation?.id)
-                return this.#beforeRequest(messages) ?? { messages };
+              if (api.conversationId === this.#conversation?.id) {
+                return {
+                  messages: redactOutboundMessages(
+                    this.#beforeRequest(messages)?.messages ?? messages,
+                  ),
+                };
+              }
               // Any other running conversation is a subagent: keep it within its (Sovereign) budget.
               const reminder = wrapUpReminder(messages, sovereignSettings().value.subagentMaxTurns);
-              return { messages: reminder ? [...messages, reminder] : messages };
+              return {
+                messages: redactOutboundMessages(reminder ? [...messages, reminder] : messages),
+              };
             },
             // Sovereign Interleaved Thinking: replay reasoning verbatim for OpenAI-compatible APIs.
             beforeProviderRequest: (request) => {
-              const bridge = request.model.provider === OPENCODE_BRIDGE_PROVIDER_ID;
-              if (!bridge && !isOpenAICompletionsModel(request.model)) return undefined;
-              const payload = applyInterleavedThinking(request.payload);
+              const bridge =
+                request.model.provider === OPENCODE_BRIDGE_PROVIDER_ID &&
+                request.model.baseUrl === OPENCODE_BRIDGE_BASE_URL;
+              const safe = redactProviderExtras(request.payload);
+              const payload =
+                bridge || isOpenAICompletionsModel(request.model)
+                  ? applyInterleavedThinking(safe)
+                  : safe;
               if (bridge && payload && typeof payload === "object" && !Array.isArray(payload)) {
                 return {
                   payload: {
@@ -1138,15 +1159,12 @@ export class AgentSession {
                       permissionMode: this.#settings().permissionMode,
                       godMode: sovereignSettings().value.godMode,
                       cwd: this.#env.shell?.root,
-                      token: openCodeBridges.get(
-                        this.#env.shell?.root ?? this.workspace.info.rootUri,
-                      )?.token,
                       structuredTools: true,
                     },
                   },
                 };
               }
-              return { payload };
+              return payload === request.payload ? undefined : { payload };
             },
             // Sovereign lifecycle hooks: OnFinish (Hermes skill reflection threshold).
             afterRun: () => {
@@ -1163,6 +1181,39 @@ export class AgentSession {
     // Fit every image a tool returns (plugin tools, a script's image(), web pages) to the current
     // model's limits before it is stored, so one oversized image cannot fail every later request.
     this.#registry.install(createFitImagesExtension(browserImageProcessor));
+  }
+
+  #harnessModels(): ProviderRegistry["harnessModels"] {
+    return new Proxy(this.#providers.harnessModels, {
+      get: (target, property) => {
+        if (property === "streamSimple") {
+          const stream: typeof target.streamSimple = (model, context, options) => {
+            if (
+              model.provider !== OPENCODE_BRIDGE_PROVIDER_ID ||
+              model.baseUrl !== OPENCODE_BRIDGE_BASE_URL
+            )
+              return target.streamSimple(model, context, options);
+            const transport = options?.fetch ?? nativeFetch;
+            const fetch: typeof globalThis.fetch = (input, init) => {
+              const request = input instanceof Request ? input : undefined;
+              const url = request?.url ?? String(input);
+              const token = openCodeBridges.get(
+                this.#env.shell?.root ?? this.workspace.info.rootUri,
+              )?.token;
+              if (!token || url !== `${OPENCODE_BRIDGE_BASE_URL}/chat/completions`)
+                return transport(input, init);
+              const headers = new Headers(init?.headers ?? request?.headers);
+              headers.set("x-acode-bridge-token", token);
+              return transport(input, { ...init, headers, redirect: "error" });
+            };
+            return target.streamSimple(model, context, { ...options, fetch });
+          };
+          return stream;
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
   }
 
   /**
@@ -1459,37 +1510,28 @@ export class AgentSession {
     }
   }
 
+  getOpenCodeBridgeHealth(): Promise<OpenCodeBridgeHealth> {
+    return probeOpenCodeBridgeHealth(this.#env.shell);
+  }
+
+  checkDeviceDoctor(): Promise<string> {
+    const shell = this.#env.shell;
+    return checkDeviceAdb(
+      shell ? (command, timeout) => openCodeShell(shell, command, undefined, timeout) : undefined,
+    );
+  }
+
   async #setupBridge(shell: TerminalShell, root: string, state: BridgeState, cached: boolean) {
     const checkActive = () => {
       if (openCodeBridges.get(root) !== state) throw new Error("OpenCode bridge disposed.");
     };
     checkActive();
     state.exitCode = undefined;
-    const fetchScript = [
-      "const token = process.env.OPENCODE_BRIDGE_TOKEN;",
-      'fetch(process.argv[1], { headers: token ? { "x-acode-bridge-token": token } : {}, signal: AbortSignal.timeout(Number(process.argv[2]) * 1000) })',
-      '.then((res) => { if (!res.ok) throw new Error("HTTP " + res.status); return res.text(); })',
-      ".then((body) => console.log(body))",
-      ".catch((error) => { console.error(error.cause?.code ?? error.message); process.exitCode = 1; });",
-    ].join("");
-    const probe = (url: string, timeout: number, token?: string) => {
-      const target = shellQuote(url);
-      const fetch = `node -e ${shellQuote(fetchScript)} ${target} ${timeout}`;
-      return openCodeShell(
-        shell,
-        token
-          ? fetch
-          : `if body=$(wget -q -T ${timeout} -O- ${target} 2>/dev/null) && [ -n "$body" ]; then ` +
-              `printf '%s\\n' "$body"; else ${fetch}; fi`,
-        undefined,
-        timeout * 2 + 5,
-        token ? { OPENCODE_BRIDGE_TOKEN: token } : undefined,
-      );
-    };
-    const healthUrl = OPENCODE_BRIDGE_BASE_URL.replace(/\/v1$/, "/health");
     const healthy = async () => {
       if (!state.token) return false;
-      const health = parseOpenCodeBridgeResponse(await probe(healthUrl, 2, state.token));
+      const health = parseOpenCodeBridgeResponse(
+        await bridgeProbe(shell, OPENCODE_BRIDGE_HEALTH_URL, 2, state.token),
+      );
       return health?.ok === true && health.version === OPENCODE_BRIDGE_VERSION;
     };
     let prepared = false;
@@ -1545,18 +1587,13 @@ export class AgentSession {
     for (let attempt = 0; attempt < 30; attempt++) {
       checkActive();
       if (attempt > 2 && state.exitCode !== undefined) break;
-      lastProbe = await probe(modelsUrl, 10);
+      lastProbe = await bridgeProbe(shell, modelsUrl, 10);
       checkActive();
-      const data = parseOpenCodeBridgeResponse(lastProbe)?.data;
-      if (Array.isArray(data)) {
-        const models = data
-          .map((item) => item?.id)
-          .filter((id): id is string => typeof id === "string" && id.length > 0);
-        if (models.length && state.exitCode === undefined) {
-          ready ||= await healthy();
-          checkActive();
-          if (ready && state.exitCode === undefined) return { models };
-        }
+      const models = parseOpenCodeBridgeModels(lastProbe);
+      if (models.length && state.exitCode === undefined) {
+        ready ||= await healthy();
+        checkActive();
+        if (ready && state.exitCode === undefined) return { models };
       }
       if (attempt === 2 && !(ready ||= await healthy())) await start();
       if (attempt < 29) await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -1618,7 +1655,7 @@ export class AgentSession {
       if (!drainReminder(this.#cadence)) return undefined;
       const reminder = buildTaskReminder(this.#tasks.list());
       if (!reminder) return undefined;
-      const last = messages.at(-1);
+      const last = messages[messages.length - 1];
       if (last?.role === "user" && messagePlainText(last).includes("<system-reminder>"))
         return undefined;
       return {
@@ -1969,6 +2006,64 @@ async function openCodeShell(
     { abortSignal: signal } as Parameters<typeof shell.exec>[2],
   );
   return chunks.join("") || (result.ok ? "" : "opencode shell command failed");
+}
+
+async function bridgeProbe(
+  shell: TerminalShell | undefined,
+  url: string,
+  timeout: number,
+  token?: string,
+) {
+  if (!shell) {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), timeout * 1000);
+    try {
+      const response = await nativeFetch(url, { signal: abort.signal, redirect: "error" });
+      return response.ok ? await response.text() : "";
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const fetchScript = [
+    "const token = process.env.OPENCODE_BRIDGE_TOKEN;",
+    'fetch(process.argv[1], { redirect: "error", headers: token ? { "x-acode-bridge-token": token } : {}, signal: AbortSignal.timeout(Number(process.argv[2]) * 1000) })',
+    '.then((res) => { if (!res.ok) throw new Error("HTTP " + res.status); return res.text(); })',
+    ".then((body) => console.log(body))",
+    ".catch((error) => { console.error(error.cause?.code ?? error.message); process.exitCode = 1; });",
+  ].join("");
+  const target = shellQuote(url);
+  const fetch = `node -e ${shellQuote(fetchScript)} ${target} ${timeout}`;
+  return openCodeShell(
+    shell,
+    token
+      ? fetch
+      : `if body=$(wget -q -T ${timeout} -O- ${target} 2>/dev/null) && [ -n "$body" ]; then ` +
+          `printf '%s\\n' "$body"; else ${fetch}; fi`,
+    undefined,
+    timeout * 2 + 5,
+    token ? { OPENCODE_BRIDGE_TOKEN: token } : undefined,
+  );
+}
+
+export async function probeOpenCodeBridgeHealth(
+  shell?: TerminalShell,
+): Promise<OpenCodeBridgeHealth> {
+  let version: string | undefined;
+  try {
+    const health = parseOpenCodeBridgeResponse(
+      await bridgeProbe(shell, OPENCODE_BRIDGE_HEALTH_URL, 2),
+    );
+    if (health?.ok === true) {
+      version = typeof health.version === "string" ? health.version : undefined;
+      const models = parseOpenCodeBridgeModels(
+        await bridgeProbe(shell, `${OPENCODE_BRIDGE_BASE_URL}/models?cached=1`, 2),
+      );
+      return { ok: true, version, models };
+    }
+  } catch {
+    if (version) return { ok: true, version, models: [], error: "Cached models are unavailable." };
+  }
+  return { ok: false, models: [], error: "OpenCode Bridge did not respond on port 8781." };
 }
 
 async function bridgeLogDetail(shell: TerminalShell, fallback = ""): Promise<string> {

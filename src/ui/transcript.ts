@@ -274,6 +274,44 @@ export function presentTool(
             .join(" "),
         ),
       };
+    case "device_daemon":
+      return {
+        kind: "terminal",
+        label: "Managed device daemon",
+        detail:
+          [firstString(args, ["action"]), firstString(args, ["name"])].filter(Boolean).join(" ") ||
+          undefined,
+      };
+    case "device_webhook":
+      return { kind: "web", label: "Sent device webhook", detail: firstString(args, ["url"]) };
+    case "load_skill":
+      return { kind: "read", label: "Loaded skill", detail: firstString(args, ["name"]) ?? path };
+    case "acode_guide":
+      return { kind: "read", label: "Opened Acode guide", detail: firstString(args, ["topic"]) };
+    case "acode_settings":
+      return { kind: "read", label: "Read Acode settings", detail: firstString(args, ["scope"]) };
+    case "acode_update_settings":
+      return { kind: "change", label: "Updated Acode settings" };
+    case "acode_commands":
+      return { kind: "list", label: "Listed Acode commands", detail: query };
+    case "acode_run_command":
+      return {
+        kind: "other",
+        label: "Ran Acode command",
+        detail: firstString(args, ["command", "name"]),
+      };
+    case "acode_plugins":
+      return {
+        kind: "other",
+        label: "Managed Acode plugins",
+        detail: firstString(args, ["action"]),
+      };
+    case "acode_ui":
+      return {
+        kind: "other",
+        label: "Used Acode interface",
+        detail: firstString(args, ["action"]),
+      };
     case "thinking":
       return { kind: "think", label: "Reasoned", detail: undefined };
     case "todo_write":
@@ -299,6 +337,13 @@ export function presentTool(
     default:
       return { kind: "other", label: humanize(name) || "Used tool", detail: path ?? query };
   }
+}
+
+export function toolDisplayName(name: string): string {
+  if (name === "codemode") return "Script";
+  return (humanize(name) || "Tool").replace(/\b(?:Acode|adb|ui)\b/gi, (word) =>
+    word.toLowerCase() === "acode" ? "Acode" : word.toUpperCase(),
+  );
 }
 
 export type WorkGroup =
@@ -862,7 +907,7 @@ function loadedToolsDetail(args: Record<string, unknown>, output?: string): stri
   return loaded.length ? loaded.join(", ") : inlinePreview(firstString(args, ["query"]));
 }
 
-/** The tools a script calls, in order of first use: "read, grep". */
+/** The tools a script calls, in order of first use. */
 function scriptToolsDetail(args: Record<string, unknown>): string | undefined {
   const code = firstString(args, ["code"]);
   if (!code) return undefined;

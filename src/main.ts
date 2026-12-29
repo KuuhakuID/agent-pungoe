@@ -3,6 +3,7 @@ import plugin from "../plugin.json";
 import { buildComposerRequest, type ActionSubject, type ComposerRequest } from "./app/agentActions";
 import { AgentController } from "./app/agentController";
 import { seedGlobalAssets } from "./bundled/FirstBootBootstrapper";
+import { markBoot, resetBootMetrics } from "./core/bootMetrics";
 import { Mailbox } from "./core/events";
 import { getCodeHighlight } from "./platform/codeHighlight";
 import {
@@ -13,11 +14,10 @@ import {
 } from "./platform/hostMenus";
 import { createHomeProject } from "./platform/randomProject";
 import { initializeNativeHttp, disposeNativeHttp } from "./platform/nativeHttp";
-import { setPluginBaseUrl } from "./platform/pluginAssets";
+import { readPluginTextAsset, setPluginBaseUrl } from "./platform/pluginAssets";
 import { AGENT_ICON_CLASS, installPluginIcon } from "./platform/pluginIcon";
 import { mountApp, unmountApp } from "./ui/mount";
 import { mountSidebar, unmountSidebar } from "./ui/sidebar/mountSidebar";
-import styles from "./ui/styles.css";
 import { installWorkingPill } from "./ui/workingPill";
 import { closablePageCount } from "./tools/acodeUi";
 import { PathSandbox } from "./workspace/pathSandbox";
@@ -36,6 +36,22 @@ const COMMANDS = [
 ];
 const TAB_ID = `${plugin.id}:tab`;
 const SIDEBAR_ID = `${plugin.id}:sidebar`;
+
+let pluginStyles: string | undefined;
+let pluginStylesPromise: Promise<string> | undefined;
+
+function loadPluginStyles(): Promise<string> {
+  return (pluginStylesPromise ??= readPluginTextAsset("styles.css")
+    .then((css) => {
+      if (!css.trim()) throw new Error("The packaged stylesheet is empty.");
+      return css;
+    })
+    .catch((error: unknown) => {
+      console.warn("Agent Pungoe styles.css is unavailable", error);
+      return "";
+    })
+    .then((css) => (pluginStyles = css)));
+}
 
 type AgentTab = {
   file: Acode.EditorFile;
@@ -58,8 +74,11 @@ class AcodeAiAgentPlugin {
     _$page: Acode.WCPage,
     options: Acode.PluginInitOptions,
   ): Promise<void> {
+    resetBootMetrics();
+    markBoot("init_start");
     initializeNativeHttp();
     setPluginBaseUrl(baseUrl);
+    const styles = loadPluginStyles();
     this.#disposeIcon = installPluginIcon();
     const controller = new AgentController(options.ctx);
     this.#controller = controller;
@@ -79,10 +98,20 @@ class AcodeAiAgentPlugin {
     });
 
     try {
-      const seed = await seedGlobalAssets().catch((error: unknown) => {
-        console.warn("Sovereign asset seeding failed", error);
-        return undefined;
+      const stylesReady = styles.then(() => {
+        if (this.#controller === controller) markBoot("styles_ready");
       });
+      const seedReady = seedGlobalAssets()
+        .then((seed) => {
+          if (this.#controller === controller) markBoot("assets_seeded");
+          return seed;
+        })
+        .catch((error: unknown) => {
+          console.warn("Sovereign asset seeding failed", error);
+          return undefined;
+        });
+      const [seed] = await Promise.all([seedReady, stylesReady]);
+      if (this.#controller !== controller) return;
       if (seed?.globalRoots.length) {
         const current = controller.settings.value.globalSkillRoots ?? [];
         const merged = [...new Set([...current, ...seed.globalRoots])];
@@ -90,6 +119,7 @@ class AcodeAiAgentPlugin {
           controller.settings.update({ globalSkillRoots: merged });
       }
       await controller.initialize();
+      if (this.#controller === controller) markBoot("controller_ready");
     } catch (error) {
       console.error("AI agent initialization failed", error);
       acode.pushNotification(plugin.name, error instanceof Error ? error.message : String(error), {
@@ -99,6 +129,8 @@ class AcodeAiAgentPlugin {
   }
 
   async destroy(): Promise<void> {
+    const controller = this.#controller;
+    this.#controller = null;
     this.#disposeHostMenus?.();
     this.#disposeHostMenus = null;
     this.#disposePill?.();
@@ -107,8 +139,7 @@ class AcodeAiAgentPlugin {
     await this.#closeTabs();
     this.#disposeIcon?.();
     this.#disposeIcon = null;
-    await this.#controller?.dispose();
-    this.#controller = null;
+    await controller?.dispose();
     disposeNativeHttp();
     for (const command of COMMANDS) acode.removeCommand(command);
   }
@@ -125,12 +156,21 @@ class AcodeAiAgentPlugin {
   }
 
   open(chatId?: string): void {
-    this.#openTab(TAB_ID, chatId ?? this.#controller?.state.activeChatId);
+    void this.#openTab(TAB_ID, chatId ?? this.#controller?.state.activeChatId);
   }
 
-  #openTab(tabId: string, chatId?: string): void {
+  #openTab(tabId: string, chatId?: string): Promise<void> | void {
     const controller = this.#controller;
     if (!controller) return;
+    if (pluginStyles === undefined) {
+      return loadPluginStyles().then((css) => {
+        if (this.#controller === controller) this.#mountTab(controller, css, tabId, chatId);
+      });
+    }
+    this.#mountTab(controller, pluginStyles, tabId, chatId);
+  }
+
+  #mountTab(controller: AgentController, css: string, tabId: string, chatId?: string): void {
     const mounted = this.#tabs.get(tabId);
     if (mounted) {
       if (chatId) mounted.binding.chatId = chatId;
@@ -161,7 +201,7 @@ class AcodeAiAgentPlugin {
       content: root,
       tabIcon: `icon ${AGENT_ICON_CLASS}`,
       hideQuickTools: true,
-      stylesheets: [styles],
+      stylesheets: [css],
     };
     if (getCodeHighlight()) {
       Object.assign(fileOptions, { highlightStyles: true });
@@ -223,7 +263,7 @@ class AcodeAiAgentPlugin {
     const tabId =
       [...this.#tabs.entries()].find(([, record]) => record.binding.chatId === chatId)?.[0] ??
       TAB_ID;
-    this.#openTab(tabId, chatId);
+    await this.#openTab(tabId, chatId);
     const record = this.#tabs.get(tabId);
     if (!record) throw new Error("The Agent Pungoe tab could not be opened.");
     record.inbox.post(request);
@@ -340,7 +380,7 @@ class AcodeAiAgentPlugin {
             await controller.selectChat(chatId);
           },
           onOpenSessionInNewTab: async (chatId) => {
-            this.#openTab(`${TAB_ID}:${chatId}`, chatId);
+            await this.#openTab(`${TAB_ID}:${chatId}`, chatId);
             await controller.selectChat(chatId);
           },
           onNewSession: async (workspaceId) => {

@@ -20,6 +20,7 @@ import { num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { ALPINE_MCP_DAEMON_PATH, ensureAlpineMcpDaemon } from "../bundled/FirstBootBootstrapper";
 import { nativeFetch } from "../platform/nativeHttp";
+import { lintShellCommand } from "./shellDialect";
 
 export type DeviceBridgeDeps = {
   hasShell: boolean;
@@ -385,6 +386,29 @@ async function probeRish(run: AdbRun, signal?: AbortSignal): Promise<{ error?: s
   return { error };
 }
 
+async function adbBattery(run: AdbRun, serial: string): Promise<string> {
+  const adb = adbCommand(serial);
+  const out = await run(
+    `${adb} shell dumpsys battery 2>&1 | grep -E 'level|status|temperature|health' | head -8; ${adb} shell dumpsys thermalservice 2>&1 | grep -m1 -E 'mValue|Temperature' || true`,
+    10,
+  );
+  return `Battery / thermal:\n${out.trim() || "No readings returned."}`;
+}
+
+/** Read status and battery from an already online device. */
+export async function checkDeviceAdb(run?: AdbRun): Promise<string> {
+  if (!run) return unavailable("Device Doctor ADB checks");
+  if ((await run("command -v adb >/dev/null 2>&1 && echo yes || echo no", 5)).trim() !== "yes")
+    return ADB_MISSING;
+  const { online, unauthorized } = await adbDevices(run);
+  const serial = online.includes(LOCAL_ADB) ? LOCAL_ADB : online[0];
+  if (!serial)
+    return unauthorized.length
+      ? "ADB is awaiting authorization. Tap Allow on the device and check again."
+      : "No ADB device is online. Enable Wireless Debugging and connect ADB, then check again.";
+  return `ADB device online.\n${await adbBattery(run, serial)}`;
+}
+
 /** Optional Android shell access via Alpine android-tools. */
 export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration[] {
   const adb = defineTool({
@@ -521,10 +545,16 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
             : match[1] === "0"
               ? ""
               : `\n[exit code ${match[1]}]`;
-          const limit = 16_000 - note.length;
+          const warnings = lintShellCommand(args.command!, "toybox");
+          const advisory = warnings.length
+            ? `\n[Shell advisory: ${warnings.map(({ message }) => message).join(" ")}]`
+            : "";
+          const limit = 16_000 - note.length - advisory.length;
           const cut = "\n… truncated …";
           return textResult(
-            (output.length > limit ? output.slice(0, limit - cut.length) + cut : output) + note,
+            (output.length > limit ? output.slice(0, limit - cut.length) + cut : output) +
+              note +
+              advisory,
           );
         }
         case "tap": {

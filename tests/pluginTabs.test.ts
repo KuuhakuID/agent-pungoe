@@ -21,13 +21,17 @@ vi.mock("../src/platform/pluginIcon", () => ({
   installPluginIcon: () => vi.fn(),
 }));
 vi.mock("../src/ui/workingPill", () => ({ installWorkingPill: () => vi.fn() }));
-vi.mock("../src/ui/styles.css", () => ({ default: "" }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const css = ".acode-agent-root{color:red}";
 
 // Exercise the registered host APIs and callbacks without depending on registration order,
 // generated tab IDs, or the plugin's private tab map.
-async function setupPlugin() {
+async function setupPlugin(stylesResponse = Promise.resolve(new Response(css))) {
   vi.resetModules();
   const budget = new SponsorBudget();
   const state = { activeChatId: "owner", chats: [] };
@@ -57,7 +61,7 @@ async function setupPlugin() {
     onfocus?: () => void;
     constructor(
       _name: string,
-      readonly options: { id: string },
+      readonly options: { id: string; stylesheets: string[] },
     ) {
       files.set(options.id, this);
       manager.activeFile = this;
@@ -96,9 +100,11 @@ async function setupPlugin() {
   };
   vi.stubGlobal("acode", host);
   vi.stubGlobal("editorManager", manager);
+  const fetchAsset = vi.fn(() => stylesResponse);
+  vi.stubGlobal("fetch", fetchAsset);
   await import("../src/main");
   const init = required(initialize, "plugin initializer");
-  await init(
+  const ready = init(
     "file:///plugin",
     document.createElement("wc-page") as Acode.WCPage,
     {
@@ -111,6 +117,10 @@ async function setupPlugin() {
   const actions = required(sidebarActions, "sidebar actions");
   return {
     budget,
+    ready,
+    fetchAsset,
+    open: runtime.open,
+    activeTab: () => manager.activeFile,
     openChat(chatId: string) {
       runtime.open(chatId);
       return required(manager.activeFile, "active tab");
@@ -128,7 +138,8 @@ function required<T>(value: T | undefined, name: string): T {
 }
 
 test("only closing the last tab bound to the offer's chat releases ownership", async () => {
-  const { budget, openChat, openChatInNewTab } = await setupPlugin();
+  const { budget, ready, openChat, openChatInNewTab } = await setupPlugin();
+  await ready;
   const main = openChat("owner");
   budget.offerOptIn("owner");
   const duplicate = await openChatInNewTab("owner");
@@ -144,4 +155,35 @@ test("only closing the last tab bound to the offer's chat releases ownership", a
   expect(budget.optInChatId).toBeUndefined();
   budget.offerOptIn("next");
   expect(budget.optInChatId).toBe("next");
+});
+
+test("a tab opened during init waits for the packaged stylesheet", async () => {
+  let resolveStyles!: (response: Response) => void;
+  const response = new Promise<Response>((resolve) => {
+    resolveStyles = resolve;
+  });
+  const { ready, fetchAsset, open, activeTab, openChatInNewTab } = await setupPlugin(response);
+  expect(fetchAsset).toHaveBeenCalledExactlyOnceWith("file:///plugin/styles.css");
+  open("owner");
+  expect(activeTab()).toBeUndefined();
+  resolveStyles(new Response(css));
+  await ready;
+  expect(activeTab()?.options.stylesheets).toEqual([css]);
+  expect((await openChatInNewTab("other")).options.stylesheets).toEqual([css]);
+  expect(fetchAsset).toHaveBeenCalledTimes(1);
+});
+
+test("an unavailable stylesheet falls back with one warning", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const { ready, fetchAsset, openChat, openChatInNewTab } = await setupPlugin(
+    Promise.resolve(new Response(null, { status: 404 })),
+  );
+  await ready;
+  expect(openChat("owner").options.stylesheets).toEqual([""]);
+  expect((await openChatInNewTab("other")).options.stylesheets).toEqual([""]);
+  expect(fetchAsset).toHaveBeenCalledTimes(1);
+  expect(warn).toHaveBeenCalledExactlyOnceWith(
+    "Agent Pungoe styles.css is unavailable",
+    expect.any(Error),
+  );
 });

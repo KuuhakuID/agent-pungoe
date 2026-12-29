@@ -1,9 +1,13 @@
 import { Play, Square, Terminal, Wand2, Wrench } from "lucide-preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { AgentController } from "../app/agentController";
+import type { OpenCodeBridgeHealth } from "../opencode/bridgeSource";
 import type { OpenCodeStep } from "../opencode/runtime";
+import { OPENCODE_ZEN_PROVIDER_ID, zenHealthLabel, type ZenHealth } from "../opencode/zen";
+import { redactSecrets } from "../platform/secretRedaction";
 import { CopyButton } from "./CopyButton";
 import { Sheet } from "./Sheet";
+import { BridgeHealthStatus } from "./SovereignPanels";
 
 export function OpenCodePanel({
   controller,
@@ -34,7 +38,9 @@ export function OpenCodePanel({
   const [allowBash, setAllowBash] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
   const [installNode, setInstallNode] = useState(true);
-  const [connecting, setConnecting] = useState<"zen" | "bridge" | null>(null);
+  const [connecting, setConnecting] = useState<"zen" | "bridge" | "repair" | "failover" | null>(
+    null,
+  );
   const [busy, setBusy] = useState<"prepare" | "run" | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -42,6 +48,33 @@ export function OpenCodePanel({
   const [steps, setSteps] = useState<OpenCodeStep[]>([]);
   const [startedAt, setStartedAt] = useState(0);
   const [elapsed, setElapsed] = useState(0);
+  const [zenProbe, setZenProbe] = useState<ZenHealth>();
+  const [bridgeHealth, setBridgeHealth] = useState<OpenCodeBridgeHealth>();
+  const latestZen = useMemo(() => {
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+      const message = state.messages[i];
+      if (message?.role === "assistant" && message.provider === OPENCODE_ZEN_PROVIDER_ID)
+        return message;
+    }
+  }, [state.messages]);
+  const zenHealth = zenHealthLabel(
+    zenProbe ?? "Offline (Cached)",
+    (state.settings.providerId === OPENCODE_ZEN_PROVIDER_ID ? state.error : undefined) ??
+      latestZen?.errorMessage,
+  );
+
+  useEffect(() => {
+    let active = true;
+    void controller.getZenHealth().then((health) => {
+      if (active) setZenProbe(health);
+    });
+    void controller.getOpenCodeBridgeHealth().then((health) => {
+      if (active) setBridgeHealth(health);
+    });
+    return () => {
+      active = false;
+    };
+  }, [controller, state.workspace?.id]);
 
   useEffect(() => {
     if (!busy || !startedAt) return;
@@ -49,7 +82,7 @@ export function OpenCodePanel({
     return () => clearInterval(timer);
   }, [busy, startedAt]);
 
-  const connect = async (target: "zen" | "bridge") => {
+  const connect = async (target: NonNullable<typeof connecting>) => {
     if (connecting) return;
     setConnecting(target);
     setError("");
@@ -60,13 +93,26 @@ export function OpenCodePanel({
         onClose();
         return;
       }
+      if (target === "repair") {
+        const health = await controller.repairOpenCodeBridge();
+        setBridgeHealth(health);
+        setStatus(health.ok ? "OpenCode Bridge is responding." : "Bridge is still unavailable.");
+        return;
+      }
+      if (target === "failover") {
+        setStatus(`Switched to ${await controller.failoverOpenCode()}.`);
+        setModelTouched(false);
+        setBridgeHealth(await controller.getOpenCodeBridgeHealth());
+        return;
+      }
       const report = await controller.installOpenCodeBridge();
       setModelTouched(true);
       setModelId(report.models[0] ?? "");
       setStatus("OpenCode Bridge is selected. Close this panel to chat.");
+      setBridgeHealth(await controller.getOpenCodeBridgeHealth());
     } catch (cause) {
       setStatus("");
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(redactSecrets(cause instanceof Error ? cause.message : String(cause)));
     } finally {
       setConnecting(null);
     }
@@ -150,6 +196,34 @@ export function OpenCodePanel({
           </header>
 
           <div class="oc-body">
+            <div class="diagnostics-row">
+              <span
+                class="health-badge"
+                data-health={zenHealth === "Zen Ready" ? "ok" : "warn"}
+                role="status"
+              >
+                {zenProbe || zenHealth === "429 Rate Limited" ? zenHealth : "Checking Zen…"}
+              </span>
+              <button
+                type="button"
+                class="sovereign-chip"
+                disabled={Boolean(connecting || busy || state.status === "running")}
+                onClick={() => void connect("failover")}
+              >
+                {connecting === "failover" ? "Switching…" : "Failover"}
+              </button>
+            </div>
+            <div class="diagnostics-row">
+              <BridgeHealthStatus health={bridgeHealth} />
+              <button
+                type="button"
+                class="sovereign-chip"
+                disabled={Boolean(connecting || busy || state.status === "running")}
+                onClick={() => void connect("repair")}
+              >
+                {connecting === "repair" ? "Repairing…" : "Repair Bridge"}
+              </button>
+            </div>
             <div class="oc-official">
               <button
                 type="button"

@@ -1,3 +1,10 @@
+# 1.1.0
+
+- Redact credentials in outbound messages while preserving media and provider signatures.
+- Show OpenCode Zen quota status and offer one-tap provider failover and local bridge repair.
+- Check startup timing, bridge health, and ADB in Device Doctor, with Android OEM guides and a copyable workspace diagnostics report.
+- Show clearer tool labels in WorkLog and shell portability tips in ADB output.
+
 # 1.0.14
 
 - Start new installs on OpenCode Zen free models with no Terminal, Node, CLI, or API key setup.

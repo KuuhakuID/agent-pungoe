@@ -5055,6 +5055,44 @@ label.project-select:hover {
 }
 
 /* OpenCode GUI panel */
+.acode-agent-root .diagnostics-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.acode-agent-root .health-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.acode-agent-root .health-badge::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #c77912;
+}
+.acode-agent-root .health-badge[data-health="ok"]::before {
+  background: #28a466;
+}
+.acode-agent-root .diagnostics-row button:disabled {
+  opacity: 0.55;
+}
+.acode-agent-root .device-doctor h3 {
+  margin: 0;
+  font-size: 13px;
+}
+.acode-agent-root .device-doctor :is(ul, ol) {
+  margin: 6px 0 0;
+  padding-inline-start: 20px;
+}
+.acode-agent-root .device-doctor li + li {
+  margin-top: 4px;
+}
 .acode-agent-root .sovereign-opencode .oc-body {
   display: flex;
   flex-direction: column;

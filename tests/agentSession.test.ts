@@ -248,8 +248,11 @@ test.each(["opencode-acode", "other-local"])(
     expect(token?.length).toBeGreaterThanOrEqual(32);
     expect(env.files[OPENCODE_BRIDGE_REL]).toBe("bridge fixture");
     const bodies: Record<string, unknown>[] = [];
+    const headers: Headers[] = [];
     vi.stubGlobal("fetch", async (input: RequestInfo, init?: RequestInit) => {
-      bodies.push(await new Request(input, init).json());
+      const request = new Request(input, init);
+      headers.push(request.headers);
+      bodies.push(await request.json());
       const chunk = {
         id: "chat",
         choices: [{ index: 0, delta: { content: "Hello" }, finish_reason: "stop" }],
@@ -268,10 +271,11 @@ test.each(["opencode-acode", "other-local"])(
         godMode: false,
         structuredTools: true,
         cwd: shell.root,
-        token,
       });
+      expect(headers[0]?.get("x-acode-bridge-token")).toBe(token);
     } else {
       expect(bodies[0]).not.toHaveProperty("acode_bridge");
+      expect(headers[0]?.has("x-acode-bridge-token")).toBe(false);
     }
     expect(
       session.snapshot.messages.find((message) => message.role === "assistant")?.provider,
