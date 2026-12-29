@@ -1,3 +1,7 @@
+# 1.0.12
+
+- Replaced the plugin icon with the official **Agent Pungoe** logo (256×256 PNG, under 50 KB for Acode Store).
+
 # 1.0.11
 
 - Added device compatibility and recovery skills, plus verified fallback guidance for authorized workspaces and Android labs.
