@@ -1,3 +1,12 @@
+# 2.0.1
+
+Zero-abort OpenCode Bridge upgrade, Chrome 90 runtime hardening, newly surfaced sidecar superpowers, and open-source repository polish.
+
+- **OpenCode Bridge `v1.1.0` — zero form aborts & zero stalls**: Automatically replies to OpenCode's one-time `websearch.provider` consent form (`choice: "allow"` / provider selection) so Web Search tasks never stop mid-run. Non-websearch interactive forms (`question`, `env-secret`, `mcp-elicitation`) are cleanly cancelled via `DELETE /api/session/:id/form/:formID` with guidance so the model continues in chat (with a 3-form anti-loop guard). Also fixes batch permission replies, expands `EDIT_ACTION` for read/search actions, recovers when long multi-tool turns scroll past the `limit=100` message window, adds `OPENCODE_BRIDGE_CHECK_EGRESS=0` opt-out, and standardizes bridge errors to English for accurate failover detection.
+- **Sidecar superpowers surfaced (0 bytes added to `main.js`)**: Mounted **MCP Preset Store**, **Snippet Vault**, **A/B Compare**, and **First-Run Tour** as live tabs inside `DeviceDoctorSheet` (`sovereign-panels.js`).
+- **Runtime & Chrome 90 WebView hardening**: Added `crypto.randomUUID` fallback and extended `structuredClone` fallback (`Date`, `RegExp`, `ArrayBuffer`, `DataView`, TypedArrays, `Map`, `Set`), capped abort/timeout cleanup waits in `terminalShell.ts` to 3 seconds, threaded `AbortSignal` into `opencode-cli.mjs` `bash` execution, added Blob URL fallback in `loadRuntimeScript` for restricted WebView builds, prevented useless same-provider failover loops on bridge free-limit responses, and cleaned up mixed-language runtime messages.
+- **Open-source GitHub polish**: Promoted 1-click GitHub Release remote install + SHA-256 verification in `readme.md`, updated `CONTRIBUTING.md` and `.github/PULL_REQUEST_TEMPLATE.md`, and made optional Acode Store publishing non-blocking in CI so GitHub Releases always finish green.
+
 # 2.0.0
 
 Major milestone completing the full **110-feature Sovereign roadmap** (`FEATURES.md`) across lazy sidecar architecture, non-root Android tooling, smart routing, multi-agent autonomy, mobile UX, localization, security hardening, and release attestation.

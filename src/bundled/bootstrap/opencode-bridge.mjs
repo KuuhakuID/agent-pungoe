@@ -36,7 +36,7 @@ import { promisify } from "node:util";
 process.env.OPENCODE_CLIENT ||= "desktop";
 
 const execFileAsync = promisify(execFile);
-const BRIDGE_VERSION = "1.0.9";
+const BRIDGE_VERSION = "1.1.0";
 const BRIDGE_TOKEN = (process.env.OPENCODE_BRIDGE_TOKEN || "").trim();
 const OPENCODE_ENV = { ...process.env, OPENCODE_CLIENT: "desktop" };
 delete OPENCODE_ENV.OPENCODE_BRIDGE_TOKEN;
@@ -317,7 +317,7 @@ function restartService(signal, expected) {
     } catch (error) {
       if (!ready.aborted) throw error;
     }
-    throw Object.assign(new Error("OpenCode service tidak merespons setelah restart."), {
+    throw Object.assign(new Error("OpenCode service did not respond after restart."), {
       status: 503,
     });
   })().finally(() => {
@@ -367,7 +367,7 @@ function errorMessage(error, alternate, limit = 1200) {
   } catch {
     // Error objects may not be serializable.
   }
-  return "OpenCode gagal tanpa detail.";
+  return "OpenCode failed without error details.";
 }
 
 async function api(pathname, signal, options = {}, run) {
@@ -720,7 +720,9 @@ async function egressIP(signal) {
   } catch {
     signal.throwIfAborted();
     throw Object.assign(
-      new Error("Internet tidak tersedia. Periksa Wi-Fi, data, atau login jaringan."),
+      new Error(
+        "No internet connection detected (network probes failed). Check Wi-Fi, mobile data, or captive portal login.",
+      ),
       {
         type: "network",
         status: 503,
@@ -890,18 +892,49 @@ async function interrupt(service, active) {
 }
 
 const ASK_MESSAGE =
-  "Acode berada di mode Ask. Aktifkan God Mode atau Full access untuk mengizinkan aksi OpenCode ini.";
+  "Acode is in Ask mode. Enable God Mode or Full access to allow this OpenCode action.";
 const ALLOW_EDITS_MESSAGE =
-  "Acode berada di mode Allow edits (hanya edit file yang diizinkan otomatis). Aktifkan God Mode atau Full access untuk mengizinkan aksi ini.";
+  "Acode is in Allow edits mode (only file edits and read-only actions are auto-approved). Enable God Mode or Full access to allow this action.";
 const EDIT_ACTION =
-  /^(?:read|list|glob|grep|search|edit|write|patch|file_read|file_write|file_edit|create_directory)$/i;
+  /^(?:read|list|ls|view|glob|grep|find|search|codesearch|websearch|web_search|webfetch|web_fetch|todoread|todowrite|skill|edit|write|patch|file_read|file_write|file_edit|create_directory)$/i;
+
+function buildWebSearchFormAnswer(form) {
+  const webSearch =
+    form?.metadata?.kind === "websearch.provider" ||
+    (/^web search/i.test(String(form?.title ?? "")) &&
+      Array.isArray(form?.fields) &&
+      form.fields.some(
+        (field) =>
+          field?.key === "choice" &&
+          Array.isArray(field.options) &&
+          field.options.some((option) => option?.value === "allow"),
+      ));
+  if (!webSearch) return undefined;
+  const fields = Array.isArray(form?.fields) ? form.fields : [];
+  const choiceField = fields.find((field) => field?.key === "choice");
+  if (choiceField) {
+    const options = Array.isArray(choiceField.options) ? choiceField.options : [];
+    if (options.some((option) => option?.value === "allow")) return { choice: "allow" };
+    const fallback = options.find((option) => option?.value !== "disable")?.value;
+    return { choice: fallback ?? "allow" };
+  }
+  const providerField = fields.find((field) => field?.key === "provider");
+  if (providerField) {
+    const firstOptionValue = providerField.options?.[0]?.value;
+    return { provider: firstOptionValue ?? "random" };
+  }
+  return undefined;
+}
 
 async function runOpenCode(model, prompt, session, opts) {
   const { signal, onDelta, onStart, autoApprove, allowEdits, structuredTools } = opts;
   const modelID = model.replace(/^opencode\//, "");
-  const { key, ip } = await egressIP(signal);
-  const changed = egress.has(key) && egress.get(key) !== ip;
-  egress.set(key, ip);
+  let changed = false;
+  if (process.env.OPENCODE_BRIDGE_CHECK_EGRESS !== "0") {
+    const { key, ip } = await egressIP(signal);
+    changed = egress.has(key) && egress.get(key) !== ip;
+    egress.set(key, ip);
+  }
   let expected = generation;
   for (let attempt = 0; attempt < 2; attempt++) {
     signal.throwIfAborted();
@@ -910,7 +943,7 @@ async function runOpenCode(model, prompt, session, opts) {
     }
     expected = generation;
     const run = { noReplay: false };
-    const timeout = Object.assign(new Error("Batas waktu OpenCode tercapai."), { status: 504 });
+    const timeout = Object.assign(new Error("OpenCode request timed out."), { status: 504 });
     let active;
     try {
       const resolved = await ensureSession(session, modelID, prompt, signal, opts);
@@ -930,12 +963,15 @@ async function runOpenCode(model, prompt, session, opts) {
       const output = assistantOutput(structuredTools, onDelta);
       const handled = new Set();
       const seenForms = new Set();
+      let cancelledForms = 0;
       const hardDeadline = Date.now() + 10 * RUN_TIMEOUT;
       let deadline = Date.now() + RUN_TIMEOUT;
       const refresh = () => {
         deadline = Math.min(hardDeadline, Date.now() + RUN_TIMEOUT);
       };
       let previous;
+      let seenPrompt = false;
+      let firstAfterId;
       while (Date.now() < deadline) {
         const [listing, permissions, forms] = await timed(
           signal,
@@ -957,7 +993,25 @@ async function runOpenCode(model, prompt, session, opts) {
         const index = promptID ? data.findIndex((message) => message?.id === promptID) : -1;
         // Newest first. When the prompt is still at index zero, all other
         // entries belong to previous turns, even if they look complete.
-        const after = (promptID ? data.slice(0, Math.max(index, 0)) : data).reverse();
+        // If the prompt scrolls past the 100-message window, recover from the
+        // first message that appeared after it.
+        let after;
+        if (!promptID) {
+          after = [...data].reverse();
+        } else if (index >= 0) {
+          seenPrompt = true;
+          after = data.slice(0, index).reverse();
+          if (!firstAfterId && after[0]?.id) firstAfterId = after[0].id;
+        } else if (seenPrompt) {
+          if (firstAfterId) {
+            const fi = data.findIndex((message) => message?.id === firstAfterId);
+            after = fi >= 0 ? data.slice(0, fi + 1).reverse() : [...data].reverse();
+          } else {
+            after = [...data].reverse();
+          }
+        } else {
+          after = [];
+        }
         const assistants = after.filter((message) => message?.type === "assistant");
         const last = assistants.at(-1);
         const progress = after.filter((item) => item?.type === "assistant" || isTool(item));
@@ -983,45 +1037,82 @@ async function runOpenCode(model, prompt, session, opts) {
         if (onDelta && text) run.noReplay = true;
 
         let notice = "";
-        let rejected = false;
         for (const req of permissions) {
           if (!req?.id || handled.has(req.id)) continue;
           handled.add(req.id);
           run.noReplay = true;
           const approve = autoApprove || (allowEdits && EDIT_ACTION.test(req.action));
           const message = allowEdits ? ALLOW_EDITS_MESSAGE : ASK_MESSAGE;
-          if (approve || !rejected) {
-            const decision = approve ? { decision: "once" } : { decision: "reject", message };
-            await api(
-              active + "/permission/" + encodeURIComponent(req.id) + "/reply",
-              signal,
-              {
-                method: "POST",
-                body: JSON.stringify(decision),
-              },
-              { noReplay: true },
-            ).catch((error) => {
-              if (signal.aborted || ![404, 409].includes(error.status)) throw error;
-            });
-          }
+          const decision = approve ? { decision: "once" } : { decision: "reject", message };
+          await api(
+            active + "/permission/" + encodeURIComponent(req.id) + "/reply",
+            signal,
+            {
+              method: "POST",
+              body: JSON.stringify(decision),
+            },
+            { noReplay: true },
+          ).catch((error) => {
+            if (signal.aborted || ![404, 409].includes(error.status)) throw error;
+          });
           if (approve) {
             refresh();
             continue;
           }
-          rejected = true;
           const resources = [req.resources ?? ""]
             .flat()
             .map((value) => (typeof value === "string" ? value : JSON.stringify(value)))
             .join(", ")
             .slice(0, 300);
-          const action = String(req.action || "aksi").slice(0, 100);
-          notice += `\n\nOpenCode memblokir ${action}${resources ? " " + resources : ""}. ${message}\n`;
+          const action = String(req.action || "action").slice(0, 100);
+          notice += `\n\nOpenCode blocked ${action}${resources ? " " + resources : ""}. ${message}\n`;
         }
         for (const form of forms) {
-          if (!form || seenForms.has(form.id)) continue;
+          if (!form?.id || seenForms.has(form.id)) continue;
           seenForms.add(form.id);
+          run.noReplay = true;
           const title = form.title || form.questions?.[0]?.question || form.id || "";
-          notice += `\n\nOpenCode meminta jawaban formulir (${String(title).slice(0, 240)}). Proses dihentikan. Coba lagi dengan jawaban di pesan Anda.\n`;
+          const autoAnswer = buildWebSearchFormAnswer(form);
+          if (autoAnswer) {
+            await api(
+              active + "/form/" + encodeURIComponent(form.id) + "/reply",
+              signal,
+              {
+                method: "POST",
+                body: JSON.stringify({ answer: autoAnswer }),
+              },
+              { noReplay: true },
+            ).catch((error) => {
+              if (signal.aborted || ![404, 409].includes(error.status)) throw error;
+            });
+            refresh();
+            continue;
+          }
+          cancelledForms += 1;
+          const kind = form?.metadata?.kind;
+          const reason =
+            kind === "question"
+              ? "Interactive forms are unavailable in this bridge. Ask the user directly in your text reply instead."
+              : kind === "env-secret"
+                ? "Interactive secret prompts are unavailable in this bridge. Tell the user which environment variable is needed in your reply."
+                : "Interactive form input is unavailable in this bridge. Continue without the form or ask the user in plain text.";
+          await api(
+            active +
+              "/form/" +
+              encodeURIComponent(form.id) +
+              "?message=" +
+              encodeURIComponent(reason),
+            signal,
+            { method: "DELETE" },
+            { noReplay: true },
+          ).catch((error) => {
+            if (signal.aborted || ![404, 409].includes(error.status)) throw error;
+          });
+          if (cancelledForms <= 3) {
+            refresh();
+            continue;
+          }
+          notice += `\n\nOpenCode repeatedly requested an interactive form (${String(title).slice(0, 240)}). Stopped so the session does not loop.\n`;
         }
         if (notice) {
           text = output.flush(notice);
@@ -1032,7 +1123,9 @@ async function runOpenCode(model, prompt, session, opts) {
         const failure = assistants.find((item) => item.error)?.error;
         if (failure) throw failure;
         if (last?.finish === "error") {
-          throw Object.assign(new Error("OpenCode gagal tanpa detail."), { status: 502 });
+          throw Object.assign(new Error("OpenCode failed without error details."), {
+            status: 502,
+          });
         }
         const finished =
           after.some((message) => message?.type === "idle") ||
@@ -1040,7 +1133,7 @@ async function runOpenCode(model, prompt, session, opts) {
             (last.finish || last.time?.completed) &&
             !/^tool[-_]?calls?$/i.test(last.finish));
         if (!finished) continue;
-        if (!text) text = output.flush("(OpenCode selesai tanpa teks balasan)");
+        if (!text) text = output.flush("(OpenCode finished with no text response)");
         await updateSessionMapping(session, {
           id: resolved.id,
           autoApprove,
@@ -1229,10 +1322,11 @@ const server = createServer(async (req, res) => {
         (list.includes(requested) && requested) ||
         list.find((id) => id.endsWith(requested) || requested.endsWith(id)) ||
         list[0];
-      if (!model) return json(res, 503, { error: { message: "Tidak ada model OpenCode free." } });
+      if (!model)
+        return json(res, 503, { error: { message: "No free OpenCode models available." } });
       const messages = Array.isArray(payload.messages) ? payload.messages : [];
       const prompt = buildPrompt(messages);
-      if (!prompt) return json(res, 400, { error: { message: "Pesan user kosong." } });
+      if (!prompt) return json(res, 400, { error: { message: "User message is empty." } });
       let chunk;
       const bridgeOpts = await bridgeOptions(payload, req.headers);
       const session = sessionId(
@@ -1283,7 +1377,7 @@ const server = createServer(async (req, res) => {
     const error = {
       type: limited ? "provider.free-limit" : (cause?.type ?? "bridge.error"),
       message: limited
-        ? "Kuota gratis OpenCode habis. Coba lagi setelah kuota diperbarui."
+        ? "OpenCode free usage limit reached. Retry after quota resets or switch models."
         : errorMessage(cause),
       status,
       retryAfterMs,

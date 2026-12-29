@@ -1,17 +1,61 @@
 # Contributing to Agent Pungoe
 
-Use Node.js 22 or newer and run these checks from the repository root.
+Thanks for helping improve Agent Pungoe. Keep pull requests focused, small, and written in crisp English.
+
+## Fork and Pull Request Flow
+
+1. Fork [KuuhakuID/agent-pungoe](https://github.com/KuuhakuID/agent-pungoe) and create a topic branch from `main`.
+2. Make the smallest change that solves the problem, including tests for new behavior.
+3. Run the checks below from the repository root.
+4. Open a pull request using the repository template and describe the problem, the fix, and the checks you ran.
+5. Preserve upstream [Acode Foundation](https://github.com/Acode-Foundation/acode-ai-agent) credit and existing `plugin.json` contributor metadata.
+
+## Setup and Required Checks
+
+Use Node.js 22 or newer.
 
 ```sh
 npm ci
-npm run typecheck
-npm run lint
-npm test
+npx oxfmt --check
+npx oxlint
+npx tsc --noEmit
+npx vitest run --maxWorkers=2
 npm run build
 ```
 
-Install the resulting `plugin.zip` through Acode's local plugin picker. `npm run dev` serves rebuilds on port 3000. Keep `dist/main.js` below 3.10 MB (3,100,000 bytes) and runtime code compatible with Chrome 90 Android WebView.
+- `npx oxfmt --check` must pass. Run `npm run fmt` to format your edits, and keep LF line endings.
+- `npx oxlint` and `npx tsc --noEmit` must exit cleanly.
+- `npx vitest run --maxWorkers=2` must pass. If you add or change tests, update the counts in `readme.md` when appropriate.
+- `npm run build` must pass. It enforces the production bundle budget and sidecar checks.
 
-Open a focused PR with the problem, the changes, and the checks you ran. For Android behavior, record the Acode, OS, and WebView versions and whether you used SAF or Terminal. Share sanitized logs. Run `npm run fmt:check` for formatting. See the [development reference](docs/development.md) for the extension API and device regression checks.
+## Chrome 90 WebView Compatibility
 
-Contributions are licensed under [MIT](LICENSE). Preserve upstream Acode Foundation credit.
+The plugin runs inside Acode's Android WebView targeting Chrome 90. Do not introduce newer APIs or CSS, including:
+
+- `Array.prototype.at(-1)`
+- `structuredClone(`
+- `AbortSignal.timeout(`
+- `color-mix(`
+- `:has(`
+- `@container` or `container-type`
+- `popover`
+
+Keep UI panels lazy-loaded in sidecars. New sidecar UI belongs in `src/ui/SovereignPanels.tsx` or another existing lazy sidecar entry so `dist/main.js` does not grow.
+
+## Bundle Budget
+
+`dist/main.js` must stay under `3,100,000 B` (3.10 MB). Avoid adding heavy dependencies to the main bundle; verify `npm run build` reports byte headroom and keeps all sidecars present.
+
+## Privacy and No-Secrets Rules
+
+- Never commit API keys, tokens, credentials, `.env` files, private logs, or `opencode-seed.json`.
+- Use placeholders such as `sk-placeholder` in tests, docs, and examples.
+- Redact secrets from diagnostics, transcripts, and issues. Report security problems privately as described in [SECURITY.md](SECURITY.md).
+- Crop personal notifications from screenshots and include no device-identifying data.
+- `opencode-seed.json`, `.env*`, and `CONTRIBUTING.md` are excluded from `plugin.zip`; do not add private files to `dist/`.
+
+## Device and Documentation Notes
+
+When changing Android behavior, record the Acode, Android, and WebView versions plus SAF or Terminal mode in your pull request. Share sanitized logs only. See [docs/development.md](docs/development.md) for the extension API and device regression checks.
+
+Contributions are licensed under [MIT](LICENSE).

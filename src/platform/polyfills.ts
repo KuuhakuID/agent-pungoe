@@ -25,6 +25,39 @@ const objectConstructor = Object as ObjectConstructor & {
 };
 objectConstructor.hasOwn ??= (target, key) => Object.prototype.hasOwnProperty.call(target, key);
 
+type CryptoWithRandom = {
+  randomUUID?: () => string;
+  getRandomValues?: (array: Uint8Array) => Uint8Array;
+};
+const cryptoApi: CryptoWithRandom | undefined = globalThis.crypto;
+if (
+  cryptoApi &&
+  typeof cryptoApi.randomUUID !== "function" &&
+  typeof cryptoApi.getRandomValues === "function"
+) {
+  const getRandomValues = cryptoApi.getRandomValues!;
+  try {
+    Object.defineProperty(cryptoApi, "randomUUID", {
+      configurable: true,
+      writable: true,
+      value(): string {
+        const bytes = new Uint8Array(16);
+        getRandomValues.call(cryptoApi, bytes);
+        bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+        bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+        const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
+        return (
+          `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-` +
+          `${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-` +
+          `${hex.slice(10, 16).join("")}`
+        );
+      },
+    });
+  } catch {
+    // Some host crypto objects are non-writable; leave randomUUID absent rather than crash.
+  }
+}
+
 type FindLast = {
   at?: (index: number) => unknown;
   findLast?: (predicate: (value: unknown, index: number, array: unknown[]) => unknown) => unknown;
@@ -120,6 +153,28 @@ function cloneDocument(value: unknown, seen: WeakMap<object, object>): unknown {
   if (value === null || typeof value !== "object") return value;
   const existing = seen.get(value);
   if (existing) return existing;
+  if (value instanceof Date) return new Date(value.getTime());
+  if (value instanceof RegExp) return new RegExp(value.source, value.flags);
+  if (value instanceof ArrayBuffer) return value.slice(0);
+  if (ArrayBuffer.isView(value)) {
+    const view = value as ArrayBufferView & { buffer: ArrayBuffer };
+    const buffer = view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
+    if (value instanceof DataView) return new DataView(buffer);
+    const TypedArray = value.constructor as new (buffer: ArrayBuffer) => ArrayBufferView;
+    return new TypedArray(buffer);
+  }
+  if (value instanceof Map) {
+    const clone = new Map();
+    seen.set(value, clone);
+    for (const [key, item] of value) clone.set(cloneDocument(key, seen), cloneDocument(item, seen));
+    return clone;
+  }
+  if (value instanceof Set) {
+    const clone = new Set();
+    seen.set(value, clone);
+    for (const item of value) clone.add(cloneDocument(item, seen));
+    return clone;
+  }
   const array = Array.isArray(value);
   const prototype: unknown = Object.getPrototypeOf(value);
   if (!array && prototype !== Object.prototype && prototype !== null)

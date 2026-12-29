@@ -180,7 +180,7 @@ it("exports diagnostics with allowlisted settings and redacted status text", () 
         },
       },
     },
-    bridge: { ok: true, version: "1.0.9", models: ["a", "b"] },
+    bridge: { ok: true, version: "1.1.0", models: ["a", "b"] },
     deviceStatus: `Online\r\nPASSWORD=unlisted-battery`,
     userAgent: "Android WebView fixture",
   });

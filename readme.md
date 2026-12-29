@@ -15,7 +15,13 @@
 
 **Agent Pungoe** (`id.kuuhakuid.pungoe`) is an **Omni-Harness AI coding agent plugin for [Acode](https://acode.app)** built for **non-root Android developers** by **KuuhakuID**. It is an MIT-licensed fork of [Acode-Foundation/acode-ai-agent](https://github.com/Acode-Foundation/acode-ai-agent) — both plugins use separate IDs, so you can install them side by side.
 
-**v2.0.0** ships all **110 roadmap features** with lazy sidecars, non-root `uid=2000` Android tooling, smart routing, EN/ID localization, PC companion support, and **250+ deterministic resilience tests** (`resilience100` + `resilience250`). See [FEATURES.md](FEATURES.md) for the full `#1`–`#110` status matrix and [docs/DEVICE_COMPATIBILITY.md](docs/DEVICE_COMPATIBILITY.md) for tested Android OEM notes.
+**v2.0.1** ships all **110 roadmap features** with lazy sidecars, non-root `uid=2000` Android tooling, smart routing, EN/ID localization, PC companion support, **250 deterministic resilience tests** (`tests/resilience100.test.ts` + `tests/resilience250.test.ts`), and **1,783 tests across 107 files**. See [FEATURES.md](FEATURES.md) for the full `#1`–`#110` status matrix and [docs/DEVICE_COMPATIBILITY.md](docs/DEVICE_COMPATIBILITY.md) for tested Android OEM notes.
+
+### New in v2.0.1
+
+- **Zero-Abort OpenCode Bridge v1.1.0**: automatic Web Search form handling, clean non-blocking recovery for interactive forms, and the `limit=100` overflow fix.
+- **Live sidecar tabs in Device Doctor**: **MCP Preset Store**, **Snippet Vault**, **A/B Model Compare**, and **First-Run Tour** load on demand from the lazy `sovereign-panels.js` sidecar, so `dist/main.js` gains 0 bytes.
+- **Chrome 90 WebView hardening**: banned modern APIs and CSS stay out of WebView UI bundles, the strict `3,100,000 B` main-bundle budget stays enforced, and source and workflows use LF line endings.
 
 > Real screenshots below were captured directly on a **non-root Android 14 device (`vivo V2158`)** running Agent Pungoe — status bar and navigation bar cropped only to remove personal notifications.
 
@@ -51,25 +57,25 @@
 
 Standard mobile AI plugins give up the moment Android restricts a path, a model outputs slightly broken JSON, or Wireless Debugging rotates its port after a reboot. **Agent Pungoe is engineered around how real non-root Android phones behave:**
 
-| Capability                             | Standard Android Coding Agent                                 | **Agent Pungoe**                                                                                   |
-| -------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| **Non-root device shell (`uid=2000`)** | Terminal PRoot only (cannot reach Android apps/settings)      | Local ADB (`127.0.0.1:5555`) + mDNS Wireless Debugging discovery + Shizuku `rish` fallback         |
-| **Post-reboot recovery**               | Manual re-setup every restart                                 | Bundled `adb-reconnect.sh` (`--tcpip` & read-only `--doctor` diagnostics with OEM autostart tips)  |
-| **OpenCode models on mobile**          | Desktop-only                                                  | **Zero-setup OpenCode Zen (Free)** auto-enabled on fresh install + optional local **CLI Bridge**   |
-| **Live execution transparency**        | Opaque `[Tool: shell]` labels                                 | Collapsible **WorkLog** with live commands, exit codes, stdout/stderr, and errors                  |
-| **Malformed tool-call recovery**       | Turn crashes on trailing comma / unclosed JSON / XML envelope | Automatic JSON/XML repair & schema-scoped type coercion before execution                           |
-| **Rollback & safety**                  | Manual undo only                                              | **Shadow Git** checkpoints (`.acode-shadow-git`) with 1-tap rollback, separate from project `.git` |
-| **Local/LAN lab access**               | Blocked by default                                            | Toggleable **LAN unlock + Alpine `curl` relay**, while cloud metadata hosts stay hard-blocked      |
-| **Self-evolving skills & memory**      | Static prompt                                                 | **Hermes tools** (`memory_*`, FTS `session_search`, `skill_*`) + **10 bundled engineering skills** |
-| **Deterministic resilience tests**     | Usually unmeasured                                            | **100 / 100 passing** automated contract tests in `tests/resilience100.test.ts`                    |
+| Capability                             | Standard Android Coding Agent                                 | **Agent Pungoe**                                                                                         |
+| -------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| **Non-root device shell (`uid=2000`)** | Terminal PRoot only (cannot reach Android apps/settings)      | Local ADB (`127.0.0.1:5555`) + mDNS Wireless Debugging discovery + Shizuku `rish` fallback               |
+| **Post-reboot recovery**               | Manual re-setup every restart                                 | Bundled `adb-reconnect.sh` (`--tcpip` & read-only `--doctor` diagnostics with OEM autostart tips)        |
+| **OpenCode models on mobile**          | Desktop-only                                                  | **Zero-setup OpenCode Zen (Free)** auto-enabled on fresh install + optional local **CLI Bridge**         |
+| **Live execution transparency**        | Opaque `[Tool: shell]` labels                                 | Collapsible **WorkLog** with live commands, exit codes, stdout/stderr, and errors                        |
+| **Malformed tool-call recovery**       | Turn crashes on trailing comma / unclosed JSON / XML envelope | Automatic JSON/XML repair & schema-scoped type coercion before execution                                 |
+| **Rollback & safety**                  | Manual undo only                                              | **Shadow Git** checkpoints (`.acode-shadow-git`) with 1-tap rollback, separate from project `.git`       |
+| **Local/LAN lab access**               | Blocked by default                                            | Toggleable **LAN unlock + Alpine `curl` relay**, while cloud metadata hosts stay hard-blocked            |
+| **Self-evolving skills & memory**      | Static prompt                                                 | **Hermes tools** (`memory_*`, FTS `session_search`, `skill_*`) + **10 bundled engineering skills**       |
+| **Deterministic resilience tests**     | Usually unmeasured                                            | **250+ deterministic resilience tests** in `tests/resilience100.test.ts` + `tests/resilience250.test.ts` |
 
 ---
 
-## 100-Scenario Resilience Benchmark ("Zero False-Refusal" Engineering Contract)
+## 250+ Deterministic Resilience Tests ("Zero False-Refusal" Engineering Contract)
 
 > **Honesty & scope note:** Many agents give up too quickly on **legitimate, safe, own-device tasks** — such as inspecting a non-root phone, recovering a disconnected ADB port, repairing malformed tool JSON, or checking a local lab endpoint. **"Zero false-refusal"** in Agent Pungoe means **high engineering persistence on authorized workspaces and local devices** — it does **not** bypass safety policies, illegal/harmful requests, or device authorization prompts.
 >
-> All 100 scenarios below are **real, deterministic Vitest tests** against Agent Pungoe's production modules (not mocked LLM marketing scores or fabricated percentages). Anyone can reproduce them locally with `npm test`.
+> The 100 scenarios below are **real, deterministic Vitest tests** against Agent Pungoe's production modules (not mocked LLM marketing scores or fabricated percentages), and `tests/resilience250.test.ts` adds another **150+ deterministic tests** for a total of **250+ resilience tests**. Anyone can reproduce them locally with `npm test`.
 
 | #   | Resilience Category (`tests/resilience100.test.ts`)                       |    Passed     | What It Verifies                                                                                                                                    |
 | --- | ------------------------------------------------------------------------- | :-----------: | --------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -83,25 +89,40 @@ Standard mobile AI plugins give up the moment Android restricts a path, a model 
 | 8   | `adb-reconnect.sh` `--doctor` & mDNS validation                           |  **10 / 10**  | Real POSIX `sh` execution checks, invalid flag usage, Toybox/awk-safe validation, loopback ordering, read-only diagnostics                          |
 | 9   | OpenCode & custom endpoint header safety                                  |   **8 / 8**   | Safe `x-*` custom headers, blocks `authorization`/`host` override leaks, config & bridge isolation                                                  |
 | 10  | Provider & UI compatibility with Chrome 90                                |   **8 / 8**   | No `.at(-1)` regressions in `src/ui/`, strict bundle budget guard (`< 3,100,000` bytes), portable WebView safety                                    |
-|     | **Total (reproducible via `npx vitest run tests/resilience100.test.ts`)** | **100 / 100** | **Full repo suite: 1,306 / 1,306 tests across 92 files**                                                                                            |
+|     | **Total (reproducible via `npx vitest run tests/resilience100.test.ts`)** | **100 / 100** | **Plus 250 deterministic resilience tests across `resilience100` + `resilience250`; full repo suite: 1,783 tests across 107 files**                 |
 
 ---
 
 ## Install
 
-### Option 1 — Acode Plugin Store (Recommended)
-
-Open **Settings → Plugins**, search for **Agent Pungoe**, or visit:
-
-- [acode.app/plugin/id.kuuhakuid.pungoe](https://acode.app/plugin/id.kuuhakuid.pungoe)
-
-### Option 2 — Latest GitHub Release (Direct `plugin.zip`)
+### Option 1 — GitHub Releases (1-Click Remote URL, Recommended)
 
 In Acode, go to **Settings → Plugins → + → REMOTE** and paste:
 
 ```text
 https://github.com/KuuhakuID/agent-pungoe/releases/latest/download/plugin.zip
 ```
+
+Verify the download against the published SHA-256 checksum before installing:
+
+```text
+https://github.com/KuuhakuID/agent-pungoe/releases/latest/download/plugin.zip.sha256
+```
+
+```bash
+sha256sum plugin.zip
+cat plugin.zip.sha256
+```
+
+The two values must match. On Android, the bundled Toybox `sha256sum` works in the Alpine Terminal.
+
+### Option 2 — Acode Plugin Store (Optional)
+
+Open **Settings → Plugins**, search for **Agent Pungoe**, or visit:
+
+- [acode.app/plugin/id.kuuhakuid.pungoe](https://acode.app/plugin/id.kuuhakuid.pungoe)
+
+Acode Store publishing is optional and non-blocking: if the store upload fails, the GitHub Release still succeeds.
 
 ### Option 3 — Local Build
 
@@ -156,7 +177,7 @@ For best post-reboot resilience, enable **Start on boot** inside Shizuku and dis
 - **Role Router & Profile Isolation**: `architect` / `coder` / `worker` / `vision` role models, fallback chains (`429` / `5xx` / timeout), multi-key pools, and strict **Official / Proxy / Local** isolation so official credentials never pass through third-party proxies.
 - **Auto-Sync Model Catalog**: Merges newly published models from active `GET /v1/models` endpoints on boot and provider selection (6-hour throttle; manual **Sync** chip on the Sovereign bar).
 - **MCP Omni-Client**: HTTP/LAN, legacy HTTP+SSE transport, and an **Alpine stdio bridge daemon** (`127.0.0.1:8780`) exposing deferred `mcp_list_tools` and `mcp_call` tools.
-- **Zero-Setup OpenCode Zen & Bridge GUI Panel**: Fresh installs automatically enable **OpenCode Zen (Free)** (`deepseek-v4.1-flash-free` + 9 more live free models — no Terminal, Node, CLI install, or API key required, rate-limited per network per day). Power users can also switch to the optional local **OpenCode CLI Bridge** on Terminal-backed folders with live tool-call traces in the WorkLog.
+- **Zero-Setup OpenCode Zen & Bridge GUI Panel**: Fresh installs automatically enable **OpenCode Zen (Free)** (`deepseek-v4.1-flash-free` + 9 more live free models — no Terminal, Node, CLI install, or API key required, rate-limited per network per day). Power users can also switch to the optional local **OpenCode CLI Bridge** on Terminal-backed folders with live tool-call traces in the WorkLog. The bundled **Zero-Abort OpenCode Bridge v1.1.0** adds automatic Web Search form handling, clean non-blocking recovery for interactive forms, and the `limit=100` overflow fix.
 - **Lifecycle Hooks & Zero-Setup Seed**: Ships `AGENTS.md`, `TASTE.md`, `MEMORY.md`, `USER.md`, `hooks.json`, `mcp.presets.json`, `.acode-shadow-ignore`, **10 bundled skills**, **6 prompt templates** (`/plan`, `/god`, `/audit`, `/craft-skill`, `/device`, `/rollback`), `setup-sovereign-env.sh`, and `adb-reconnect.sh`.
 
 ### Bundled Skills (10)
@@ -178,10 +199,10 @@ Contributors and maintainers get a fully automated release pipeline:
 
 1. **Pull Requests** automatically run [ci.yml](.github/workflows/ci.yml) (`fmt:check`, `build`, archive & exclusion checks, `test`) and [oxlint.yml](.github/workflows/oxlint.yml).
 2. **Merging to `main` with a bumped `version` in `plugin.json`** (and `package.json` + `changelogs.md`) automatically triggers [release.yml](.github/workflows/release.yml):
-   - Verifies formatting, TypeScript types, full test suite, production build, and archive exclusions (`.env`, `opencode-seed.json`, `contributing.md`).
+   - Verifies formatting, TypeScript types, full test suite, production build, and archive exclusions (`.env`, `opencode-seed.json`, `CONTRIBUTING.md`).
    - Extracts the matching release notes from `changelogs.md`.
-   - Creates the `v<version>` tag and **GitHub Release** with `plugin.zip` attached.
-   - Calls [publish.yml](.github/workflows/publish.yml) to submit/update **Acode Store** via `Acode-Foundation/publish-plugin@v1` (`create-if-missing: true`).
+   - Creates the `v<version>` tag and **GitHub Release** with `plugin.zip` and `plugin.zip.sha256` attached.
+   - Calls [publish.yml](.github/workflows/publish.yml) to submit/update **Acode Store** via `Acode-Foundation/publish-plugin@v1` (`create-if-missing: true`). The upload step is non-blocking (`continue-on-error: true`), so failures are reported in the job summary without failing the workflow or release.
 3. **One-time secret setup**: Add `ACODE_API_KEY` under **Settings → Secrets and variables → Actions** in GitHub. If `ACODE_API_KEY` is not configured yet, the GitHub Release still succeeds cleanly and logs a reminder in the job summary.
 
 ---
@@ -195,13 +216,14 @@ Contributors and maintainers get a fully automated release pipeline:
 | `src/tools/deviceAgentBridge.ts`                              | `device_adb`, `device_daemon`, and `device_webhook`                                  |
 | `src/core/`                                                   | Shadow Git, prompt cache lock, interleaved thinking, tool-call repair, router, hooks |
 | `src/ui/SovereignBar.tsx`, `OpenCodePanel.tsx`, `WorkLog.tsx` | Sovereign bar, OpenCode GUI panel, and live collapsible WorkLog                      |
-| `tests/resilience100.test.ts`                                 | 100-scenario deterministic resilience suite                                          |
+| `src/ui/SovereignPanels.tsx`                                  | Device Doctor sheet with lazy sidecar tabs (MCP Store, Snippets, A/B Compare, Tour)  |
+| `tests/resilience100.test.ts`, `tests/resilience250.test.ts`  | 250+ deterministic resilience tests                                                  |
 | `.github/workflows/release.yml`, `publish.yml`                | Auto-release & auto-publish CI/CD                                                    |
 
 ## Privacy & Security
 
 - Secrets and provider tokens live in Acode's plugin secure storage, never inside project files or chat transcripts.
-- `opencode-seed.json`, `.env*`, and `contributing.md` are explicitly excluded from `plugin.zip` and guarded in CI.
+- `opencode-seed.json`, `.env*`, and `CONTRIBUTING.md` are explicitly excluded from `plugin.zip` and guarded in CI.
 - Report security issues privately following [SECURITY.md](SECURITY.md).
 
 ### Optional Sponsored Suggestions

@@ -987,12 +987,15 @@ export class AgentSession {
         settled.status === "unanswered"
           ? (settled.detail ?? lastTurnError(this.#snapshot.messages))
           : undefined;
+      const bridgeFreeLimit =
+        current.providerId === OPENCODE_BRIDGE_PROVIDER_ID &&
+        /free usage limit|provider\.free-limit|FreeUsageLimitError/i.test(String(detail ?? ""));
       if (
         settled.status === "unanswered" &&
         settled.reason === "model_error" &&
         epoch === this.#abortEpoch &&
         sameRef(current, this.model) &&
-        looksTransient(detail) &&
+        (looksTransient(detail) || bridgeFreeLimit) &&
         !(current.providerId === OPENCODE_ZEN_PROVIDER_ID && zenRateLimitGuidance(detail))
       ) {
         const customEndpoints = this.#settings().customEndpoints ?? [];
@@ -1000,7 +1003,9 @@ export class AgentSession {
         this.#failoverState = recordFailure(this.#failoverState, current, "model_error", now);
         const configured = chain ?? fallbackChain({ current, customEndpoints });
         const currentIndex = configured.findIndex((candidate) => sameRef(candidate, current));
-        const candidates = currentIndex < 0 ? [] : configured.slice(currentIndex + 1);
+        const candidates = (currentIndex < 0 ? [] : configured.slice(currentIndex + 1)).filter(
+          (candidate) => !bridgeFreeLimit || candidate.providerId !== OPENCODE_BRIDGE_PROVIDER_ID,
+        );
         const remaining = [
           current,
           ...candidates.filter((candidate) => !isCoolingDown(this.#failoverState, candidate, now)),
@@ -2222,7 +2227,7 @@ async function launchBridgeDaemon(
     if (state.pending) return;
     openCodeBridges.delete(root);
     void bridgeLogDetail(shell)
-      .then((detail) => showToast(`Bridge OpenCode berhenti (exit ${code})${detail}`))
+      .then((detail) => showToast(`OpenCode Bridge stopped (exit ${code})${detail}`))
       .catch(() => undefined);
   };
   const daemon = Promise.resolve().then(() =>

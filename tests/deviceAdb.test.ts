@@ -113,7 +113,7 @@ it("connects locally and verifies the Android shell and Shizuku", async () => {
 
 it("explains how to recover after reboot or authorize the phone", async () => {
   const denied = fixture([unauthorized, unauthorized]);
-  expect(await denied.run("auto_connect")).toMatch(/unauthorized.*Selalu izinkan.*Allow/);
+  expect(await denied.run("auto_connect")).toMatch(/unauthorized.*Always allow.*Allow/);
   expect(denied.commands().some((cmd) => cmd.includes("shell id"))).toBe(false);
   expect(denied.commands()).toContain(`adb connect ${local} 2>&1`);
   expect(denied.commands()).not.toContain("adb mdns services 2>/dev/null");

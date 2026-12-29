@@ -75,20 +75,34 @@ jobs:
 
       - id: publish
         if: steps.key.outputs.configured == 'true'
+        continue-on-error: true
         uses: Acode-Foundation/publish-plugin@v1
         with:
           api-key: ${{ secrets.ACODE_API_KEY }}
           create-if-missing: true
 
       - name: Summary
-        if: steps.publish.outcome == 'success'
+        if: steps.publish.outcome == 'success' || steps.publish.outcome == 'failure'
         env:
-          VERSION: ${{ steps.publish.outputs.version }}
+          VERSION: ${{ steps.publish.outputs.version || inputs.release-tag || github.event.release.tag_name }}
           RESULT: ${{ steps.publish.outputs.result }}
           MESSAGE: ${{ steps.publish.outputs.message }}
+          OUTCOME: ${{ steps.publish.outcome }}
         run: |
-          {
-            echo "### Agent Pungoe $VERSION: $RESULT"
-            echo
-            echo "$MESSAGE"
-          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$OUTCOME" = "failure" ]; then
+            {
+              echo "### Agent Pungoe $VERSION: Acode Store publish failed (non-blocking)"
+              echo
+              echo "The GitHub Release and workflow stay successful. Fix the Acode Store issue, then re-run Publish to Acode from the release ref."
+              if [ -n "$MESSAGE" ]; then
+                echo
+                echo "$MESSAGE"
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### Agent Pungoe $VERSION: $RESULT"
+              echo
+              echo "$MESSAGE"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

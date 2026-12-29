@@ -29,6 +29,7 @@ let tick: (() => void) | undefined;
 let seed: boolean;
 let respond: ((path: string, options: RequestInit) => Response | undefined) | undefined;
 let posts: { path: string; body: Record<string, unknown> }[];
+let deletes: string[];
 const user = { role: "user", content: "first" };
 const system = { role: "system", content: "instructions" };
 const done = { type: "assistant", content: "ok", finish: "stop" };
@@ -119,6 +120,7 @@ beforeEach(async () => {
   vi.stubEnv("OPENCODE_BRIDGE_TOKEN", bridgeToken);
   vi.stubEnv("OPENCODE_CWD", "/workspace");
   vi.stubEnv("OPENCODE_ALLOWED_CWDS", "");
+  vi.stubEnv("OPENCODE_BRIDGE_CHECK_EGRESS", "1");
   ip = "192.0.2.1";
   forks = restarts = 0;
   serviceReads = serviceGeneration = 0;
@@ -137,6 +139,7 @@ beforeEach(async () => {
   polls = [];
   seed = true;
   posts = [];
+  deletes = [];
   respond = undefined;
   probe = promptReply = tick = undefined;
   vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
@@ -154,6 +157,7 @@ beforeEach(async () => {
     }
     if (options.method === "POST")
       posts.push({ path, body: JSON.parse(String(options.body || "{}")) });
+    if (options.method === "DELETE") deletes.push(path);
     const response = respond?.(path, options);
     if (response) return response;
     if (path.includes("/session?") || path.endsWith("/form") || path.endsWith("/permission"))
@@ -297,7 +301,7 @@ it("rejects in Ask immediately and appends a bounded notice to the stream", asyn
   expect(replies).toHaveLength(1);
   expect(replies[0]?.body).toEqual({
     decision: "reject",
-    message: expect.stringContaining("mode Ask"),
+    message: expect.stringContaining("Ask mode"),
   });
   const deltas = streamDeltas(res);
   expect(deltas).toEqual([
@@ -322,7 +326,7 @@ it.each([{}, { "x-acode-bridge-token": "wrong-token!!" }])(
     expect(created?.location).toEqual({ directory: "/workspace" });
     expect(created).not.toHaveProperty("permissions");
     expect(posts.find(({ path }) => path.endsWith("/reply"))?.body.decision).toBe("reject");
-    expect(streamDeltas(res).join("")).toContain("mode Ask");
+    expect(streamDeltas(res).join("")).toContain("Ask mode");
   },
 );
 
@@ -337,8 +341,10 @@ it.each([404, 409])(
       if (path.endsWith("/reply")) return new Response(null, { status });
     };
     const res = await request(undefined, true);
-    expect(posts.filter(({ path }) => path.endsWith("/reply"))).toHaveLength(1);
-    expect(streamDeltas(res).join("")).toMatch(/shell echo test, file\.txt.*mode Ask/s);
+    const replies = posts.filter(({ path }) => path.endsWith("/reply"));
+    expect(replies).toHaveLength(2);
+    expect(replies.map(({ body }) => body.decision)).toEqual(["reject", "reject"]);
+    expect(streamDeltas(res).join("")).toMatch(/shell echo test, file\.txt.*Ask mode/s);
     expect(res.chunks.at(-1)).toContain("[DONE]");
     expect(posts.at(-1)?.path).toMatch(/\/api\/session\/fork\d+\/interrupt/);
     expect(Object.keys(persisted.sessions)).toHaveLength(0);
@@ -370,27 +376,193 @@ it("approves edits and explicitly rejects shell actions in Allow edits", async (
     { path: expect.stringContaining("/edit/"), body: { decision: "once" } },
     {
       path: expect.stringContaining("/p%2F1/"),
-      body: { decision: "reject", message: expect.stringContaining("mode Allow edits") },
+      body: { decision: "reject", message: expect.stringContaining("Allow edits mode") },
     },
   ]);
-  expect(streamDeltas(res).join("")).toMatch(/shell echo test, file\.txt.*mode Allow edits/);
+  expect(streamDeltas(res).join("")).toMatch(/shell echo test, file\.txt.*Allow edits mode/);
 });
 
-it.each([true, false])(
-  "reports a pending form once and stops without guessing answers, godMode=%s",
-  async (godMode) => {
-    const form = { id: "f", title: "Choose a folder" };
+it.each([
+  [
+    "metadata",
+    {
+      id: "web/1",
+      title: "Web search",
+      metadata: { kind: "websearch.provider" },
+      fields: [{ key: "choice", options: [{ value: "disable" }, { value: "allow" }] }],
+    },
+  ],
+  [
+    "title",
+    {
+      id: "web/2",
+      title: "Web Search Provider",
+      fields: [{ key: "choice", options: [{ value: "allow" }] }],
+    },
+  ],
+] as const)(
+  "auto-answers the websearch.provider choice form by %s and completes without aborting",
+  async (_label, form) => {
+    respond = (path) => (path.endsWith("/form") ? Response.json({ data: [form] }) : undefined);
+    polls = [[], [done]];
+    const res = await request();
+    expect(JSON.parse(res.chunks[0]!).choices[0].message.content).toBe("ok");
+    const encoded = encodeURIComponent(form.id);
+    expect(posts.filter(({ path }) => path.endsWith(`/form/${encoded}/reply`))).toEqual([
+      {
+        path: `/api/session/fork1/form/${encoded}/reply`,
+        body: { answer: { choice: "allow" } },
+      },
+    ]);
+    expect(deletes).toEqual([]);
+    expect(posts.some(({ path }) => path.endsWith("/interrupt"))).toBe(false);
+    expect(Object.keys(persisted.sessions)).toHaveLength(1);
+  },
+);
+
+it.each([
+  [[{ value: "brave" }, { value: "duckduckgo" }], "brave"],
+  [[], "random"],
+] as const)(
+  "auto-answers a secondary websearch provider form with %j -> %s",
+  async (options, expected) => {
+    const form = {
+      id: "provider",
+      title: "Web search provider",
+      metadata: { kind: "websearch.provider" },
+      fields: [{ key: "provider", options }],
+    };
+    respond = (path) => (path.endsWith("/form") ? Response.json({ data: [form] }) : undefined);
+    polls = [[], [done]];
+    const res = await request();
+    expect(JSON.parse(res.chunks[0]!).choices[0].message.content).toBe("ok");
+    expect(posts.filter(({ path }) => path.endsWith("/form/provider/reply"))).toEqual([
+      {
+        path: "/api/session/fork1/form/provider/reply",
+        body: { answer: { provider: expected } },
+      },
+    ]);
+    expect(deletes).toEqual([]);
+  },
+);
+
+it.each([
+  [
+    "question",
+    "Interactive forms are unavailable in this bridge. Ask the user directly in your text reply instead.",
+  ],
+  [
+    "env-secret",
+    "Interactive secret prompts are unavailable in this bridge. Tell the user which environment variable is needed in your reply.",
+  ],
+  [
+    "mcp-elicitation",
+    "Interactive form input is unavailable in this bridge. Continue without the form or ask the user in plain text.",
+  ],
+] as const)(
+  "cancels %s forms with an English message and lets the turn complete",
+  async (kind, reason) => {
+    const form = { id: "f/1", title: `Interactive ${kind}`, metadata: { kind } };
     respond = (path) =>
       path.endsWith("/form") ? Response.json({ data: [form, form] }) : undefined;
     polls = [[], [done]];
-    const res = await request(undefined, false, false, false, {}, { godMode });
-    const text = JSON.parse(res.chunks[0]!).choices[0].message.content;
-    expect(text).toMatch(/formulir.*Choose a folder/);
-    expect(text.match(/Choose a folder/g)).toHaveLength(1);
-    expect(polls).toHaveLength(1);
-    expect(posts.at(-1)?.path).toBe("/api/session/fork1/interrupt");
+    const res = await request();
+    expect(JSON.parse(res.chunks[0]!).choices[0].message.content).toBe("ok");
+    expect(deletes).toEqual([
+      "/api/session/fork1/form/f%2F1?message=" + encodeURIComponent(reason),
+    ]);
+    expect(posts.some(({ path }) => path.endsWith("/interrupt"))).toBe(false);
   },
 );
+
+it("stops cleanly after more than three cancelled forms in one run", async () => {
+  const forms = Array.from({ length: 4 }, (_, index) => ({
+    id: `f${index}`,
+    title: `Looping form ${index}`,
+    metadata: { kind: "question" },
+  }));
+  respond = (path) => (path.endsWith("/form") ? Response.json({ data: forms }) : undefined);
+  polls = [[], [done]];
+  const res = await request();
+  const text = JSON.parse(res.chunks[0]!).choices[0].message.content;
+  expect(text).toContain("OpenCode repeatedly requested an interactive form");
+  expect(text).toContain("Stopped so the session does not loop.");
+  expect(text).toContain("Looping form 3");
+  expect(text.match(/OpenCode repeatedly requested/g)).toHaveLength(1);
+  expect(deletes).toHaveLength(4);
+  expect(polls).toHaveLength(1);
+  expect(posts.at(-1)?.path).toBe("/api/session/fork1/interrupt");
+});
+
+it("auto-approves expanded read-only and web tools in Allow edits", async () => {
+  const actions = ["websearch", "webfetch", "ls", "skill", "todowrite"];
+  respond = (path) => {
+    if (!path.endsWith("/permission")) return undefined;
+    return Response.json({
+      data: actions.map((action, index) => ({
+        id: `p${index}`,
+        action,
+        resources: [`resource-${index}`],
+      })),
+    });
+  };
+  const res = await request(undefined, true, false, false, tokenHeader, {
+    permissionMode: "allow-edits",
+  });
+  const replies = posts.filter(({ path }) => path.endsWith("/reply"));
+  expect(replies).toHaveLength(actions.length);
+  expect(replies.map(({ body }) => body)).toEqual(actions.map(() => ({ decision: "once" })));
+  expect(replies.map(({ path }) => path)).toEqual(
+    actions.map((_, index) => `/api/session/fork1/permission/p${index}/reply`),
+  );
+  expect(streamDeltas(res).join("")).toBe("ok");
+  expect(posts.some(({ path }) => path.endsWith("/interrupt"))).toBe(false);
+});
+
+it("recovers the message window after promptID scrolls out of the newest 100", async () => {
+  const promptId = "prompt-window";
+  promptReply = () => Response.json({ data: { id: promptId } });
+  const first = {
+    id: "a1",
+    type: "assistant",
+    parts: [{ id: "t1", type: "text", text: "Hello" }],
+  };
+  const second = {
+    id: "a2",
+    type: "assistant",
+    parts: [{ id: "t1", type: "text", text: " world" }],
+    finish: "stop",
+  };
+  const fillers = Array.from({ length: 98 }, (_, index) => ({
+    id: `fill-${index}`,
+    type: "tool",
+    content: "noise",
+  }));
+  polls = [
+    [first, { id: promptId }],
+    [second, ...fillers, first],
+  ];
+  respond = (path) => {
+    if (path.includes("/message?") && !path.includes("seed/message"))
+      return Response.json({ data: polls.shift() ?? [done] });
+  };
+  const res = await request(undefined, true);
+  expect(res.status).toBe(200);
+  expect(streamDeltas(res)).toEqual(["Hello", " world"]);
+  expect(res.chunks.at(-1)).toBe("data: [DONE]\n\n");
+  expect(polls).toHaveLength(0);
+});
+
+it("skips egress probes when OPENCODE_BRIDGE_CHECK_EGRESS=0", async () => {
+  vi.stubEnv("OPENCODE_BRIDGE_CHECK_EGRESS", "0");
+  probe = () => {
+    throw new Error("egress probe must be skipped");
+  };
+  const res = await request();
+  expect(res.status).toBe(200);
+  expect(calls.some((path) => path.includes("api64.ipify.org"))).toBe(false);
+  expect(calls.some((path) => path.includes("1.1.1.1"))).toBe(false);
+});
 
 it("tolerates missing optional routes on older services", async () => {
   respond = (path) =>
@@ -598,7 +770,7 @@ it("reports bridge version without cwd and checks a supplied health token", asyn
   const health = await request([], false, false, "health");
   expect(JSON.parse(health.chunks[0]!)).toEqual({
     ok: true,
-    version: "1.0.9",
+    version: "1.1.0",
     models: expect.any(Number),
   });
   expect(health.headers.vary).toBe("Origin");

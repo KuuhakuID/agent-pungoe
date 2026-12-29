@@ -278,10 +278,10 @@ async function runTerminalCommand(
   let uuid: string | undefined;
   let started: Promise<string> | undefined;
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  let stopReason: "abort" | "timeout" | undefined;
   try {
     return await new Promise<number>((resolve, reject) => {
       let settled = false;
-      let stopReason: "abort" | "timeout" | undefined;
       const cleanup = () => {
         if (timeoutHandle) clearTimeout(timeoutHandle);
         timeoutHandle = undefined;
@@ -311,6 +311,7 @@ async function runTerminalCommand(
         if (settled || stopReason) return;
         stopReason = reason;
         if (uuid) stopStarted(uuid);
+        else finish(1);
       };
       const onAbort = () => requestStop("abort");
       signal?.addEventListener("abort", onAbort, { once: true });
@@ -342,10 +343,39 @@ async function runTerminalCommand(
   } finally {
     if (timeoutHandle) clearTimeout(timeoutHandle);
     if (!uuid && started) {
-      try {
-        uuid = await started;
-      } catch {
-        uuid = undefined;
+      if (stopReason) {
+        let waitTimer: ReturnType<typeof setTimeout> | undefined;
+        const outcome = await Promise.race<{ id: string } | undefined | "timeout">([
+          started.then(
+            (id) => {
+              if (waitTimer) clearTimeout(waitTimer);
+              return { id };
+            },
+            () => {
+              if (waitTimer) clearTimeout(waitTimer);
+              return undefined;
+            },
+          ),
+          new Promise<"timeout">((resolve) => {
+            waitTimer = setTimeout(() => resolve("timeout"), 3_000);
+          }),
+        ]);
+        if (outcome === "timeout") {
+          void started
+            .then(
+              (id) => Promise.resolve(executor.stop(id)).catch(() => undefined),
+              () => undefined,
+            )
+            .catch(() => undefined);
+        } else {
+          uuid = outcome?.id;
+        }
+      } else {
+        try {
+          uuid = await started;
+        } catch {
+          uuid = undefined;
+        }
       }
     }
     if (uuid)

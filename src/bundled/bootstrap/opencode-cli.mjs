@@ -374,6 +374,7 @@ export function createToolset({
   allowBash = false,
   readOnly = false,
   bashTimeoutMs = 120_000,
+  signal,
 } = {}) {
   // `.native` matches fs.promises.realpath on Windows (expands 8.3 short names).
   const root = realpathSync.native(path.resolve(cwd ?? process.cwd()));
@@ -471,16 +472,39 @@ export function createToolset({
       if (readOnly) throw new Error("Read-only mode: bash is disabled.");
       if (!allowBash) throw new Error("bash is disabled. Re-run with --allow-bash or --yolo.");
       const timeout = Math.min(Math.max(Number(timeoutMs) || bashTimeoutMs, 1_000), 600_000);
-      return await new Promise((resolve) => {
-        exec(
-          String(command),
-          { cwd: root, timeout, maxBuffer: 2 * 1024 * 1024 },
-          (error, stdout, stderr) => {
-            const code = error?.code ?? 0;
+      if (signal?.aborted) return "Error: Command aborted.";
+      return await new Promise((resolve, reject) => {
+        const onResult = (error, stdout, stderr) => {
+          const aborted =
+            error?.name === "AbortError" ||
+            error?.code === "ABORT_ERR" ||
+            (Boolean(error) && signal?.aborted === true);
+          if (aborted) {
             const body = [stdout, stderr].filter(Boolean).join("\n").trim();
-            resolve(`exit=${code}\n${body || "(no output)"}`.slice(0, MAX_TOOL_RESULT));
-          },
-        );
+            resolve(`Error: Command aborted.${body ? `\n${body}` : ""}`.slice(0, MAX_TOOL_RESULT));
+            return;
+          }
+          const code = error?.code ?? 0;
+          const body = [stdout, stderr].filter(Boolean).join("\n").trim();
+          resolve(`exit=${code}\n${body || "(no output)"}`.slice(0, MAX_TOOL_RESULT));
+        };
+        try {
+          exec(
+            String(command),
+            { cwd: root, timeout, maxBuffer: 2 * 1024 * 1024, signal },
+            onResult,
+          );
+        } catch (error) {
+          if (
+            error?.name === "AbortError" ||
+            error?.code === "ABORT_ERR" ||
+            signal?.aborted === true
+          ) {
+            resolve("Error: Command aborted.");
+          } else {
+            reject(error);
+          }
+        }
       });
     },
   };
@@ -560,7 +584,7 @@ async function postChat(config, body, { fetchImpl = fetch, signal } = {}) {
   if (!response.ok) {
     const message = json?.error?.message ?? json?.message ?? text.slice(0, 300);
     const friendly = /Free usage limit reached/i.test(String(message))
-      ? "Kuota gratis OpenCode Zen untuk jaringan ini sudah habis (reset harian). Coba jaringan lain atau OpenCode Go."
+      ? "OpenCode Zen free usage limit reached for this network (daily reset). Try another network, model, or OpenCode Go."
       : message;
     const error = new Error(`Provider HTTP ${response.status}: ${friendly}`);
     error.status = response.status;
@@ -590,7 +614,8 @@ export async function runAgent({
   saveSession = true,
 } = {}) {
   const root = path.resolve(cwd);
-  const tools = createToolset({ cwd: root, allowBash, readOnly });
+  const controller = new AbortController();
+  const tools = createToolset({ cwd: root, allowBash, readOnly, signal: controller.signal });
   const definitions = toolDefinitions({ allowBash, readOnly });
   const system =
     systemPrompt ?? (await buildSystemPrompt({ cwd: root, extra: config.systemPrompt }));
@@ -601,10 +626,10 @@ export async function runAgent({
   ];
   const steps = [];
   let usage;
-  const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     for (let step = 0; step < Math.max(1, Number(maxSteps) || 12); step++) {
+      if (controller.signal.aborted) throw abortError(controller.signal);
       const body = {
         model: config.model,
         messages,
@@ -657,6 +682,7 @@ export async function runAgent({
             result = `Error: ${error.message}`;
           }
         }
+        if (controller.signal.aborted) throw abortError(controller.signal);
         const record = {
           tool: name,
           args,
@@ -684,6 +710,14 @@ export async function runAgent({
   } finally {
     clearTimeout(timer);
   }
+}
+
+function abortError(signal) {
+  const reason = signal?.reason;
+  if (reason !== undefined) return reason;
+  const error = new Error("The operation was aborted.");
+  error.name = "AbortError";
+  return error;
 }
 
 async function saveSessionFile(cwd, messages, steps) {

@@ -73,6 +73,7 @@ export function loadRuntimeScript<T>(
       reject(new Error(`The ${label} asset path is unavailable.`));
       return;
     }
+    let fallbackStarted = false;
     const script = document.createElement("script");
     script.async = true;
     script.src = `${pluginBaseUrl}/${file}`;
@@ -86,7 +87,40 @@ export function loadRuntimeScript<T>(
     };
     script.onerror = () => {
       script.remove();
-      reject(new Error(`Could not load the ${label}.`));
+      if (fallbackStarted) return;
+      fallbackStarted = true;
+      const originalError = new Error(`Could not load the ${label}.`);
+      void (async () => {
+        try {
+          const source = await readPluginTextAsset(file);
+          const blobUrl = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+          const revoke = () => {
+            try {
+              URL.revokeObjectURL(blobUrl);
+            } catch {}
+          };
+          const fallback = document.createElement("script");
+          fallback.async = true;
+          fallback.src = blobUrl;
+          fallback.onload = () => {
+            revoke();
+            const runtime = read();
+            if (runtime) resolve(runtime);
+            else {
+              fallback.remove();
+              reject(new Error(`The ${label} did not initialize.`));
+            }
+          };
+          fallback.onerror = () => {
+            revoke();
+            fallback.remove();
+            reject(originalError);
+          };
+          document.head.append(fallback);
+        } catch {
+          reject(originalError);
+        }
+      })();
     };
     document.head.append(script);
   });

@@ -276,7 +276,7 @@ async function adbDevices(run: AdbRun) {
 
 function adbOffline(unauthorized?: string): string {
   const prompt = unauthorized
-    ? `${unauthorized} unauthorized. Tap "Selalu izinkan" and "Allow" on the phone screen. `
+    ? `${unauthorized} unauthorized. Tap "Always allow" and "Allow" on the phone screen. `
     : "";
   return prompt + ADB_OFFLINE;
 }

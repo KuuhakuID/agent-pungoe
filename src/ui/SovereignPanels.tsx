@@ -8,12 +8,21 @@ import type { ShadowCheckpoint } from "../core/shadowGit";
 import { sovereignSettings } from "../core/sovereignSettings";
 import { OPENCODE_BRIDGE_PORT, type OpenCodeBridgeHealth } from "../opencode/bridgeSource";
 import { redactSecrets } from "../platform/secretRedaction";
+import { AbCompareModal, type AbCompareSide } from "./AbCompareModal";
 import { CopyButton } from "./CopyButton";
+import { FirstRunTour } from "./FirstRunTour";
+import {
+  McpPresetStore,
+  type McpHealthPingResult,
+  type McpPresetCard,
+  type McpPresetCardConfig,
+} from "./McpPresetStore";
 import { Sheet } from "./Sheet";
 import { MemoryEditor } from "./MemoryEditor";
 import { PromptPackPicker } from "./PromptPackPicker";
 import { ShadowGitTimeline } from "./ShadowGitTimeline";
 import { SkillBrowser } from "./SkillBrowser";
+import { SnippetVault } from "./SnippetVault";
 
 export function BridgeHealthStatus({ health }: { health?: OpenCodeBridgeHealth }) {
   return (
@@ -72,6 +81,148 @@ const OEM_GUIDES = [
 ] as const;
 
 const DIAGNOSTICS_PATH = ".agents/diagnostics-report.md";
+const MCP_BRIDGE_HEALTH_URL = "http://127.0.0.1:8780/healthz";
+
+type DoctorView =
+  | "Skills"
+  | "Prompt packs"
+  | "Memory"
+  | "MCP Store"
+  | "Snippets"
+  | "A/B Compare"
+  | "Tour";
+
+const DOCTOR_VIEWS: readonly DoctorView[] = [
+  "Skills",
+  "Prompt packs",
+  "Memory",
+  "MCP Store",
+  "Snippets",
+  "A/B Compare",
+  "Tour",
+];
+
+function isLoopbackUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(url);
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to the selection-based fallback.
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const copied = typeof document.execCommand === "function" && document.execCommand("copy");
+    area.remove();
+    return Boolean(copied);
+  } catch {
+    return false;
+  }
+}
+
+function mcpConfigPrompt(card: McpPresetCard, config: McpPresetCardConfig): string {
+  return [
+    `Configure the MCP preset "${card.name}" (id: ${card.id}) in mcp.presets.json.`,
+    "Use this server entry:",
+    "```json",
+    JSON.stringify({ [card.id]: { ...config, enabled: true } }, null, 2),
+    "```",
+    "Then restart the Alpine MCP bridge daemon on 127.0.0.1:8780 and confirm the server starts.",
+  ].join("\n");
+}
+
+async function pingLocalMcpBridge(card: McpPresetCard): Promise<McpHealthPingResult> {
+  const local = card.transport === "stdio-via-alpine-bridge" || isLoopbackUrl(card.url);
+  if (!local) {
+    return {
+      ok: false,
+      status: "unreachable",
+      message: "Remote MCP endpoint. Confirm the host and port are reachable on your LAN.",
+    };
+  }
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 2500);
+  try {
+    const response = await fetch(MCP_BRIDGE_HEALTH_URL, {
+      signal: abort.signal,
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      return {
+        ok: false,
+        status: "offline",
+        message: `Alpine MCP bridge returned HTTP ${response.status}.`,
+      };
+    }
+    const payload = (await response.json()) as {
+      ok?: boolean;
+      servers?: Array<{ name?: string; running?: boolean }>;
+    };
+    if (payload?.ok !== true) {
+      return { ok: false, status: "offline", message: "Alpine MCP bridge reported unhealthy." };
+    }
+    const servers = Array.isArray(payload.servers) ? payload.servers : [];
+    if (card.transport === "stdio-via-alpine-bridge") {
+      const server = servers.find((entry) => entry.name === card.id);
+      if (server?.running) {
+        return { ok: true, status: "online", message: "Alpine MCP bridge is running this preset." };
+      }
+      return {
+        ok: false,
+        status: "offline",
+        message: "Alpine MCP bridge is online; start this preset via device_daemon.",
+      };
+    }
+    return {
+      ok: true,
+      status: "online",
+      message: `Alpine MCP bridge reachable · ${servers.length} servers.`,
+    };
+  } catch {
+    return {
+      ok: false,
+      status: "offline",
+      message: "Local Alpine MCP bridge unreachable on 127.0.0.1:8780.",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function modelLabel(model: { name?: string; id?: string } | undefined, fallback: string): string {
+  if (!model) return fallback;
+  const name = typeof model.name === "string" && model.name.trim() ? model.name.trim() : model.id;
+  const id = typeof model.id === "string" ? model.id.trim() : "";
+  if (name && id && name !== id) return `${name} (${id})`;
+  return name || id || fallback;
+}
+
+function compareSide(
+  model: { name?: string; id?: string } | undefined,
+  label: string,
+  unavailable: string,
+): AbCompareSide {
+  if (!model) {
+    return { model: unavailable, response: "", error: unavailable };
+  }
+  const name = modelLabel(model, label);
+  return {
+    model: name,
+    response: `${label} is ready with ${name}. Run a prompt with each model in chat, then pick the preferred response or merge both here.`,
+  };
+}
 
 export function DeviceDoctorSheet({
   controller,
@@ -92,13 +243,50 @@ export function DeviceDoctorSheet({
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState("");
-  const [view, setView] = useState<"Skills" | "Prompt packs" | "Memory">();
+  const [view, setView] = useState<DoctorView>();
+  const [feedback, setFeedback] = useState("");
+  const feedbackNote = useRef("");
   const readMemory = useCallback(
     (path: string) => controller.readWorkspaceText(path, true),
     [controller],
   );
   const boot = getBootSnapshot();
   const guide = OEM_GUIDES[oem];
+  const models = Array.isArray(controller.state.models) ? controller.state.models : [];
+  const notify = useCallback((message: string) => {
+    const text = redactSecrets(message);
+    const note = feedbackNote.current;
+    feedbackNote.current = "";
+    setFeedback(note ? `${text} ${note}` : text);
+  }, []);
+
+  const installMcpPreset = async (card: McpPresetCard, config: McpPresetCardConfig) => {
+    const json = JSON.stringify({ [card.id]: { ...config, enabled: true } }, null, 2);
+    const copied = await copyText(json);
+    if (onInsertPrompt) {
+      onInsertPrompt(mcpConfigPrompt(card, config));
+      feedbackNote.current = copied
+        ? `Copied ${card.name} config JSON and inserted a setup prompt into chat.`
+        : `Inserted a setup prompt for ${card.name} into chat.`;
+      return;
+    }
+    feedbackNote.current = copied
+      ? `Copied ${card.name} config JSON to the clipboard.`
+      : `Clipboard unavailable. Paste this config into mcp.presets.json: ${json}`;
+  };
+
+  const configureMcpPreset = async (card: McpPresetCard, config: McpPresetCardConfig) => {
+    if (onInsertPrompt) {
+      onInsertPrompt(mcpConfigPrompt(card, config));
+      feedbackNote.current = `Configuration prompt for ${card.name} inserted into chat.`;
+      return;
+    }
+    const json = JSON.stringify({ [card.id]: { ...config, enabled: true } }, null, 2);
+    const copied = await copyText(json);
+    feedbackNote.current = copied
+      ? `Copied ${card.name} config JSON to the clipboard.`
+      : `Clipboard unavailable. Paste this config into mcp.presets.json: ${json}`;
+  };
 
   useEffect(() => {
     let active = true;
@@ -169,41 +357,125 @@ export function DeviceDoctorSheet({
             <h2>Device Doctor</h2>
           </header>
           <div class="oc-body device-doctor">
-            <nav class="prompt-pack" aria-label="Workspace panels">
-              {(["Skills", "Prompt packs", "Memory"] as const).map((item) => (
+            <nav
+              class="prompt-pack device-doctor-tabs"
+              aria-label="Workspace panels"
+              style={{ flexWrap: "wrap" }}
+            >
+              {DOCTOR_VIEWS.map((item) => (
                 <button
                   type="button"
                   key={item}
                   class="sovereign-chip"
                   aria-pressed={view === item}
-                  disabled={item !== "Prompt packs" && !controller.state.workspace}
+                  disabled={(item === "Skills" || item === "Memory") && !controller.state.workspace}
                   onClick={() => setView(view === item ? undefined : item)}
                 >
                   {item}
                 </button>
               ))}
             </nav>
+            {feedback && (
+              <p class="device-doctor-feedback" role="status">
+                {feedback}
+              </p>
+            )}
             {view === "Skills" && (
               <SkillBrowser
                 skills={controller.skillCards()}
                 onToggle={(name, enabled) => controller.setSkillEnabled(name, enabled)}
               />
             )}
-            {view === "Prompt packs" && onInsertPrompt && (
-              <PromptPackPicker
-                custom={controller.state.commands
-                  .filter(({ source }) => source === "prompt")
-                  .map(({ name }) => name)}
-                onPick={(prompt) => {
-                  onClose();
-                  onInsertPrompt(prompt);
-                }}
-              />
-            )}
+            {view === "Prompt packs" &&
+              (onInsertPrompt ? (
+                <PromptPackPicker
+                  custom={controller.state.commands
+                    .filter(({ source }) => source === "prompt")
+                    .map(({ name }) => name)}
+                  onPick={(prompt) => {
+                    onClose();
+                    onInsertPrompt(prompt);
+                  }}
+                />
+              ) : (
+                <p class="sheet-empty">Open the chat composer to insert a prompt pack.</p>
+              ))}
             {view === "Memory" && (
               <MemoryEditor
                 read={readMemory}
                 save={(path, text) => controller.writeWorkspaceText(path, text)}
+              />
+            )}
+            {view === "MCP Store" && (
+              <McpPresetStore
+                onInstall={installMcpPreset}
+                onConfigure={configureMcpPreset}
+                onHealthPing={pingLocalMcpBridge}
+                onToast={notify}
+              />
+            )}
+            {view === "Snippets" && (
+              <SnippetVault
+                onUse={
+                  onInsertPrompt
+                    ? (command, snippet) => {
+                        onInsertPrompt(command);
+                        notify(`Inserted "${snippet.title}" into chat.`);
+                        onClose();
+                      }
+                    : undefined
+                }
+                onToast={notify}
+              />
+            )}
+            {view === "A/B Compare" && (
+              <AbCompareModal
+                a={compareSide(models[0], "Model A", "No model configured")}
+                b={compareSide(
+                  models[1],
+                  "Model B",
+                  models.length > 0 ? "Only one model configured" : "No model configured",
+                )}
+                onPick={(choice, side) => {
+                  notify(`Picked ${choice.toUpperCase()}: ${side.model}`);
+                  setView(undefined);
+                }}
+                onMerge={(merged) => {
+                  const text = merged.trim();
+                  if (!text) {
+                    notify("Merged response is empty.");
+                    return;
+                  }
+                  if (onInsertPrompt) {
+                    onInsertPrompt(text);
+                    onClose();
+                    return;
+                  }
+                  void copyText(text).then((copied) => {
+                    notify(
+                      copied
+                        ? "Merged response copied."
+                        : "Clipboard unavailable; copy the merged response manually.",
+                    );
+                    setView(undefined);
+                  });
+                }}
+                onClose={() => setView(undefined)}
+              />
+            )}
+            {view === "Tour" && (
+              <FirstRunTour
+                force
+                onDone={() => {
+                  setView(undefined);
+                  notify("First-run tour completed.");
+                }}
+                onComplete={() => setView(undefined)}
+                onSkip={() => {
+                  setView(undefined);
+                  notify("First-run tour dismissed.");
+                }}
+                onDismiss={() => setView(undefined)}
               />
             )}
             <section>
