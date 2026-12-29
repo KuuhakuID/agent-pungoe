@@ -1,21 +1,18 @@
 {
-  "version": "2.0.0",
-  "mainBytes": 3002982,
+  "version": "2.1.0",
+  "mainBytes": 2535309,
   "mainLimit": 3100000,
-  "headroomBytes": 97018,
+  "headroomBytes": 564691,
   "sidecars": {
-    "sovereign-panels.js": 94258,
-    "opencode-panel.js": 49126,
+    "sovereign-panels.js": 109967,
+    "opencode-panel.js": 57341,
     "settings-sheet.js": 38582,
+    "google-genai-api.js": 485267,
     "diff-view.js": 274947,
     "mermaid-view.js": 708672,
     "codemode-worker.js": 63693
   },
   "topInputs": [
-    {
-      "file": "node_modules/@google/genai/dist/web/index.mjs",
-      "bytesInOutput": 452735
-    },
     {
       "file": "node_modules/@earendil-works/pi-ai/dist/providers/data/openrouter.json",
       "bytesInOutput": 272894
@@ -26,19 +23,19 @@
     },
     {
       "file": "src/ui/App.tsx",
-      "bytesInOutput": 46360
+      "bytesInOutput": 46218
     },
     {
       "file": "node_modules/@earendil-works/pi-durable/dist/harness/scheduler.js",
-      "bytesInOutput": 42610
+      "bytesInOutput": 42611
     },
     {
       "file": "src/session/agentSession.ts",
-      "bytesInOutput": 37501
+      "bytesInOutput": 38608
     },
     {
       "file": "node_modules/openai/client.mjs",
-      "bytesInOutput": 36220
+      "bytesInOutput": 36209
     },
     {
       "file": "node_modules/@earendil-works/chord/dist/delta/tracker.js",
@@ -50,7 +47,7 @@
     },
     {
       "file": "node_modules/dompurify/dist/purify.es.mjs",
-      "bytesInOutput": 31642
+      "bytesInOutput": 31618
     },
     {
       "file": "node_modules/@earendil-works/pi-ai/dist/providers/data/fireworks.json",
@@ -58,7 +55,7 @@
     },
     {
       "file": "node_modules/openai/lib/ChatCompletionStream.mjs",
-      "bytesInOutput": 29017
+      "bytesInOutput": 28972
     },
     {
       "file": "node_modules/@earendil-works/pi-ai/dist/providers/data/github-copilot.json",
@@ -74,7 +71,7 @@
     },
     {
       "file": "node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js",
-      "bytesInOutput": 23987
+      "bytesInOutput": 23969
     },
     {
       "file": "node_modules/@earendil-works/pi-ai/dist/api/openai-codex-responses.js",
@@ -86,11 +83,15 @@
     },
     {
       "file": "node_modules/@earendil-works/pi-durable/dist/session/session.js",
-      "bytesInOutput": 20559
+      "bytesInOutput": 20561
     },
     {
       "file": "node_modules/@earendil-works/pi-durable/dist/harness/tool.js",
       "bytesInOutput": 20378
+    },
+    {
+      "file": "node_modules/openai/internal/responses/response-accumulator.mjs",
+      "bytesInOutput": 20076
     }
   ]
 }
