@@ -30,14 +30,24 @@ export class EgressAudit {
   #cursor = 0;
   #count = 0;
   #lanUnlocked = false;
+  #requireResolvedAddresses: boolean;
   #now: () => number;
 
-  constructor(options: { capacity?: number; lanUnlock?: boolean; now?: () => number } = {}) {
+  constructor(
+    options: {
+      capacity?: number;
+      lanUnlock?: boolean;
+      now?: () => number;
+      /** Fail closed when a transport omits resolved IPs (DNS-pinning transports). */
+      requireResolvedAddresses?: boolean;
+    } = {},
+  ) {
     const capacity = options.capacity ?? 128;
     if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 4096)
       throw new Error("Invalid egress audit capacity.");
     this.#entries = Array.from({ length: capacity });
     this.#now = options.now ?? Date.now;
+    this.#requireResolvedAddresses = options.requireResolvedAddresses === true;
     if (options.lanUnlock) this.setLanUnlock(true);
   }
 
@@ -58,6 +68,7 @@ export class EgressAudit {
       url = assertPublicHttpUrl(value, { allowPrivate: true });
       lan = validateTarget(url, this.#lanUnlocked);
       if (resolvedAddresses && !resolvedAddresses.length) throw new Error();
+      if (this.#requireResolvedAddresses && !resolvedAddresses) throw new Error();
       for (const address of resolvedAddresses ?? []) {
         if (!/^(?:\d{1,3}(?:\.\d{1,3}){3}|[a-f\d:.]*:[a-f\d:.]+)$/i.test(address))
           throw new Error();

@@ -1,6 +1,6 @@
 {
   "name": "agent-pungoe",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "Agent Pungoe — Omni-Harness coding agent for Acode (by KuuhakuID, forked from Acode AI Agent)",
   "license": "MIT",
   "author": "KuuhakuID",
@@ -9,6 +9,7 @@
   "main": "dist/main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs --serve",
+    "dev:mock": "node scripts/dev-mock.mjs",
     "build": "tsc --noEmit && node esbuild.config.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

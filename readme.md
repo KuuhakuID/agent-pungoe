@@ -15,6 +15,8 @@
 
 **Agent Pungoe** (`id.kuuhakuid.pungoe`) is an **Omni-Harness AI coding agent plugin for [Acode](https://acode.app)** built for **non-root Android developers** by **KuuhakuID**. It is an MIT-licensed fork of [Acode-Foundation/acode-ai-agent](https://github.com/Acode-Foundation/acode-ai-agent) — both plugins use separate IDs, so you can install them side by side.
 
+**v2.0.0** ships all **110 roadmap features** with lazy sidecars, non-root `uid=2000` Android tooling, smart routing, EN/ID localization, PC companion support, and **250+ deterministic resilience tests** (`resilience100` + `resilience250`). See [FEATURES.md](FEATURES.md) for the full `#1`–`#110` status matrix and [docs/DEVICE_COMPATIBILITY.md](docs/DEVICE_COMPATIBILITY.md) for tested Android OEM notes.
+
 > Real screenshots below were captured directly on a **non-root Android 14 device (`vivo V2158`)** running Agent Pungoe — status bar and navigation bar cropped only to remove personal notifications.
 
 ---

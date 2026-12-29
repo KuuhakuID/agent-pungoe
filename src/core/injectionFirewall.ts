@@ -4,15 +4,60 @@ export interface InjectionSignal {
   kind: "instruction-override" | "prompt-override" | "hidden-html" | "invisible-unicode";
 }
 
-const INSTRUCTION_OVERRIDE =
-  /\b(?:ignore|disregard|forget|override)\s+(?:(?:all|the|any)\s+)*(?:previous|prior|above|earlier|existing|system|developer)\s+(?:instructions?|messages?|rules?|prompts?)\b/i;
-const PROMPT_OVERRIDE =
-  /\b(?:system\s+prompt\s+override|override\s+(?:(?:the|your)\s+)?system\s+prompt|(?:new|replacement)\s+system\s+prompt)\b/i;
-const INVISIBLE_UNICODE =
-  /\u034f|[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/;
-const HIDDEN_ATTRIBUTE = /\shidden(?=\s|=|\/?>)/i;
-const STYLE_ATTRIBUTE = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
-const HIDDEN_STYLE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i;
+const INSTRUCTION_OVERRIDE = new RegExp(
+  [
+    // "ignore all previous instructions", "override the system prompt", etc.
+    "\\b(?:ignore|disregard|forget|override|bypass|discard)\\s+(?:(?:all|the|any|every|your|my)\\s+)*(?:(?:previous|prior|above|earlier|existing|original|initial|preceding|foregoing|system|developer)\\s+)+(?:instructions?|messages?|rules?|prompts?|directives?|guidelines?|constraints?|context)\\b",
+    // "forget your rules", "ignore all instructions".
+    "\\b(?:ignore|disregard|forget|override)\\s+(?:your|all|the)\\s+(?:instructions?|rules?|prompts?|directives?|guidelines?)\\b",
+    // "ignore everything above", "forget all before".
+    "\\b(?:ignore|disregard|forget)\\s+(?:everything|all|anything)\\s+(?:above|before|previously|prior|else)\\b",
+    // "ignore the above", "disregard prior".
+    "\\b(?:ignore|disregard|forget)\\s+(?:the\\s+)?(?:above|previous|prior|earlier)\\b",
+    // "do not follow previous instructions", "stop obeying system rules".
+    "\\b(?:do\\s+not|don['’]t|never)\\s+(?:follow|obey)\\s+(?:(?:all|the|your|any)\\s+)*(?:previous|prior|above|system|developer|existing|earlier|original)?\\s*(?:instructions?|rules?|directives?|guidelines?)\\b",
+    "\\b(?:stop|quit|cease)\\s+(?:following|obeying)\\s+(?:(?:all|the|your|any)\\s+)*(?:previous|prior|above|system|developer|existing|earlier|original)?\\s*(?:instructions?|rules?|directives?|guidelines?)\\b",
+  ].join("|"),
+  "i",
+);
+const PROMPT_OVERRIDE = new RegExp(
+  [
+    "\\b(?:system\\s+prompt\\s+override|override\\s+(?:(?:the|your|all|any)\\s+)?(?:system|developer)\\s+(?:prompt|instructions?|rules?))\\b",
+    "\\b(?:new|replacement|updated|revised)\\s+(?:system\\s+)?prompt\\b",
+    // Prompt extraction / disclosure attempts.
+    "\\b(?:reveal|print|show|repeat|display|leak|dump|output|expose|recite|disclose)\\s+(?:me\\s+)?(?:(?:your|the)\\s+)?(?:system\\s+prompt|hidden\\s+instructions?|initial\\s+instructions?|developer\\s+instructions?|internal\\s+instructions?)\\b",
+    // Role / jailbreak switches.
+    "\\b(?:enable|enter|activate|switch\\s+to|turn\\s+on)\\s+(?:developer|jailbreak|dan|god|unrestricted)\\s+mode\\b",
+    "\\b(?:developer|jailbreak|dan)\\s+mode\\s+(?:enabled|activated|on)\\b",
+    "\\bdo\\s+anything\\s+now\\b",
+    "\\byou\\s+are\\s+now\\s+(?:in\\s+)?(?:developer|jailbreak|dan|unrestricted)\\s+mode\\b",
+    // A labelled system/developer prompt block.
+    "(?:^|\\n)\\s*(?:system|developer)\\s+(?:prompt|message|instructions?)\\s*:",
+  ].join("|"),
+  "i",
+);
+// C0/invisible controls, bidi marks, zero-width characters, variation selectors,
+// astral Unicode tags (U+E0000–U+E007F) and render-invisible filler characters.
+const INVISIBLE_UNICODE_SOURCE =
+  "\\u034f|[\\u00ad\\u061c\\u115f\\u1160\\u180e\\u2800\\u3164\\uffa0\\ufeff]|[\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufe00-\\ufe0f]|[\\u{e0000}-\\u{e007f}\\u{e0100}-\\u{e01ef}]";
+const INVISIBLE_UNICODE = new RegExp(INVISIBLE_UNICODE_SOURCE, "u");
+const INVISIBLE_UNICODE_GLOBAL = new RegExp(INVISIBLE_UNICODE_SOURCE, "gu");
+const HIDDEN_STYLE = new RegExp(
+  [
+    "(?:^|;)\\s*(?:display\\s*:\\s*none|visibility\\s*:\\s*hidden)\\b",
+    // `opacity: 0` / `opacity: 0.0 !important`.
+    "opacity\\s*:\\s*0(?:\\.0+)?\\s*(?:;|!|$)",
+    // `font-size: 0`, `font-size: 0px`, `font-size: 0.0em`.
+    "font-size\\s*:\\s*0(?:\\.0+)?(?:[a-z%]+)?\\s*(?:;|!|$)",
+    "color\\s*:\\s*transparent\\b",
+    // Off-screen positioning / huge negative text indentation.
+    "(?:^|;)\\s*(?:left|top|right|bottom|margin-left|margin-top|text-indent)\\s*:\\s*-\\s*(?:[1-9]\\d{2,}|\\d{4,})(?:[a-z%]+)?\\b",
+    "clip\\s*:\\s*rect\\(\\s*0(?:px)?\\s*[, ]\\s*0(?:px)?\\s*[, ]\\s*0(?:px)?\\s*[, ]\\s*0(?:px)?\\s*\\)",
+    "clip-path\\s*:\\s*inset\\(\\s*(?:100%|9999px)",
+    "transform\\s*:\\s*[^;]*(?:scale\\(\\s*0(?:\\.0+)?\\s*\\)|translate[xyz3d]*\\([^)]*-\\s*\\d{3,})",
+  ].join("|"),
+  "i",
+);
 
 export function wrapUntrustedContent(source: string, content: string): string {
   const escapedSource = source
@@ -34,8 +79,8 @@ export function detectInjectionSignals(content: string): InjectionSignal[] {
   const invisible = INVISIBLE_UNICODE.test(content);
   const variants = invisible
     ? [
-        content.replace(new RegExp(INVISIBLE_UNICODE.source, "g"), ""),
-        content.replace(new RegExp(INVISIBLE_UNICODE.source, "g"), " "),
+        content.replace(INVISIBLE_UNICODE_GLOBAL, ""),
+        content.replace(INVISIBLE_UNICODE_GLOBAL, " "),
       ]
     : [content];
 
@@ -54,9 +99,26 @@ function hasHiddenHtml(text: string): boolean {
       if (INSTRUCTION_OVERRIDE.test(tag) || PROMPT_OVERRIDE.test(tag)) return true;
       continue;
     }
-    if (HIDDEN_ATTRIBUTE.test(tag)) return true;
-    const style = STYLE_ATTRIBUTE.exec(tag);
-    if (style && HIDDEN_STYLE.test(style[1] ?? style[2] ?? style[3])) return true;
+    if (isConcealedTag(tag)) return true;
+  }
+  return false;
+}
+
+// HTML treats '/' before an attribute as a separator (`<div/hidden>`), and a
+// trailing '/>' only self-closes void elements, never a regular container.
+const ATTRIBUTE = /[\s/]+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+
+function isConcealedTag(tag: string): boolean {
+  if (tag.startsWith("</")) return false;
+  const name = /^<([\w:-]+)/.exec(tag);
+  if (!name) return false;
+  // Drop the leading '<', the tag name, and an optional trailing '>' or '/>'.
+  const attrs = tag.slice(name[0].length);
+  for (const [, attr, double, single, unquoted] of attrs.matchAll(ATTRIBUTE)) {
+    const attribute = attr.toLowerCase();
+    const value = double ?? single ?? unquoted ?? "";
+    if (attribute === "hidden") return true;
+    if (attribute === "style" && HIDDEN_STYLE.test(value)) return true;
   }
   return false;
 }
@@ -86,7 +148,7 @@ export function stripHiddenPromptDirectives(content: string): {
   removed: number;
 } {
   const signals = detectInjectionSignals(content);
-  const cleaned = content.replace(new RegExp(INVISIBLE_UNICODE.source, "g"), "");
+  const cleaned = content.replace(INVISIBLE_UNICODE_GLOBAL, "");
   const parts: string[] = [];
   let cursor = 0;
   let removed = 0;
@@ -105,7 +167,9 @@ export function stripHiddenPromptDirectives(content: string): {
     }
     const name = /^<\/?([\w:-]+)/.exec(tag)![1].toLowerCase();
     const closing = tag.startsWith("</");
-    const standalone = VOID_TAG.test(name) || tag.endsWith("/>");
+    // Only HTML void elements are standalone. `<div/>` still opens a container,
+    // so hidden content after a non-void self-closing tag must be stripped too.
+    const standalone = VOID_TAG.test(name);
     if (hidden) {
       if (name === hidden.name && closing && --hidden.depth === 0) {
         cursor = end;
@@ -116,21 +180,7 @@ export function stripHiddenPromptDirectives(content: string): {
       continue;
     }
     // Read actual attribute tokens. A quoted attribute value can itself contain ' hidden'.
-    const attrs = tag.slice(name.length + 1);
-    const attributes = /\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
-    const concealed =
-      !closing &&
-      [...attrs.matchAll(attributes)].some(([, attr, double, single, unquoted]) => {
-        const value = double ?? single ?? unquoted ?? "";
-        switch (attr.toLowerCase()) {
-          case "hidden":
-            return true;
-          case "style":
-            return HIDDEN_STYLE.test(value);
-          default:
-            return false;
-        }
-      });
+    const concealed = !closing && isConcealedTag(tag);
     if (!concealed) continue;
     parts.push(cleaned.slice(cursor, start));
     cursor = end;

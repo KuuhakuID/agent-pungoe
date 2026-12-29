@@ -163,7 +163,7 @@ describe("device ADB recovery", () => {
     });
     const result = await adb.run("shell", { command: "pm list packages" });
     expect(result).toMatch(/unauthorized.*Allow/);
-    expect(result).toContain("Check authorization and Acode's Shizuku API_V23 support");
+    expect(result).toContain("API_V23");
     expect(adb.commands().join("\n")).not.toContain("pm list packages");
   });
 

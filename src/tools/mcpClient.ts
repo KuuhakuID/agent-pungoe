@@ -243,7 +243,7 @@ async function postMcp(
   }
 }
 
-async function* readSseEvents(body: ReadableStream<Uint8Array>) {
+export async function* readSseEvents(body: ReadableStream<Uint8Array>) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";

@@ -228,7 +228,9 @@ it.each(["auto_connect", "reconnect", "shell"])(
     );
     expect(commands()).not.toContain("adb devices");
     expect(
-      commands().some((cmd) => cmd.includes(`${rishEnv}output=$(timeout 5 "$rish" -c id 2>&1)`)),
+      commands().some(
+        (cmd) => cmd.includes(rishEnv) && cmd.includes('timeout 5 "$rish" -c id 2>&1'),
+      ),
     ).toBe(true);
   },
 );

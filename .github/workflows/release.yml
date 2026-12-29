@@ -82,6 +82,54 @@ jobs:
             echo "::error::The release archive contains an excluded file."
             exit 1
           fi
+          if grep -Eiq '(^|/)(companion|scripts|docs)/|(^|/)features\.md$' <<< "$entries"; then
+            echo "::error::The release archive contains a sidecar-only path."
+            exit 1
+          fi
+      - name: Check bundle budget, sidecars, and Chrome 90 compatibility
+        if: steps.version.outputs.tag != ''
+        run: |
+          test -s dist/main.js
+          size=$(wc -c < dist/main.js)
+          if [ "$size" -ge 3100000 ]; then
+            echo "::error::dist/main.js is ${size} bytes; the budget is under 3,100,000 bytes."
+            exit 1
+          fi
+          for file in \
+            dist/sovereign-panels.js \
+            dist/opencode-panel.js \
+            dist/settings-sheet.js \
+            dist/diff-view.js \
+            dist/mermaid-view.js \
+            dist/codemode-worker.js \
+            dist/quickjs.wasm \
+            dist/sovereign-assets.json \
+            dist/styles.css \
+            dist/mcp-bridge-daemon.mjs \
+            dist/opencode-cli.mjs \
+            dist/opencode-bridge.mjs \
+            dist/locales/en.json \
+            dist/locales/id.json; do
+            if [ ! -s "$file" ]; then
+              echo "::error::Missing or empty dist sidecar: $file"
+              exit 1
+            fi
+          done
+          if grep -REq '\.at\(\s*-1\s*\)|structuredClone\(|AbortSignal\.timeout\(' src/ui --include='*.ts' --include='*.tsx'; then
+            echo "::error::Found a Chrome 90-incompatible JavaScript API in src/ui."
+            exit 1
+          fi
+          if grep -Eq 'color-mix\(' src/ui/diffViewRuntime.ts dist/diff-view.js; then
+            echo "::error::Found color-mix() in the diff view runtime."
+            exit 1
+          fi
+          if grep -Eq ':has\(|@container|container-type|popover' src/ui/styles.css dist/styles.css; then
+            echo "::error::Found a Chrome 90-incompatible CSS feature in dist/styles.css."
+            exit 1
+          fi
+      - name: Generate plugin.zip checksum
+        if: steps.version.outputs.tag != ''
+        run: sha256sum plugin.zip > plugin.zip.sha256
       - name: Create GitHub Release
         if: steps.version.outputs.tag != ''
         id: release
@@ -106,7 +154,7 @@ jobs:
           if ! grep -q '[^[:space:]]' "$notes"; then
             printf 'Agent Pungoe %s. Download plugin.zip to install in Acode.\n' "$TAG" > "$notes"
           fi
-          gh release create "$TAG" plugin.zip --target "$GITHUB_SHA" --title "Agent Pungoe $TAG" --notes-file "$notes"
+          gh release create "$TAG" plugin.zip plugin.zip.sha256 --target "$GITHUB_SHA" --title "Agent Pungoe $TAG" --notes-file "$notes"
           echo 'created=true' >> "$GITHUB_OUTPUT"
 
   publish-store:

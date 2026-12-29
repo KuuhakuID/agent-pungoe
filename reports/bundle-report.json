@@ -1,13 +1,13 @@
 {
-  "version": "1.2.0",
-  "mainBytes": 3000210,
+  "version": "2.0.0",
+  "mainBytes": 3002982,
   "mainLimit": 3100000,
-  "headroomBytes": 99790,
+  "headroomBytes": 97018,
   "sidecars": {
-    "sovereign-panels.js": 90098,
+    "sovereign-panels.js": 94258,
     "opencode-panel.js": 49126,
     "settings-sheet.js": 38582,
-    "diff-view.js": 275025,
+    "diff-view.js": 274947,
     "mermaid-view.js": 708672,
     "codemode-worker.js": 63693
   },

@@ -46,11 +46,55 @@ jobs:
             unzip -p plugin.zip "$file" | cmp - "$file"
           done
           if unzip -Z1 plugin.zip | grep -Eiq '(^|/)contributing\.md$'; then exit 1; fi
+          if unzip -Z1 plugin.zip | grep -Eiq '(^|/)(companion|scripts|docs)/|(^|/)features\.md$'; then
+            echo "::error::Sidecar-only files must stay outside plugin.zip."
+            exit 1
+          fi
           for file in LICENSE NOTICE; do
             unzip -p plugin.zip "licenses/elo/$file" | cmp - "node_modules/@elo-ads/web-sdk/$file"
           done
           unzip -p plugin.zip "licenses/js-cookie/LICENSE" | cmp - "node_modules/js-cookie/LICENSE"
           if unzip -Z1 plugin.zip | grep -Eq '(^|/)\.env($|\.)'; then exit 1; fi
+      - name: Check bundle budget, sidecars, and Chrome 90 compatibility
+        run: |
+          test -s dist/main.js
+          size=$(wc -c < dist/main.js)
+          if [ "$size" -ge 3100000 ]; then
+            echo "::error::dist/main.js is ${size} bytes; the budget is under 3,100,000 bytes."
+            exit 1
+          fi
+          for file in \
+            dist/sovereign-panels.js \
+            dist/opencode-panel.js \
+            dist/settings-sheet.js \
+            dist/diff-view.js \
+            dist/mermaid-view.js \
+            dist/codemode-worker.js \
+            dist/quickjs.wasm \
+            dist/sovereign-assets.json \
+            dist/styles.css \
+            dist/mcp-bridge-daemon.mjs \
+            dist/opencode-cli.mjs \
+            dist/opencode-bridge.mjs \
+            dist/locales/en.json \
+            dist/locales/id.json; do
+            if [ ! -s "$file" ]; then
+              echo "::error::Missing or empty dist sidecar: $file"
+              exit 1
+            fi
+          done
+          if grep -REq '\.at\(\s*-1\s*\)|structuredClone\(|AbortSignal\.timeout\(' src/ui --include='*.ts' --include='*.tsx'; then
+            echo "::error::Found a Chrome 90-incompatible JavaScript API in src/ui."
+            exit 1
+          fi
+          if grep -Eq 'color-mix\(' src/ui/diffViewRuntime.ts dist/diff-view.js; then
+            echo "::error::Found color-mix() in the diff view runtime."
+            exit 1
+          fi
+          if grep -Eq ':has\(|@container|container-type|popover' src/ui/styles.css dist/styles.css; then
+            echo "::error::Found a Chrome 90-incompatible CSS feature in dist/styles.css."
+            exit 1
+          fi
 
   test:
     runs-on: ubuntu-latest

@@ -119,7 +119,7 @@ function codeDiffTheme(dark: boolean, controls: boolean) {
       ".cm-line": { padding: "0 8px" },
       ".cm-gutters": {
         border: "none",
-        backgroundColor: "color-mix(in srgb, var(--surface) 78%, transparent)",
+        backgroundColor: "rgba(128, 128, 128, 0.1)",
         color: "var(--muted)",
       },
       ".cm-lineNumbers .cm-gutterElement": {
@@ -128,12 +128,12 @@ function codeDiffTheme(dark: boolean, controls: boolean) {
       },
       ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "transparent" },
       ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
-        backgroundColor: "color-mix(in srgb, var(--accent) 25%, transparent)",
+        backgroundColor: "rgba(106, 164, 255, 0.25)",
       },
       ".cm-collapsedLines": {
         borderTop: "1px solid var(--line)",
         borderBottom: "1px solid var(--line)",
-        background: "color-mix(in srgb, var(--surface) 72%, transparent)",
+        background: "rgba(128, 128, 128, 0.14)",
         color: "var(--muted)",
       },
     },
