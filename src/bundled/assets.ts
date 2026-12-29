@@ -13,6 +13,7 @@ import hooksJson from "./workspace/hooks.json";
 import mcpPresetsJson from "./workspace/mcp.presets.json";
 import shadowIgnore from "./workspace/.acode-shadow-ignore?raw";
 import setupSh from "./bootstrap/setup-sovereign-env.sh?raw";
+import adbReconnectSh from "./bootstrap/adb-reconnect.sh?raw";
 
 import skillAntigravity from "./skills/antigravity-architect/SKILL.md?raw";
 import skillCodex from "./skills/codex-tdd-healer/SKILL.md?raw";
@@ -64,6 +65,7 @@ export const BUNDLED_GLOBAL_FILES: BundledFile[] = [
   { path: "prompts/device.md", content: promptDevice, kind: "prompt" },
   { path: "prompts/rollback.md", content: promptRollback, kind: "prompt" },
   { path: "bootstrap/setup-sovereign-env.sh", content: setupSh, kind: "bootstrap" },
+  { path: "bootstrap/adb-reconnect.sh", content: adbReconnectSh, kind: "bootstrap" },
 ];
 
 /** Directory (relative to DATA_STORAGE) the global seed lives under. */

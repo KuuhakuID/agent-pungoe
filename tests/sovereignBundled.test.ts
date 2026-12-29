@@ -17,15 +17,17 @@ describe("bundled assets registry", () => {
     ]);
   });
 
-  it("contains 8 skills, 6 prompts and the setup script", () => {
+  it("contains 8 skills, 6 prompts and both bootstrap scripts", () => {
     const skills = BUNDLED_GLOBAL_FILES.filter((f) => f.kind === "skill");
     const prompts = BUNDLED_GLOBAL_FILES.filter((f) => f.kind === "prompt");
     const bootstrap = BUNDLED_GLOBAL_FILES.filter((f) => f.kind === "bootstrap");
     expect(skills).toHaveLength(8);
     expect(prompts).toHaveLength(6);
-    expect(bootstrap).toHaveLength(1);
-    expect(bootstrap[0]!.path).toContain("setup-sovereign-env.sh");
-    expect(bootstrap[0]!.content.startsWith("#!")).toBe(true);
+    expect(bootstrap.map(({ path }) => path)).toEqual([
+      "bootstrap/setup-sovereign-env.sh",
+      "bootstrap/adb-reconnect.sh",
+    ]);
+    expect(bootstrap.every(({ content }) => content.startsWith("#!/bin/sh\n"))).toBe(true);
     for (const skill of skills) {
       expect(skill.content).toContain("name:");
       expect(skill.content).toContain("description:");

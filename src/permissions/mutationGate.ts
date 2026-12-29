@@ -126,6 +126,7 @@ export class MutationGate {
   ): Promise<string> {
     if (toolName === "bash") return truncate(String(args.command ?? ""), 2_800);
     if (toolName === "device_adb") {
+      if (args.action === "reconnect") return "ADB (auto) · reconnect may restart adbd on TCP port 5555";
       const target = args.ip && args.port ? `${args.ip}:${args.port}` : "auto";
       const details = [args.command, args.intentAction, args.intentData, args.x, args.y,
         args.x2, args.y2, args.durationMs].filter((value) => value !== undefined);

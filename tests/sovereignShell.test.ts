@@ -406,14 +406,16 @@ it("validates webhooks before either transport and constrains the curl relay", a
 });
 
 it("quotes the ADB serial for every action using -s", async () => {
-  const shellExec = vi.fn(async (_command: string) => "yes");
+  const shellExec = vi.fn(async (command: string) =>
+    command.endsWith("shell id 2>&1") ? "uid=2000(shell) gid=2000(shell)" : "yes",
+  );
   const [adb] = createWirelessAdbTools({ hasShell: true, shellExec });
   const target = { ip: "device' label", port: 5555, x: 0, y: 0, x2: 10, y2: 10, intentAction: "VIEW" };
   for (const action of ["tap", "swipe", "intent", "logcat", "battery"]) {
     await adb!.execute({ ...target, action } as never, {} as never, {} as never);
   }
   const commands = shellExec.mock.calls.map(([cmd]) => cmd).filter((cmd) => cmd.includes("adb -s"));
-  expect(commands).toHaveLength(5);
+  expect(commands).toHaveLength(10);
   const targetArgs = commands.join("\n").match(/adb -s [^\n]+/g)!;
   expect(targetArgs.every((cmd) => cmd.startsWith(`adb -s 'device'"'"' label:5555'`))).toBe(true);
   expect(commands.at(-1)!.split(`adb -s 'device'"'"' label:5555'`)).toHaveLength(3);

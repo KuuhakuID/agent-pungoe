@@ -1,3 +1,7 @@
+# 1.0.10
+
+- Recover non-root Android shell access after reboot through Wireless Debugging mDNS or Shizuku rish. `device_adb reconnect` and the bundled `adb-reconnect.sh --tcpip` can promote an authorized connection to TCP port 5555.
+
 # 1.0.9
 
 - OpenCode isolates chats by workspace, handles permission requests and pending forms, and interrupts cancelled runs. Private session exports stay out of the plugin.

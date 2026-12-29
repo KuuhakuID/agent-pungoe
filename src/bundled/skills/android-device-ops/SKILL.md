@@ -20,7 +20,6 @@ Use when the task touches the device: app UI, settings, plugins, daemons, intent
 
 ## Wireless ADB (experimental, optional)
 
-- Run `device_adb` with `action=auto_connect` to verify Android shell access and Shizuku status. Use `action=shell` with `command`, or run `adb -s 127.0.0.1:5555 shell <cmd>` directly in Alpine when local ADB is connected.
-- Authorized ADB gives elevated non-root access (`uid=2000`) for `pm`, `am`, `settings`, `appops`, `dumpsys`, `logcat`, `cmd`, `input` and `screencap`. Kernel `uid=0` (`su`) is unavailable on stock unrooted Android 14.
-- `device_adb` pair/connect needs Wireless Debugging pairing; the port changes after reconnect/reboot on Android 11+ — re-read the displayed port, never hardcode an old one.
-- tap/swipe/intent/logcat/battery all degrade gracefully when `adb` is absent. Never let ADB experiments block the main task.
+- Run `device_adb auto_connect` to check Android shell access and Shizuku, then use `action=shell` with `command`. Authorized access runs as `uid=2000(shell)`. Stock unrooted Android provides no kernel `uid=0` through this tool.
+- After reboot, enable Wi-Fi and Wireless Debugging. `device_adb reconnect` discovers the current TLS port via mDNS and can promote to `adb tcpip 5555` with shell approval. The bundled `sh adb-reconnect.sh` probes the same paths. Add `--tcpip` to try promotion. Wireless Debugging pairing is required before connecting to its TLS port.
+- Shizuku `Start on boot` may need `WRITE_SECURE_SETTINGS`. `auto_connect` and `shell` can fall back to `~/.sovereign/shizuku/rish` when Android `app_process` is available and Shizuku authorizes the caller. Acode builds without `API_V23` may be denied. Android 14+ requires a read-only `rish_shizuku.dex`. Tap, swipe, intent, logcat, and battery require ADB.
