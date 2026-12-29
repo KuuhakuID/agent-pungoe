@@ -197,6 +197,13 @@ const sovereignBridge = {
           fs.copyFile(`src/bundled/bootstrap/${file}`, `dist/${file}`),
         ),
       );
+      // Emit tiny sidecar i18n packs next to main.js for on-demand community locales.
+      await fs.mkdir("dist/locales", { recursive: true });
+      await Promise.all(
+        ["en.json", "id.json"].map((file) =>
+          fs.copyFile(`src/i18n/locales/${file}`, `dist/locales/${file}`),
+        ),
+      );
     });
   },
 };

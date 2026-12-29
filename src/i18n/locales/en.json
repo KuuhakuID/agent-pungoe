@@ -1,0 +1,129 @@
+{
+  "common": {
+    "actions": {
+      "close": "Close",
+      "cancel": "Cancel",
+      "retry": "Retry",
+      "save": "Save",
+      "copy": "Copy",
+      "copied": "Copied",
+      "loading": "Loading…",
+      "back": "Back",
+      "next": "Next",
+      "skip": "Skip",
+      "done": "Done"
+    },
+    "status": {
+      "online": "Online",
+      "offline": "Offline",
+      "checking": "Checking…",
+      "ready": "Ready"
+    }
+  },
+  "doctor": {
+    "title": "Device Doctor",
+    "bridge": "Bridge Health ({port})",
+    "refresh": "Refresh",
+    "saveReport": "Save diagnostics report",
+    "reportSaved": "Diagnostics saved to {path}",
+    "memTotal": "{mb} MB RAM",
+    "memFree": "{mb} MB free"
+  },
+  "opencode": {
+    "title": "OpenCode",
+    "zen": "OpenCode Zen Free",
+    "zenReady": "OpenCode Zen Free is ready",
+    "promptPlaceholder": "Ask OpenCode…",
+    "run": "Run",
+    "stop": "Stop",
+    "bridgeStarting": "Starting bridge…",
+    "bridgeFailed": "Bridge failed: {error}"
+  },
+  "settings": {
+    "title": "Sovereign Settings",
+    "lanUnlock": "LAN unlock",
+    "lanUnlockHint": "Allow connections to local network MCP bridges.",
+    "godMode": "God mode",
+    "approvalMode": "Approval mode",
+    "language": "Language",
+    "saved": "Settings saved."
+  },
+  "shadow_git": {
+    "title": "Shadow Git",
+    "description": "Hidden snapshots keep every edit reversible.",
+    "checkpoints": "Checkpoints",
+    "restore": "Restore",
+    "restored": "Restored checkpoint {id}",
+    "empty": "No snapshots yet."
+  },
+  "skills": {
+    "title": "Skills",
+    "empty": "No skills yet.",
+    "enable": "Enable",
+    "disable": "Disable",
+    "harvest": "Harvest skill",
+    "harvested": "Skill draft ready for review.",
+    "index": "Available skills"
+  },
+  "memory": {
+    "title": "Memory",
+    "memory": "Project memory",
+    "user": "Operator profile",
+    "taste": "Coding taste",
+    "saved": "Memory updated. Takes effect next session.",
+    "empty": "No entries yet."
+  },
+  "tour": {
+    "title": "Welcome to Agent Pungoe",
+    "step1": {
+      "title": "OpenCode Zen Free is ready",
+      "body": "Chat with free hosted models out of the box. Open the OpenCode panel whenever you are ready."
+    },
+    "step2": {
+      "title": "Optional: run as non-root (uid=2000)",
+      "body": "Harden the Alpine environment by switching to the non-root uid=2000 user. Everything still works as root if you skip this."
+    },
+    "step3": {
+      "title": "Shadow Git undo safety",
+      "body": "Every mutating edit creates a hidden checkpoint, so you can inspect changes and restore any step from the timeline."
+    },
+    "progress": "Step {current} of {total}",
+    "skip": "Skip tour",
+    "done": "Start coding"
+  },
+  "approval": {
+    "title": "Approval required",
+    "allowOnce": "Allow once",
+    "allowSession": "Allow for session",
+    "deny": "Deny",
+    "riskLow": "Low risk",
+    "riskMedium": "Medium risk",
+    "riskHigh": "High risk",
+    "denied": "Action denied."
+  },
+  "composer": {
+    "placeholder": "Message Agent Pungoe…",
+    "send": "Send",
+    "stop": "Stop",
+    "attach": "Attach image",
+    "queue": "Queue message",
+    "empty": "Type a message to begin.",
+    "tokens": "{count} tokens"
+  },
+  "mcp": {
+    "title": "MCP Presets",
+    "searchPlaceholder": "Search MCP presets…",
+    "categoryAll": "All",
+    "categoryLocal": "Local",
+    "categoryNetwork": "Network",
+    "install": "Install",
+    "configure": "Configure",
+    "checkHealth": "Check health",
+    "online": "Online",
+    "offline": "Offline",
+    "empty": "No MCP presets match your filters.",
+    "installStarted": "Installing {name}…",
+    "configured": "Configured {name}.",
+    "healthFailed": "Health check failed: {error}"
+  }
+}

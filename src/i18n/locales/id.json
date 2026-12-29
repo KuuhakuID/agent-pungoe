@@ -1,0 +1,129 @@
+{
+  "common": {
+    "actions": {
+      "close": "Tutup",
+      "cancel": "Batal",
+      "retry": "Coba lagi",
+      "save": "Simpan",
+      "copy": "Salin",
+      "copied": "Tersalin",
+      "loading": "Memuat…",
+      "back": "Kembali",
+      "next": "Lanjut",
+      "skip": "Lewati",
+      "done": "Selesai"
+    },
+    "status": {
+      "online": "Daring",
+      "offline": "Luring",
+      "checking": "Memeriksa…",
+      "ready": "Siap"
+    }
+  },
+  "doctor": {
+    "title": "Dokter Perangkat",
+    "bridge": "Kesehatan Bridge ({port})",
+    "refresh": "Segarkan",
+    "saveReport": "Simpan laporan diagnostik",
+    "reportSaved": "Diagnostik disimpan ke {path}",
+    "memTotal": "{mb} MB RAM",
+    "memFree": "{mb} MB bebas"
+  },
+  "opencode": {
+    "title": "OpenCode",
+    "zen": "OpenCode Zen Gratis",
+    "zenReady": "OpenCode Zen Gratis sudah siap",
+    "promptPlaceholder": "Tanya OpenCode…",
+    "run": "Jalankan",
+    "stop": "Hentikan",
+    "bridgeStarting": "Memulai bridge…",
+    "bridgeFailed": "Bridge gagal: {error}"
+  },
+  "settings": {
+    "title": "Pengaturan Sovereign",
+    "lanUnlock": "Buka akses LAN",
+    "lanUnlockHint": "Izinkan koneksi ke bridge MCP jaringan lokal.",
+    "godMode": "Mode God",
+    "approvalMode": "Mode persetujuan",
+    "language": "Bahasa",
+    "saved": "Pengaturan disimpan."
+  },
+  "shadow_git": {
+    "title": "Shadow Git",
+    "description": "Snapshot tersembunyi membuat setiap suntingan bisa dikembalikan.",
+    "checkpoints": "Checkpoint",
+    "restore": "Pulihkan",
+    "restored": "Checkpoint {id} dipulihkan",
+    "empty": "Belum ada snapshot."
+  },
+  "skills": {
+    "title": "Skill",
+    "empty": "Belum ada skill.",
+    "enable": "Aktifkan",
+    "disable": "Nonaktifkan",
+    "harvest": "Panen skill",
+    "harvested": "Draf skill siap ditinjau.",
+    "index": "Skill tersedia"
+  },
+  "memory": {
+    "title": "Memori",
+    "memory": "Memori proyek",
+    "user": "Profil operator",
+    "taste": "Selera koding",
+    "saved": "Memori diperbarui. Berlaku mulai sesi berikutnya.",
+    "empty": "Belum ada entri."
+  },
+  "tour": {
+    "title": "Selamat datang di Agent Pungoe",
+    "step1": {
+      "title": "OpenCode Zen Gratis sudah siap",
+      "body": "Ngobrol dengan model gratis langsung tanpa penyiapan. Buka panel OpenCode kapan pun kamu siap."
+    },
+    "step2": {
+      "title": "Opsional: jalankan sebagai non-root (uid=2000)",
+      "body": "Perkuat lingkungan Alpine dengan beralih ke pengguna non-root uid=2000. Jika dilewati, semuanya tetap berjalan sebagai root."
+    },
+    "step3": {
+      "title": "Keamanan urungkan Shadow Git",
+      "body": "Setiap suntingan yang mengubah berkas membuat checkpoint tersembunyi, jadi kamu bisa memeriksa perubahan dan memulihkan langkah mana pun dari linimasa."
+    },
+    "progress": "Langkah {current} dari {total}",
+    "skip": "Lewati tur",
+    "done": "Mulai koding"
+  },
+  "approval": {
+    "title": "Persetujuan diperlukan",
+    "allowOnce": "Izinkan sekali",
+    "allowSession": "Izinkan selama sesi",
+    "deny": "Tolak",
+    "riskLow": "Risiko rendah",
+    "riskMedium": "Risiko sedang",
+    "riskHigh": "Risiko tinggi",
+    "denied": "Tindakan ditolak."
+  },
+  "composer": {
+    "placeholder": "Pesan ke Agent Pungoe…",
+    "send": "Kirim",
+    "stop": "Hentikan",
+    "attach": "Lampirkan gambar",
+    "queue": "Antrekan pesan",
+    "empty": "Ketik pesan untuk memulai.",
+    "tokens": "{count} token"
+  },
+  "mcp": {
+    "title": "Preset MCP",
+    "searchPlaceholder": "Cari preset MCP…",
+    "categoryAll": "Semua",
+    "categoryLocal": "Lokal",
+    "categoryNetwork": "Jaringan",
+    "install": "Pasang",
+    "configure": "Konfigurasi",
+    "checkHealth": "Periksa kesehatan",
+    "online": "Daring",
+    "offline": "Luring",
+    "empty": "Tidak ada preset MCP yang cocok dengan filter.",
+    "installStarted": "Memasang {name}…",
+    "configured": "{name} dikonfigurasi.",
+    "healthFailed": "Pemeriksaan kesehatan gagal: {error}"
+  }
+}

@@ -1,10 +1,10 @@
 {
   "version": "1.2.0",
-  "mainBytes": 2999453,
+  "mainBytes": 3000210,
   "mainLimit": 3100000,
-  "headroomBytes": 100547,
+  "headroomBytes": 99790,
   "sidecars": {
-    "sovereign-panels.js": 66751,
+    "sovereign-panels.js": 90098,
     "opencode-panel.js": 49126,
     "settings-sheet.js": 38582,
     "diff-view.js": 275025,

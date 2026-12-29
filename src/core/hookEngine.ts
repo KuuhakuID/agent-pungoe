@@ -8,6 +8,13 @@
  * - OnError         -> afterTool with error diagnostics / failed runs (internal log)
  * - OnFinish        -> GenerationTask.afterRun (Hermes skill reflection threshold)
  *
+ * v2 lifecycle aliases/extensions (100% backwards compatible with the legacy spellings):
+ * - onSessionStart  <-> OnSessionStart
+ * - beforeTool      <-> PreToolUse
+ * - afterEdit       <-> PostToolUse (defaults toolName to "edit" when omitted)
+ * - onVerifyFail    <-> OnError (defaults failed to true)
+ * - onRelease       -> standalone release lifecycle event
+ *
  * Config format (bundled default in `src/bundled/workspace/hooks.json`, per-project
  * override allowed): each event maps to a list of entries
  * `{name, action?|command?, matcher?, condition?, silent?, threshold_tool_calls?}`.
@@ -17,7 +24,70 @@
  */
 import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
 
-export type HookEvent = "OnSessionStart" | "PreToolUse" | "PostToolUse" | "OnError" | "OnFinish";
+export type LegacyHookEvent =
+  | "OnSessionStart"
+  | "PreToolUse"
+  | "PostToolUse"
+  | "OnError"
+  | "OnFinish";
+
+export type V2HookEvent =
+  | "onSessionStart"
+  | "beforeTool"
+  | "afterEdit"
+  | "onVerifyFail"
+  | "onRelease";
+
+export type HookEvent = LegacyHookEvent | V2HookEvent;
+
+export const LEGACY_HOOK_EVENTS: readonly LegacyHookEvent[] = [
+  "OnSessionStart",
+  "PreToolUse",
+  "PostToolUse",
+  "OnError",
+  "OnFinish",
+];
+
+export const V2_HOOK_EVENTS: readonly V2HookEvent[] = [
+  "onSessionStart",
+  "beforeTool",
+  "afterEdit",
+  "onVerifyFail",
+  "onRelease",
+];
+
+export const HOOK_EVENTS: readonly HookEvent[] = [...LEGACY_HOOK_EVENTS, ...V2_HOOK_EVENTS];
+
+/** v2 spellings that share semantics with a legacy event. */
+export const HOOK_EVENT_ALIASES: Partial<Record<HookEvent, HookEvent>> = {
+  onSessionStart: "OnSessionStart",
+  beforeTool: "PreToolUse",
+  afterEdit: "PostToolUse",
+  onVerifyFail: "OnError",
+  OnSessionStart: "onSessionStart",
+  PreToolUse: "beforeTool",
+  PostToolUse: "afterEdit",
+  OnError: "onVerifyFail",
+};
+
+const ALIAS_PAIRS: readonly (readonly [HookEvent, HookEvent])[] = [
+  ["OnSessionStart", "onSessionStart"],
+  ["PreToolUse", "beforeTool"],
+  ["PostToolUse", "afterEdit"],
+  ["OnError", "onVerifyFail"],
+];
+
+export function normalizeHookEvent(event: string): HookEvent | undefined {
+  return (HOOK_EVENTS as readonly string[]).includes(event) ? (event as HookEvent) : undefined;
+}
+
+/** The legacy event a v2 event maps to (or the event itself when standalone). */
+export function canonicalHookEvent(event: HookEvent): HookEvent {
+  const alias = HOOK_EVENT_ALIASES[event];
+  if (!alias) return event;
+  // Prefer the legacy spelling as the canonical id.
+  return HOOK_EVENTS.indexOf(alias) < HOOK_EVENTS.indexOf(event) ? alias : event;
+}
 
 export type HookEntry = {
   name: string;
@@ -54,14 +124,7 @@ export const DEFAULT_HOOKS: HooksConfig = {
 export function parseHooksConfig(raw: unknown): HooksConfig {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const out: HooksConfig = {};
-  const events: HookEvent[] = [
-    "OnSessionStart",
-    "PreToolUse",
-    "PostToolUse",
-    "OnError",
-    "OnFinish",
-  ];
-  for (const event of events) {
+  for (const event of HOOK_EVENTS) {
     const list = (raw as Record<string, unknown>)[event];
     if (!Array.isArray(list)) continue;
     const entries = list.filter(
@@ -104,6 +167,14 @@ export type HookContext = {
   error?: string;
   /** Tool calls in the finished run (for OnFinish thresholds). */
   toolCalls?: number;
+  /** v2 lifecycle context: session start, release and verification metadata. */
+  sessionId?: string;
+  version?: string;
+  tag?: string;
+  verification?: string;
+  exitCode?: number;
+  prompt?: string;
+  command?: string;
 };
 
 export type ShellRunner = (command: string) => Promise<{ exitCode: number; output: string }>;
@@ -179,29 +250,45 @@ export class HookEngine {
   }
 
   async fire(event: HookEvent, ctx: HookContext = {}): Promise<void> {
-    const entries = this.#config[event] ?? [];
+    const baseCtx = this.#contextFor(event, ctx);
+    const runnable: { entry: HookEntry; ctx: HookContext }[] = [];
     // Fast path: no matching entries -> no async work at all. This runs on hot turn paths
     // (beforeTool/afterTool), so an idle hook must cost nothing.
-    const runnable = entries.filter((entry) => {
-      if (entry.matcher && !matcherMatches(entry.matcher, ctx.toolName ?? "")) return false;
-      if (
-        event === "OnFinish" &&
-        entry.threshold_tool_calls !== undefined &&
-        (ctx.toolCalls ?? this.#toolCallsThisRun) < entry.threshold_tool_calls
-      ) {
-        return false;
+    for (const candidate of eventFamily(event)) {
+      const entries = this.#config[candidate] ?? [];
+      if (!entries.length) continue;
+      const candidateCtx = this.#contextFor(candidate, baseCtx);
+      for (const entry of entries) {
+        if (entry.matcher && !matcherMatches(entry.matcher, candidateCtx.toolName ?? "")) continue;
+        if (
+          candidate === "OnFinish" &&
+          entry.threshold_tool_calls !== undefined &&
+          (candidateCtx.toolCalls ?? this.#toolCallsThisRun) < entry.threshold_tool_calls
+        ) {
+          continue;
+        }
+        runnable.push({ entry, ctx: candidateCtx });
       }
-      return true;
-    });
-    for (const entry of runnable) {
+    }
+    for (const { entry, ctx: entryCtx } of runnable) {
       try {
-        await this.#runEntry(entry, ctx);
+        await this.#runEntry(entry, entryCtx);
       } catch (error) {
         if (!entry.silent) {
           console.warn(`Hook ${entry.name} (${event}) failed`, error);
         }
       }
     }
+  }
+
+  #contextFor(event: HookEvent, ctx: HookContext): HookContext {
+    if (event === "afterEdit") {
+      return { ...ctx, toolName: ctx.toolName ?? "edit" };
+    }
+    if (event === "onVerifyFail") {
+      return { ...ctx, failed: ctx.failed ?? true };
+    }
+    return ctx;
   }
 
   async #runEntry(entry: HookEntry, ctx: HookContext): Promise<void> {
@@ -232,7 +319,11 @@ export class HookEngine {
     if (entry.command && this.#runShell) {
       const command = entry.command
         .replaceAll("{{file_path}}", () => quoteArgument(ctx.filePath ?? ""))
-        .replaceAll("{{tool}}", () => quoteArgument(ctx.toolName ?? ""));
+        .replaceAll("{{tool}}", () => quoteArgument(ctx.toolName ?? ""))
+        .replaceAll("{{version}}", () => quoteArgument(ctx.version ?? ""))
+        .replaceAll("{{tag}}", () => quoteArgument(ctx.tag ?? ""))
+        .replaceAll("{{session_id}}", () => quoteArgument(ctx.sessionId ?? ""))
+        .replaceAll("{{error}}", () => quoteArgument((ctx.error ?? "").slice(0, 500)));
       const result = await this.#runShell(command);
       if (result.exitCode !== 0 && !entry.silent) {
         console.warn(
@@ -241,4 +332,12 @@ export class HookEngine {
       }
     }
   }
+}
+
+function eventFamily(event: HookEvent): HookEvent[] {
+  for (const [legacy, v2] of ALIAS_PAIRS) {
+    if (event === legacy) return [legacy, v2];
+    if (event === v2) return [v2, legacy];
+  }
+  return [event];
 }

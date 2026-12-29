@@ -4,6 +4,8 @@ import { ConflictResolver } from "../ConflictResolver";
 import { SnippetVault, renderSnippetTemplate } from "../SnippetVault";
 import { WhatsNewCard } from "../WhatsNewCard";
 import { ArtifactDrawer, CheckpointTimeline, DeviceDoctorSheet } from "../SovereignPanels";
+import { McpPresetStore } from "../McpPresetStore";
+import { FirstRunTour } from "../FirstRunTour";
 import type { SovereignPanelsRuntime } from "../sidecarLoader";
 
 const runtime: SovereignPanelsRuntime = {
@@ -33,4 +35,11 @@ const runtime: SovereignPanelsRuntime = {
 };
 
 window.acodeAiSovereignPanelsRuntime = runtime;
-export { ConflictResolver, SnippetVault, WhatsNewCard, renderSnippetTemplate };
+export {
+  ConflictResolver,
+  SnippetVault,
+  WhatsNewCard,
+  renderSnippetTemplate,
+  McpPresetStore,
+  FirstRunTour,
+};
