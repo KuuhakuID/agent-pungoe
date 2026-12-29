@@ -1,3 +1,9 @@
+# 1.0.14
+
+- Start new installs on OpenCode Zen free models with no Terminal, Node, CLI, or API key setup.
+- Refresh the free catalog in the background and show guidance when Zen rate-limits requests.
+- Choose Zen or the local OpenCode Bridge from the OpenCode panel.
+
 # 1.0.13
 
 - Added read-only `adb-reconnect.sh --doctor` diagnostics for non-root Android (fixed Toybox `awk` newline handling on real Android 14 devices).

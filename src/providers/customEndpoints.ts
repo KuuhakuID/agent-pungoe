@@ -2,6 +2,7 @@ import { createProvider, type ApiKeyAuth, type Model, type Provider } from "@ear
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { nativeFetch } from "../platform/nativeHttp";
 import { catalogLimit } from "../core/catalogSync";
+import { OPENCODE_ZEN_PROVIDER_ID } from "../opencode/zen";
 import { sanitizeModelId } from "./customModels";
 
 /** Must stay aligned with `PROVIDERS` in providerRegistry.ts. */
@@ -29,7 +30,7 @@ export const BUILTIN_PROVIDER_IDS = [
 ] as const;
 
 const PROVIDER_ID = /^[a-z][a-z0-9-]{0,62}$/;
-const MAX_ENDPOINTS = 20;
+export const MAX_CUSTOM_ENDPOINTS = 20;
 const FETCH_TIMEOUT_MS = 8_000;
 
 export type CustomEndpoint = {
@@ -223,10 +224,11 @@ export function sanitizeCustomEndpoints(value: unknown): CustomEndpoint[] {
   if (!Array.isArray(value)) return [];
   const endpoints: CustomEndpoint[] = [];
   const taken: string[] = [];
+  let slots = MAX_CUSTOM_ENDPOINTS;
   for (const item of value) {
-    if (endpoints.length >= MAX_ENDPOINTS) break;
     const endpoint = sanitizeCustomEndpoint(item, taken);
     if (!endpoint) continue;
+    if (endpoint.id !== OPENCODE_ZEN_PROVIDER_ID && slots-- <= 0) continue;
     taken.push(endpoint.id);
     endpoints.push(endpoint);
   }
@@ -267,7 +269,8 @@ export function upsertCustomEndpoint(
 ): CustomEndpoint[] {
   const next = existing.filter((item) => item.id !== endpoint.id);
   next.unshift(endpoint);
-  return next.slice(0, MAX_ENDPOINTS);
+  let slots = MAX_CUSTOM_ENDPOINTS;
+  return next.filter((item) => item.id === OPENCODE_ZEN_PROVIDER_ID || slots-- > 0);
 }
 
 export function modelsUrl(baseUrl: string): string {

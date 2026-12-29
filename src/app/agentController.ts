@@ -6,7 +6,7 @@ import { SponsorBudget } from "../suggestions/session";
 import { Signal } from "../core/events";
 import { BUILT_IN_SLASH_COMMANDS } from "../core/slashCommands";
 import { ExtensionRegistry, type ContextContribution } from "../core/extensionRegistry";
-import { SettingsStore } from "../core/settings";
+import { DEFAULT_SETTINGS, SettingsStore } from "../core/settings";
 import type { PermissionMode } from "../core/schema";
 import type {
   AgentFeature,
@@ -27,6 +27,7 @@ import { collectPromptImages } from "../platform/promptImages";
 import { MutationGate } from "../permissions/mutationGate";
 import { closeAuthTab, openAuthTab } from "../platform/authTab";
 import { PortableCredentialStore } from "../platform/credentials";
+import { nativeFetch } from "../platform/nativeHttp";
 import { SIGN_IN_SUSPENDED } from "../providers/portableOAuth";
 import { createModelCatalogStore } from "../platform/modelCatalogStore";
 import { ChatStore, createChatId, type ChatMeta } from "../session/chatStore";
@@ -57,6 +58,16 @@ import {
   OPENCODE_BRIDGE_NAME,
   OPENCODE_BRIDGE_PROVIDER_ID,
 } from "../opencode/bridgeSource";
+import {
+  OPENCODE_ZEN_BASE_URL,
+  OPENCODE_ZEN_DEFAULT_FREE_MODELS,
+  OPENCODE_ZEN_PROVIDER_ID,
+  OPENCODE_ZEN_PUBLIC_KEY,
+  fetchZenFreeModels,
+  isZenFreeModel,
+  zenEndpoint,
+  zenRateLimitGuidance,
+} from "../opencode/zen";
 import { sanitizeModelId } from "../providers/customModels";
 import { clampThinkingLevel } from "../providers/thinkingLevels";
 import { AcodeWorkspace } from "../workspace/acodeWorkspace";
@@ -83,6 +94,7 @@ export class AgentController {
   #openCodeAbort?: AbortController;
   #authTabAbort?: AbortController;
   #startup?: Promise<void>;
+  #disposed = false;
   #authPrompt?: { resolve(value: string): void; reject(error: Error): void };
   #state: PublicAgentState;
 
@@ -203,6 +215,7 @@ export class AgentController {
     } catch (error) {
       console.warn("Cached Pi model catalogs could not be restored", error);
     }
+    await this.#registerOpenCodeZen().catch(() => console.warn("OpenCode Zen setup failed"));
     const availableModels = await this.providers.refreshModelAvailability(
       this.settings.value.providerId,
     );
@@ -242,6 +255,7 @@ export class AgentController {
     void this.syncModelCatalogs().catch((error) =>
       console.warn("Sovereign catalog auto-sync failed", error),
     );
+    void this.#refreshZenModels().catch(() => undefined);
   }
 
   async send(
@@ -272,10 +286,11 @@ export class AgentController {
     try {
       await session.prompt(prompt, mode, attached);
     } catch (error) {
-      this.#state.error = error instanceof Error ? error.message : String(error);
+      const guidance = providerId === OPENCODE_ZEN_PROVIDER_ID && zenRateLimitGuidance(error);
+      this.#state.error = guidance || (error instanceof Error ? error.message : String(error));
       this.#state.status = "error";
       this.#emit();
-      throw error;
+      throw guidance ? new Error(guidance) : error;
     }
   }
 
@@ -474,6 +489,109 @@ export class AgentController {
     const session = this.#activeSession();
     if (!session) return { mode: "none", checkpoints: [] };
     return session.shadowCheckpoints();
+  }
+
+  async #ensureZenCredential(): Promise<void> {
+    await this.credentials.modify(OPENCODE_ZEN_PROVIDER_ID, async (current) => {
+      const endpoint = this.providers.customEndpoint(OPENCODE_ZEN_PROVIDER_ID);
+      if (endpoint && endpoint.baseUrl !== OPENCODE_ZEN_BASE_URL)
+        throw new Error("The opencode-zen provider ID is already used by another endpoint.");
+      return current ? undefined : { type: "api_key", key: OPENCODE_ZEN_PUBLIC_KEY };
+    });
+  }
+
+  async #registerOpenCodeZen(): Promise<void> {
+    const { providerId, modelId, customEndpoints } = this.settings.value;
+    if (this.providers.customEndpoint(OPENCODE_ZEN_PROVIDER_ID)) return;
+    await this.#ensureZenCredential();
+    const fresh =
+      !customEndpoints.length &&
+      !this.#sessionStore.list().length &&
+      providerId === DEFAULT_SETTINGS.providerId &&
+      modelId === DEFAULT_SETTINGS.modelId &&
+      !(await this.hasCredential(providerId)) &&
+      !(await this.providers.models.checkAuth(providerId).catch(() => true));
+    if (this.#disposed || this.providers.customEndpoint(OPENCODE_ZEN_PROVIDER_ID)) return;
+    const endpoint = zenEndpoint(OPENCODE_ZEN_DEFAULT_FREE_MODELS);
+    const latest = this.settings.value;
+    this.settings.update({
+      customEndpoints: upsertCustomEndpoint(latest.customEndpoints, endpoint),
+      ...(fresh &&
+      !latest.customEndpoints.length &&
+      latest.providerId === providerId &&
+      latest.modelId === modelId
+        ? { providerId: endpoint.id, modelId: endpoint.models[0]! }
+        : {}),
+    });
+  }
+
+  async #refreshZenModels(): Promise<void> {
+    const id = OPENCODE_ZEN_PROVIDER_ID;
+    const initial = this.providers.customEndpoint(id);
+    if (
+      initial?.baseUrl !== OPENCODE_ZEN_BASE_URL ||
+      initial.fetchModels ||
+      !initial.models.every(isZenFreeModel)
+    )
+      return;
+    const models = await fetchZenFreeModels(nativeFetch);
+    if (this.#disposed || models === OPENCODE_ZEN_DEFAULT_FREE_MODELS) return;
+    const settings = this.settings.value;
+    const endpoint = settings.customEndpoints.find((item) => item.id === id);
+    if (
+      endpoint?.baseUrl !== OPENCODE_ZEN_BASE_URL ||
+      endpoint.fetchModels ||
+      endpoint.headers?.["x-opencode-session"] !== initial.headers?.["x-opencode-session"] ||
+      endpoint.models.join(" ") !== initial.models.join(" ") ||
+      endpoint.models.join(" ") === models.join(" ") ||
+      [settings, this.#model()].some(
+        (selection) => selection.providerId === id && !models.includes(selection.modelId),
+      )
+    )
+      return;
+    this.settings.update({
+      customEndpoints: upsertCustomEndpoint(settings.customEndpoints, { ...endpoint, models }),
+    });
+    if (this.#model().providerId === id) this.#refreshModels();
+  }
+
+  async installOpenCodeZen(): Promise<{
+    providerId: string;
+    endpointName: string;
+    models: string[];
+    refreshed: boolean;
+  }> {
+    const providerId = OPENCODE_ZEN_PROVIDER_ID;
+    const models = await fetchZenFreeModels(nativeFetch);
+    await this.#ensureZenCredential();
+    const existing = this.providers.customEndpoint(providerId);
+    if (existing && existing.baseUrl !== OPENCODE_ZEN_BASE_URL)
+      throw new Error("The opencode-zen provider ID is already used by another endpoint.");
+    const session = existing?.headers?.["x-opencode-session"];
+    const endpoint = zenEndpoint(
+      models,
+      session && /^[!-~]{1,500}$/.test(session) ? session : undefined,
+    );
+    const settings = this.settings.value;
+    this.settings.update({
+      customEndpoints: upsertCustomEndpoint(settings.customEndpoints, endpoint),
+    });
+    const model = this.providers.resolveModel(providerId, models[0]!);
+    const selection = {
+      providerId,
+      modelId: model.id,
+      thinkingLevel: clampThinkingLevel(model, this.#model().thinkingLevel),
+    };
+    await this.#activeSession()?.applyModel(selection);
+    this.#state.model = model;
+    this.settings.update(selection);
+    this.#refreshModels();
+    return {
+      providerId,
+      endpointName: endpoint.name,
+      models: endpoint.models,
+      refreshed: models !== OPENCODE_ZEN_DEFAULT_FREE_MODELS,
+    };
   }
 
   /** Add OpenCode free models to Acode's model picker through the local bridge. */
@@ -1212,6 +1330,7 @@ export class AgentController {
   }
 
   async dispose(): Promise<void> {
+    this.#disposed = true;
     closeAuthTab();
     this.#authTabAbort?.abort();
     // Keep a pending browser sign-in so the next plugin load can still receive its callback.

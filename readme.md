@@ -53,7 +53,7 @@ Standard mobile AI plugins give up the moment Android restricts a path, a model 
 | -------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | **Non-root device shell (`uid=2000`)** | Terminal PRoot only (cannot reach Android apps/settings)      | Local ADB (`127.0.0.1:5555`) + mDNS Wireless Debugging discovery + Shizuku `rish` fallback         |
 | **Post-reboot recovery**               | Manual re-setup every restart                                 | Bundled `adb-reconnect.sh` (`--tcpip` & read-only `--doctor` diagnostics with OEM autostart tips)  |
-| **OpenCode models on mobile**          | Desktop-only                                                  | **Option A OpenCode Bridge** + bundled zero-dep `opencode-cli.mjs` + GUI panel                     |
+| **OpenCode models on mobile**          | Desktop-only                                                  | **Zero-setup OpenCode Zen (Free)** auto-enabled on fresh install + optional local **CLI Bridge**   |
 | **Live execution transparency**        | Opaque `[Tool: shell]` labels                                 | Collapsible **WorkLog** with live commands, exit codes, stdout/stderr, and errors                  |
 | **Malformed tool-call recovery**       | Turn crashes on trailing comma / unclosed JSON / XML envelope | Automatic JSON/XML repair & schema-scoped type coercion before execution                           |
 | **Rollback & safety**                  | Manual undo only                                              | **Shadow Git** checkpoints (`.acode-shadow-git`) with 1-tap rollback, separate from project `.git` |
@@ -81,7 +81,7 @@ Standard mobile AI plugins give up the moment Android restricts a path, a model 
 | 8   | `adb-reconnect.sh` `--doctor` & mDNS validation                           |  **10 / 10**  | Real POSIX `sh` execution checks, invalid flag usage, Toybox/awk-safe validation, loopback ordering, read-only diagnostics                          |
 | 9   | OpenCode & custom endpoint header safety                                  |   **8 / 8**   | Safe `x-*` custom headers, blocks `authorization`/`host` override leaks, config & bridge isolation                                                  |
 | 10  | Provider & UI compatibility with Chrome 90                                |   **8 / 8**   | No `.at(-1)` regressions in `src/ui/`, strict bundle budget guard (`< 3,100,000` bytes), portable WebView safety                                    |
-|     | **Total (reproducible via `npx vitest run tests/resilience100.test.ts`)** | **100 / 100** | **Full repo suite: 1,291 / 1,291 tests across 92 files**                                                                                            |
+|     | **Total (reproducible via `npx vitest run tests/resilience100.test.ts`)** | **100 / 100** | **Full repo suite: 1,306 / 1,306 tests across 92 files**                                                                                            |
 
 ---
 
@@ -154,7 +154,7 @@ For best post-reboot resilience, enable **Start on boot** inside Shizuku and dis
 - **Role Router & Profile Isolation**: `architect` / `coder` / `worker` / `vision` role models, fallback chains (`429` / `5xx` / timeout), multi-key pools, and strict **Official / Proxy / Local** isolation so official credentials never pass through third-party proxies.
 - **Auto-Sync Model Catalog**: Merges newly published models from active `GET /v1/models` endpoints on boot and provider selection (6-hour throttle; manual **Sync** chip on the Sovereign bar).
 - **MCP Omni-Client**: HTTP/LAN, legacy HTTP+SSE transport, and an **Alpine stdio bridge daemon** (`127.0.0.1:8780`) exposing deferred `mcp_list_tools` and `mcp_call` tools.
-- **OpenCode Bridge & GUI Panel**: Connects Acode chats to OpenCode with workspace-isolated sessions, live tool-call traces in the WorkLog, and a zero-dependency bundled `opencode-cli.mjs` (`run`, `models`, `doctor`, `serve`).
+- **Zero-Setup OpenCode Zen & Bridge GUI Panel**: Fresh installs automatically enable **OpenCode Zen (Free)** (`deepseek-v4.1-flash-free` + 9 more live free models — no Terminal, Node, CLI install, or API key required, rate-limited per network per day). Power users can also switch to the optional local **OpenCode CLI Bridge** on Terminal-backed folders with live tool-call traces in the WorkLog.
 - **Lifecycle Hooks & Zero-Setup Seed**: Ships `AGENTS.md`, `TASTE.md`, `MEMORY.md`, `USER.md`, `hooks.json`, `mcp.presets.json`, `.acode-shadow-ignore`, **10 bundled skills**, **6 prompt templates** (`/plan`, `/god`, `/audit`, `/craft-skill`, `/device`, `/rollback`), `setup-sovereign-env.sh`, and `adb-reconnect.sh`.
 
 ### Bundled Skills (10)

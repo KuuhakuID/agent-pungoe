@@ -1,5 +1,6 @@
 import type { ModelThinkingLevel, Transport } from "@earendil-works/pi-ai";
 import { DEFAULT_COMPACTION_POLICY, type QueueMode } from "@earendil-works/pi-durable";
+import { MAX_CUSTOM_ENDPOINTS } from "../providers/customEndpoints";
 
 const PERMISSION_MODE_IDS = ["ask", "allow-edits", "full-access"] as const;
 export type PermissionMode = (typeof PERMISSION_MODE_IDS)[number];
@@ -95,7 +96,9 @@ const settingsFields = {
   activeWorkspaceId: anyText(""),
   activeChatId: anyText(""),
   customModels,
-  customEndpoints: ((value) => (Array.isArray(value) && value.length <= 20 ? value : [])) as Field<
+  // Zen has a dedicated slot so onboarding cannot displace a configured endpoint.
+  customEndpoints: ((value) =>
+    Array.isArray(value) && value.length <= MAX_CUSTOM_ENDPOINTS + 1 ? value : []) as Field<
     unknown[]
   >,
 };

@@ -162,6 +162,7 @@ import {
   loadOpenCodeBridge,
   parseOpenCodeBridgeResponse,
 } from "../opencode/bridgeSource";
+import { OPENCODE_ZEN_PROVIDER_ID, zenRateLimitGuidance } from "../opencode/zen";
 import { showToast } from "../platform/toast";
 import { createDeviceBridgeTools, createWirelessAdbTools } from "../tools/deviceAgentBridge";
 import { createSessionTools } from "./sessionTools";
@@ -883,13 +884,18 @@ export class AgentSession {
     const current = this.model;
     try {
       const settled = await submission.wait(context);
+      // The view feed may still be publishing the terminal assistant entry.
+      const detail =
+        settled.status === "unanswered"
+          ? (settled.detail ?? lastTurnError(this.#snapshot.messages))
+          : undefined;
       if (
         settled.status === "unanswered" &&
         settled.reason === "model_error" &&
         epoch === this.#abortEpoch &&
         sameRef(current, this.model) &&
-        // The view feed may still be publishing the terminal assistant entry.
-        looksTransient(settled.detail ?? lastTurnError(this.#snapshot.messages))
+        looksTransient(detail) &&
+        !(current.providerId === OPENCODE_ZEN_PROVIDER_ID && zenRateLimitGuidance(detail))
       ) {
         const customEndpoints = this.#settings().customEndpoints ?? [];
         const remaining = chain ?? fallbackChain({ current, customEndpoints });
@@ -1430,7 +1436,7 @@ export class AgentSession {
    */
   async openCodeBridgeSetup(cached = false): Promise<{ models: string[] }> {
     const shell = this.#env.shell;
-    if (!shell) throw new Error("OpenCode butuh folder Terminal-backed (Acode Terminal / Alpine).");
+    if (!shell) throw new Error("OpenCode Bridge requires a Terminal-backed folder.");
     const root = shell.root ?? this.workspace.info.rootUri;
     const state: BridgeState = openCodeBridges.get(root) ?? {};
     openCodeBridges.set(root, state);
@@ -1502,7 +1508,7 @@ export class AgentSession {
         );
         if (!installed.includes("OPENCODE_OK")) {
           throw new Error(
-            "OpenCode resmi belum terpasang. Jalankan di terminal: apk add --no-cache npm && npm install -g @opencode/cli",
+            "The OpenCode CLI is missing. Install it from your Acode Terminal before using Bridge.",
           );
         }
         prepared = true;
@@ -1559,7 +1565,7 @@ export class AgentSession {
     const detail = await bridgeLogDetail(shell, lastProbe);
     const exit = state.exitCode === undefined ? "" : ` (exit ${state.exitCode})`;
     throw new Error(
-      `Bridge OpenCode tidak mengembalikan model free${exit}. Cek ${OPENCODE_BRIDGE_LOG_REL}${detail}`,
+      `OpenCode Bridge returned no free models${exit}. Check ${OPENCODE_BRIDGE_LOG_REL}${detail}`,
     );
   }
 
@@ -1668,7 +1674,22 @@ export class AgentSession {
     const inbox = view?.docs["pi.inbox"] as unknown as InboxState | undefined;
     const usage = view?.docs["pi.usage"] as unknown as UsageState | undefined;
     const entries = view?.entries ?? [];
-    const messages = transcriptFromEntries(entries, this.#stopped);
+    const messages = transcriptFromEntries(entries, this.#stopped).map((message) => {
+      if (
+        message.role === "assistant" &&
+        message.provider === OPENCODE_ZEN_PROVIDER_ID &&
+        message.stopReason === "error"
+      ) {
+        const guidance = zenRateLimitGuidance(message.errorMessage);
+        if (guidance) return { ...message, errorMessage: guidance };
+      }
+      return message;
+    });
+    const runError =
+      this.model.providerId === OPENCODE_ZEN_PROVIDER_ID
+        ? (zenRateLimitGuidance(this.#runError) ?? this.#runError)
+        : this.#runError;
+    const error = runError ?? lastTurnError(messages);
     this.#refreshContextTokens();
     // Interrupted work stays in pi.live, but nothing runs until the user resumes it.
     const paused = Boolean(this.#recovery);
@@ -1708,11 +1729,8 @@ export class AgentSession {
           : undefined,
       chatAutoCompaction: this.#meta.autoCompaction,
       hasEarlier: view?.hasEarlier ?? false,
-      failure:
-        running || paused
-          ? undefined
-          : failureNotice(live?.runFailure, this.#runError ?? lastTurnError(messages)),
-      error: this.#runError ?? lastTurnError(messages),
+      failure: running || paused ? undefined : failureNotice(live?.runFailure, error),
+      error,
     };
     this.changes.emit(this.snapshot);
   }

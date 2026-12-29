@@ -7,10 +7,24 @@
  * usage is capped per network per day.
  */
 import type { CustomEndpoint } from "../providers/customEndpoints";
+import { sanitizeModelId } from "../providers/customModels";
 
 export const OPENCODE_ZEN_BASE_URL = "https://opencode.ai/zen/v1";
 export const OPENCODE_ZEN_PROVIDER_ID = "opencode-zen";
 export const OPENCODE_ZEN_NAME = "OpenCode Zen (Free)";
+export const OPENCODE_ZEN_PUBLIC_KEY = "public";
+export const OPENCODE_ZEN_DEFAULT_FREE_MODELS = [
+  "deepseek-v4.1-flash-free",
+  "big-pickle",
+  "mimo-v2.6-flash-free",
+  "iceman-free",
+  "nemotron-3.5-super-vl-free",
+  "jev-1.13-free",
+  "nemotron-3.5-lightning-free",
+  "hy4-flash-free",
+  "muse-ember-1.1-free",
+  "flint-v1.1-free",
+];
 
 export function isZenFreeModel(id: string): boolean {
   const model = String(id ?? "").trim();
@@ -26,6 +40,61 @@ export function freeZenModels(ids: readonly string[]): string[] {
     free.push(id);
   }
   return free;
+}
+
+/** A fallback returns the bundled list itself so callers can identify an offline refresh. */
+export async function fetchZenFreeModels(
+  fetchFn: typeof fetch,
+  timeoutMs = 8000,
+): Promise<string[]> {
+  const fallback = OPENCODE_ZEN_DEFAULT_FREE_MODELS;
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      (async () => {
+        const response = await fetchFn(`${OPENCODE_ZEN_BASE_URL}/models`, { signal: abort.signal });
+        if (!response.ok) return fallback;
+        const payload = await response.json();
+        if (!Array.isArray(payload?.data)) return fallback;
+        const free = freeZenModels(
+          payload.data.map((row: { id?: unknown } | null) =>
+            typeof row?.id === "string" ? (sanitizeModelId(row.id) ?? "") : "",
+          ),
+        );
+        const preferred = fallback.slice(0, 3).filter((id) => free.includes(id));
+        return free.length ? [...new Set([...preferred, ...free])] : fallback;
+      })(),
+      new Promise<string[]>((resolve) => {
+        timer = setTimeout(() => {
+          abort.abort();
+          resolve(fallback);
+        }, timeoutMs);
+      }),
+    ]);
+  } catch {
+    return fallback;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const ZEN_RATE_LIMIT_GUIDANCE =
+  "OpenCode Zen is rate-limited. Free models have a daily limit per network. Retry later, switch networks, or add your own OpenCode Go or Zen API key in Provider access.";
+
+export function zenRateLimitGuidance(error: unknown): string | undefined {
+  const { name, status, statusCode, message } = (error ?? {}) as Record<string, unknown>;
+  const detail = String(message ?? error);
+  if (
+    status === 429 ||
+    statusCode === 429 ||
+    name === "FreeUsageLimitError" ||
+    detail === ZEN_RATE_LIMIT_GUIDANCE ||
+    /FreeUsageLimitError|(?:^|\bHTTP\s+)429\b/i.test(detail)
+  ) {
+    return ZEN_RATE_LIMIT_GUIDANCE;
+  }
+  return undefined;
 }
 
 export function zenSessionId(): string {

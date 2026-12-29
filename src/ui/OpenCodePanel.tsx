@@ -5,11 +5,6 @@ import type { OpenCodeStep } from "../opencode/runtime";
 import { CopyButton } from "./CopyButton";
 import { Sheet } from "./Sheet";
 
-/**
- * OpenCode GUI: run the bundled CLI without touching the Terminal.
- * The panel prepares the CLI/config on demand, then streams one task at a time and
- * shows the final answer plus every tool call the CLI executed.
- */
 export function OpenCodePanel({
   controller,
   onClose,
@@ -39,7 +34,7 @@ export function OpenCodePanel({
   const [allowBash, setAllowBash] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
   const [installNode, setInstallNode] = useState(true);
-  const [bridgeBusy, setBridgeBusy] = useState(false);
+  const [connecting, setConnecting] = useState<"zen" | "bridge" | null>(null);
   const [busy, setBusy] = useState<"prepare" | "run" | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -54,24 +49,26 @@ export function OpenCodePanel({
     return () => clearInterval(timer);
   }, [busy, startedAt]);
 
-  const useInAcode = async () => {
-    if (bridgeBusy) return;
-    setBridgeBusy(true);
+  const connect = async (target: "zen" | "bridge") => {
+    if (connecting) return;
+    setConnecting(target);
     setError("");
-    setStatus("Menambahkan model OpenCode ke model picker Acode…");
+    setStatus("");
     try {
+      if (target === "zen") {
+        await controller.installOpenCodeZen();
+        onClose();
+        return;
+      }
       const report = await controller.installOpenCodeBridge();
       setModelTouched(true);
       setModelId(report.models[0] ?? "");
-      setStatus(
-        `${report.models.length} model OpenCode masuk model picker Acode. ` +
-          "Tutup panel, lalu pilih model OpenCode di picker chat. Kamu bisa kembali ke provider sebelumnya kapan saja.",
-      );
+      setStatus("OpenCode Bridge is selected. Close this panel to chat.");
     } catch (cause) {
       setStatus("");
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setBridgeBusy(false);
+      setConnecting(null);
     }
   };
 
@@ -93,7 +90,7 @@ export function OpenCodePanel({
   const run = async () => {
     const task = prompt.trim();
     if (!task) {
-      setError("Tulis task dulu, mis. “fix the failing tests”.");
+      setError("Enter a task, such as “fix the failing tests”.");
       return;
     }
     if (busy) return;
@@ -139,36 +136,54 @@ export function OpenCodePanel({
           <header class="sheet-header">
             <div>
               <h2>OpenCode</h2>
-              <small>GUI agent — tanpa buka Terminal</small>
             </div>
             <div class="sheet-header-actions">
-              <button type="button" aria-label="Prepare OpenCode" onClick={() => void prepare()}>
+              <button
+                type="button"
+                aria-label="Prepare the local OpenCode CLI"
+                disabled={Boolean(connecting || busy)}
+                onClick={() => void prepare()}
+              >
                 <Wrench size={16} strokeWidth={2} />
               </button>
             </div>
           </header>
 
           <div class="oc-body">
-            <div class="oc-target">
-              <Terminal size={14} strokeWidth={2} aria-hidden="true" />
-              <span>
-                {endpoint
-                  ? `${endpoint.name} · ${modelId || "no model"}`
-                  : "Butuh endpoint OpenAI-compatible"}
-              </span>
-            </div>
-
             <div class="oc-official">
               <button
                 type="button"
                 class="oc-official-btn"
-                onClick={() => void useInAcode()}
-                disabled={bridgeBusy}
+                onClick={() => void connect("zen")}
+                disabled={Boolean(connecting || busy)}
               >
                 <Wand2 size={15} strokeWidth={2} aria-hidden="true" />
-                {bridgeBusy ? "Menambahkan…" : "Use OpenCode in Acode"}
+                {connecting === "zen" ? "Connecting to Zen…" : "Use OpenCode Zen (Free — No Setup)"}
               </button>
-              <span>Pilih OpenCode atau provider lain di model picker Acode</span>
+              <button
+                type="button"
+                class="oc-official-btn oc-bridge-btn"
+                onClick={() => void connect("bridge")}
+                disabled={Boolean(connecting || busy)}
+              >
+                <Terminal size={15} strokeWidth={2} aria-hidden="true" />
+                {connecting === "bridge"
+                  ? "Connecting to Bridge…"
+                  : "Use OpenCode Bridge (Local CLI)"}
+              </button>
+              <span>
+                Zen works in any Acode folder with internet access. Free use has a daily limit per
+                network. Bridge requires a Terminal-backed folder with <code>opencode</code>{" "}
+                installed.
+              </span>
+            </div>
+
+            <div class="oc-target">
+              <Terminal size={14} strokeWidth={2} aria-hidden="true" />
+              <span>
+                Local CLI task
+                {endpoint ? ` · ${endpoint.name}` : " · OpenAI-compatible endpoint required"}
+              </span>
             </div>
 
             <label class="oc-field">
@@ -207,7 +222,7 @@ export function OpenCodePanel({
                 class="oc-textarea"
                 rows={4}
                 value={prompt}
-                placeholder="Contoh: baca src/app.ts, perbaiki bug test yang gagal, lalu jalankan test."
+                placeholder="For example, fix the failing tests and run them again."
                 onInput={(event) => setPrompt(event.currentTarget.value)}
               />
             </label>
@@ -256,7 +271,7 @@ export function OpenCodePanel({
               <button
                 type="button"
                 class="oc-run"
-                disabled={Boolean(busy) || !prompt.trim()}
+                disabled={Boolean(busy || connecting) || !prompt.trim()}
                 onClick={() => void run()}
               >
                 <Play size={15} strokeWidth={2} aria-hidden="true" />
@@ -300,8 +315,8 @@ export function OpenCodePanel({
             )}
 
             <p class="oc-hint">
-              Pertama kali: tap ikon kunci pas untuk <strong>Prepare</strong> (menulis CLI + config
-              provider di luar project). Setelah itu cukup tulis task dan Run.
+              Use the wrench to prepare the local CLI and write its provider config outside your
+              project. Then enter a task and select <strong>Run</strong>.
             </p>
           </div>
         </>
