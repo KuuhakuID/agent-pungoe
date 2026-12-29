@@ -47,6 +47,7 @@ import { TreeSheet } from "./TreeSheet";
 import { newestOffBranch, promptVersions, type PromptVersions } from "./sessionTree";
 import { buildTurns, formatWorkDuration, turnDurationMs, type ChatTurn } from "./transcript";
 import { useChatScroll } from "./useChatScroll";
+import { VirtualChatList } from "./VirtualChatList";
 import { AskCard } from "./AskCard";
 import { TaskSheet, TaskTray, taskStatusLine } from "./TaskTray";
 import { loadSidecarRuntime, type Panel } from "./sidecarLoader";
@@ -107,6 +108,16 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
   const [composing, setComposing] = useState(false);
   const composerRef = useRef<ComposerHandle>(null);
   const shellRef = useRef<HTMLDivElement>(null);
+  const [sidebarHeight, setSidebarHeight] = useState(0);
+  useEffect(() => {
+    if (!shellRef.current || typeof ResizeObserver === "undefined") return;
+    // Acode's tab can be narrower than the screen when another pane is open.
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setSidebarHeight(entry.contentRect.width >= 720 ? entry.contentRect.height : 0);
+    });
+    observer.observe(shellRef.current);
+    return () => observer.disconnect();
+  }, []);
   // File rows use Acode's own (or the icon theme's) file icons inside the tab's shadow root.
   useEffect(() => (shellRef.current ? shareFileIconStyles(shellRef.current) : undefined), []);
   const bindingReady = useRef(false);
@@ -471,7 +482,29 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
   const lastTurnError = turns[turns.length - 1]?.error;
 
   return (
-    <div class="agent-shell" ref={shellRef}>
+    <div class={sidebarHeight ? "agent-shell split" : "agent-shell"} ref={shellRef}>
+      {sidebarHeight > 0 && (
+        <nav class="session-sidebar" aria-label="Sessions">
+          <VirtualChatList
+            items={state.chats}
+            height={sidebarHeight}
+            rowHeight={52}
+            itemKey={(chat) => chat.id}
+            renderRow={(chat) => (
+              <button
+                type="button"
+                aria-current={chat.id === state.activeChatId ? "page" : undefined}
+                onClick={() =>
+                  void controller.selectChat(chat.id).catch((error) => showToast(String(error)))
+                }
+              >
+                {chat.title || "New chat"}
+                <small>{chat.workspaceName}</small>
+              </button>
+            )}
+          />
+        </nav>
+      )}
       <header class="agent-header">
         <button class="chat-trigger" type="button" onClick={() => setChatsOpen(true)}>
           <span>

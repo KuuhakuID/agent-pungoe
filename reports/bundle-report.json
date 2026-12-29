@@ -1,10 +1,10 @@
 {
   "version": "1.2.0",
-  "mainBytes": 2988160,
+  "mainBytes": 2999453,
   "mainLimit": 3100000,
-  "headroomBytes": 111840,
+  "headroomBytes": 100547,
   "sidecars": {
-    "sovereign-panels.js": 60043,
+    "sovereign-panels.js": 66751,
     "opencode-panel.js": 49126,
     "settings-sheet.js": 38582,
     "diff-view.js": 275025,
@@ -26,7 +26,7 @@
     },
     {
       "file": "src/ui/App.tsx",
-      "bytesInOutput": 45530
+      "bytesInOutput": 46360
     },
     {
       "file": "node_modules/@earendil-works/pi-durable/dist/harness/scheduler.js",
@@ -34,11 +34,11 @@
     },
     {
       "file": "src/session/agentSession.ts",
-      "bytesInOutput": 37446
+      "bytesInOutput": 37501
     },
     {
       "file": "node_modules/openai/client.mjs",
-      "bytesInOutput": 36217
+      "bytesInOutput": 36220
     },
     {
       "file": "node_modules/@earendil-works/chord/dist/delta/tracker.js",
@@ -50,7 +50,7 @@
     },
     {
       "file": "node_modules/dompurify/dist/purify.es.mjs",
-      "bytesInOutput": 31644
+      "bytesInOutput": 31642
     },
     {
       "file": "node_modules/@earendil-works/pi-ai/dist/providers/data/fireworks.json",

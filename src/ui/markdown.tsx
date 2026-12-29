@@ -8,10 +8,75 @@ import { renderMarkdown } from "./markdownRender";
 import { mountMermaidBlocks } from "./mermaidBlocks";
 import { mountTableScroll } from "./tableScroll";
 
-export function Markdown({ text, workspace }: { text: string; workspace?: WorkspaceInfo }) {
+type CodeAction = (code: string, language: string) => void | Promise<void>;
+export type CodeBlockActions = {
+  insertAtCursor?: CodeAction;
+  createFile?: CodeAction;
+  runInAlpine?: CodeAction;
+};
+
+// Attach handlers only to buttons we create, never to attributes in model output.
+function mountCodeActions(block: HTMLElement, actions: CodeBlockActions) {
+  const code = block.querySelector("pre code")?.textContent;
+  if (!code || block.hasAttribute("data-pending")) return;
+  const bar = document.createElement("div");
+  bar.className = "code-tools";
+  const status = document.createElement("small");
+  status.setAttribute("role", "status");
+  const add = (label: string, action?: CodeAction, run = false) => {
+    if (!action) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.onclick = async () => {
+      button.disabled = true;
+      status.textContent = "";
+      try {
+        if (
+          run &&
+          !window.confirm?.(
+            "Review this code first. Running it in Alpine can change files or access the network. Continue?\n\n" +
+              code,
+          )
+        )
+          return;
+        await action(code, block.dataset.lang ?? "");
+      } catch {
+        status.textContent = label + " failed.";
+      } finally {
+        button.disabled = false;
+      }
+    };
+    bar.append(button);
+  };
+  add("Insert at cursor", actions.insertAtCursor);
+  add("Create file", actions.createFile);
+  add("Run in Alpine", actions.runInAlpine, true);
+  if (!bar.childElementCount) return;
+  bar.append(status);
+  block.append(bar);
+  return () => bar.remove();
+}
+
+export function Markdown({
+  text,
+  workspace,
+  codeActions,
+}: {
+  text: string;
+  workspace?: WorkspaceInfo;
+  codeActions?: CodeBlockActions;
+}) {
   const root = useRef<HTMLDivElement>(null);
   const wrapByIndex = useRef<boolean[]>([]);
   const html = useMemo(() => renderMarkdown(text), [text]);
+  useLayoutEffect(() => {
+    if (!root.current || !codeActions) return;
+    const cleanup = Array.from(root.current.querySelectorAll<HTMLElement>(".md-code"), (block) =>
+      mountCodeActions(block, codeActions),
+    );
+    return () => cleanup.forEach((remove) => remove?.());
+  }, [html, codeActions]);
   useLayoutEffect(() => {
     const host = root.current;
     if (!host) return;
@@ -53,7 +118,7 @@ function onMarkdownClick(
     if (!(block instanceof HTMLElement)) return;
     const next = !block.classList.contains("is-wrap");
     setCodeWrap(block, next);
-    const index = [...(block.parentElement?.querySelectorAll(".md-code") ?? [])].indexOf(block);
+    const index = [...(block.closest(".md")?.querySelectorAll(".md-code") ?? [])].indexOf(block);
     if (index >= 0) wrapByIndex[index] = next;
     playCopiedFeedback(wrapButton);
     return;

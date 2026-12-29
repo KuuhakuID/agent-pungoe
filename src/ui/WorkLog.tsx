@@ -27,7 +27,9 @@ import {
   X,
 } from "lucide-preact";
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { OutputRingBuffer } from "../tools/outputRingBuffer";
+import { CopyButton } from "./CopyButton";
 import { Collapse, RotateIcon } from "./Collapse";
 import { Markdown } from "./markdown";
 import { ErrorNotice } from "./ErrorNotice";
@@ -168,8 +170,7 @@ function Elapsed({ since, prefix = "" }: { since?: number; prefix?: string }) {
     const update = () => {
       if (!ref.current) return;
       const seconds = Math.floor((Date.now() - since) / 1_000);
-      ref.current.textContent =
-        seconds >= 2 ? `${prefix}${formatWorkDuration(seconds * 1_000)}` : "";
+      ref.current.textContent = seconds >= 2 ? `${prefix}${formatElapsedMs(seconds * 1_000)}` : "";
     };
     update();
     const timer = window.setInterval(update, 1_000);
@@ -177,6 +178,29 @@ function Elapsed({ since, prefix = "" }: { since?: number; prefix?: string }) {
   }, [since, prefix]);
   if (typeof since !== "number") return null;
   return <span ref={ref} class="work-elapsed" />;
+}
+
+export function formatElapsedMs(ms?: number) {
+  return ms === undefined || !Number.isFinite(ms) ? "" : formatWorkDuration(Math.max(0, ms));
+}
+
+export function formatWorkDelta(details: unknown): string {
+  if (!details || typeof details !== "object") return "";
+  const data = details as Record<string, unknown>;
+  const count = (...keys: string[]) => {
+    for (const key of keys) {
+      const n = data[key];
+      if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) return n;
+    }
+  };
+  const adds = count("added", "adds", "additions", "linesAdded");
+  const dels = count("removed", "dels", "deletions", "linesRemoved");
+  if (adds !== undefined || dels !== undefined) return `+${adds ?? 0}/-${dels ?? 0}`;
+  const bytes = count("bytes", "bytesWritten", "byteCount");
+  const lines = count("lines", "lineCount");
+  return [bytes !== undefined && `${bytes} B`, lines !== undefined && `${lines}L`]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function WorkBurst({
@@ -650,6 +674,8 @@ function ToolRow({
       return next;
     });
   };
+  const delta = formatWorkDelta(entry.details);
+  const duration = took(entry.durationMs);
   const summary = (tail?: ComponentChildren) => (
     <>
       <span
@@ -662,14 +688,18 @@ function ToolRow({
       {entry.detail && <span class="work-detail">{entry.detail}</span>}
       {entry.status === "running" ? (
         <span class="work-live">
+          {delta && <small class="work-delta">{delta}</small>}
           <Elapsed since={entry.startedAt} />
           <LoaderCircle class="work-spin" size={12} strokeWidth={2.4} aria-hidden="true" />
         </span>
-      ) : took(entry.durationMs) ? (
+      ) : duration || delta ? (
         <span class="work-tail">
-          <span class="work-took" title="How long this step ran">
-            {took(entry.durationMs)}
-          </span>
+          {delta && <small class="work-delta">{delta}</small>}
+          {duration && (
+            <span class="work-took" title="How long this step ran">
+              {duration}
+            </span>
+          )}
           {tail}
         </span>
       ) : (
@@ -917,15 +947,28 @@ function CodeMirrorDiff({
 
 function TerminalBody({ entry }: { entry: WorkEntry }) {
   const { output, status } = entry;
+  const preview = useMemo(() => {
+    if (!output) return;
+    // Avoid allocating the maximum ring for every short result in a long thread.
+    const ring = new OutputRingBuffer(undefined, Math.min(output.length * 3, 64 * 1024));
+    ring.append(output);
+    return ring.snapshot();
+  }, [output]);
   const command = stringArg(entry.args, "command", "cmd");
   return (
     <div class="terminal-body">
       {command && <div class="terminal-cmd">$ {command}</div>}
+      {preview?.truncated && (
+        <div>
+          Showing end of {preview.totalLines} lines · {preview.totalBytes} B
+          <CopyButton label="Copy full output" getText={() => output!} />
+        </div>
+      )}
       {status === "error" ? (
-        <ToolError output={output} />
+        <ToolError output={preview?.text} />
       ) : (
         <pre class={`terminal-output${output ? "" : " empty"}`}>
-          {output ||
+          {preview?.text ||
             (status === "running" ? "Running command…" : "Command finished with no output.")}
         </pre>
       )}

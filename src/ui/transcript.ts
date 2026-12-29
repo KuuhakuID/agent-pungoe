@@ -719,7 +719,7 @@ function flatten(messages: AgentMessage[]): FlatPart[] {
         name: message.toolName,
         text: toolMessageText(message),
         error: message.isError,
-        details: message.toolName === "codemode" ? message.details : undefined,
+        details: message.details,
         durationMs: message.durationMs,
         images:
           message.toolName === "codemode"

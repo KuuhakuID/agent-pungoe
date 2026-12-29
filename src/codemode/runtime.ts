@@ -1,11 +1,12 @@
 import { readPluginAsset } from "../platform/pluginAssets";
+import { selectRamProfile } from "../core/ramProfile";
 import type { CodemodeRuntime, WorkerLike } from "./sandbox";
 
 /** Files the build writes next to `main.js`. */
 export const CODEMODE_WORKER_ASSET = "codemode-worker.js";
 export const QUICKJS_WASM_ASSET = "quickjs.wasm";
 
-const IDLE_MS = 60_000;
+const IDLE_MS = selectRamProfile().quickJsPoolTtlMs;
 type PooledRuntime = CodemodeRuntime & {
   disposeSignal: AbortSignal;
   releaseWorker(worker: WorkerLike): void;

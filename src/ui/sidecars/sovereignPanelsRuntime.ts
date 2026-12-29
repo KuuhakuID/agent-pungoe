@@ -1,6 +1,7 @@
 import { h, render } from "preact";
 import { setSovereignSettingsStore } from "../../core/sovereignSettings";
 import { ConflictResolver } from "../ConflictResolver";
+import { WhatsNewCard } from "../WhatsNewCard";
 import { ArtifactDrawer, CheckpointTimeline, DeviceDoctorSheet } from "../SovereignPanels";
 import type { SovereignPanelsRuntime } from "../sidecarLoader";
 
@@ -24,7 +25,11 @@ const runtime: SovereignPanelsRuntime = {
     render(h(ConflictResolver, input), container);
     return () => render(null, container);
   },
+  mountWhatsNewCard(container, input) {
+    render(h(WhatsNewCard, input), container);
+    return () => render(null, container);
+  },
 };
 
 window.acodeAiSovereignPanelsRuntime = runtime;
-export { ConflictResolver };
+export { ConflictResolver, WhatsNewCard };

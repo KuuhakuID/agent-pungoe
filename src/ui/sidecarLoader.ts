@@ -3,6 +3,7 @@ import type { getBootSnapshot } from "../core/bootMetrics";
 import type { SovereignSettingsStore } from "../core/sovereignSettings";
 import { loadRuntimeScript } from "../platform/pluginAssets";
 import type { ConflictResolverProps } from "./ConflictResolver";
+import type { WhatsNewProps } from "./WhatsNewCard";
 
 export type Panel = "doctor" | "artifacts" | "checkpoints" | "opencode" | "settings";
 
@@ -23,6 +24,7 @@ export type SidecarRuntime = {
 
 export type SovereignPanelsRuntime = SidecarRuntime & {
   mountConflictResolver(container: HTMLElement, input: ConflictResolverProps): () => void;
+  mountWhatsNewCard(container: HTMLElement, input: WhatsNewProps): () => void;
 };
 
 declare global {
