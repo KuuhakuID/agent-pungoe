@@ -5289,6 +5289,54 @@ label.project-select:hover {
   overflow-y: auto;
   max-height: 72vh;
 }
+.acode-agent-root .device-doctor .oc-body {
+  flex: 0 0 auto;
+  overflow-y: visible;
+  max-height: none;
+  padding: 0;
+}
+.acode-agent-root .device-doctor .device-doctor-tabs {
+  flex: 0 0 auto;
+  gap: 6px;
+}
+.acode-agent-root .ab-compare-modal button {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.22));
+  background: var(--surface, rgba(255, 255, 255, 0.08));
+  color: var(--fg, inherit);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.acode-agent-root .ab-compare-modal button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.acode-agent-root .first-run-tour {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  background: var(--surface, rgba(255, 255, 255, 0.04));
+}
+.acode-agent-root .first-run-tour-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.acode-agent-root .first-run-tour-progress {
+  opacity: 0.75;
+  font-size: 12px;
+}
+.acode-agent-root .first-run-tour-actions {
+  display: flex;
+  gap: 8px;
+}
 .acode-agent-root .oc-target {
   display: flex;
   align-items: center;

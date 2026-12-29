@@ -1,3 +1,11 @@
+# 2.0.2
+
+Live-device UI polish for the newly surfaced `Device Doctor` sidecar tabs (`vivo V2158` Android 14).
+
+- **MCP Preset Store & Snippet Vault height fix**: Fixed nested `.oc-body` flex collapse inside `DeviceDoctorSheet` so preset cards and the snippet vault render at full height instead of collapsing to `0px`.
+- **A/B Compare dark-mode button contrast**: Styled `Close`, `Pick A`, `Pick B`, and `Merge` buttons with theme-aware dark surfaces, borders, and crisp foreground contrast.
+- **First-Run Tour card spacing**: Added clean flexbox header spacing between the tour title and step progress badge plus consistent card padding and action gaps.
+
 # 2.0.1
 
 Zero-abort OpenCode Bridge upgrade, Chrome 90 runtime hardening, newly surfaced sidecar superpowers, and open-source repository polish.
