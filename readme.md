@@ -1,12 +1,25 @@
-# Acode AI Agent
+# Agent Pungoe
 
-<p align="center"><img src="https://raw.githubusercontent.com/Acode-Foundation/acode-ai-agent/main/assets/banner.png" alt="Acode AI Agent: a coding agent in an Acode tab" width="100%"></p>
+Plugin Omni-Harness untuk Acode (`id.kuuhakuid.pungoe`) oleh **KuuhakuID**. Agent Pungoe adalah fork berlisensi MIT dari [Acode-Foundation/acode-ai-agent](https://github.com/Acode-Foundation/acode-ai-agent). Keduanya bisa dipasang berdampingan karena ID plugin berbeda.
 
----
+## Instalasi di Acode
 
-## Acode Omni-Harness Sovereign (`acode.sovereign.agent`)
+Buka **Settings → Plugins → + → REMOTE**, lalu tempel URL GitHub Release ini.
 
-Hard-fork dari plugin di bawah ini (`acode.ai.agent`) yang bisa dipasang **berdampingan** dengannya. Semua fitur tambahan adalah lapisan di atas primitif upstream (Pi durable harness, MutationGate, EditsDoc, nativeFetch) — perilaku default upstream tidak berubah kecuali Sovereign diaktifkan. Bundle budget fork: 3.10MB (guard di `esbuild.config.mjs`).
+https://github.com/KuuhakuID/agent-pungoe/releases/latest/download/plugin.zip
+
+- **File lokal**. Jalankan `npm ci` dan `npm run build` untuk membuat `plugin.zip`. Salin ZIP ke HP dan pilih **Settings → Plugins → + → LOCAL**.
+- **Server lokal**. Jalankan `npm run dev` (mode `--serve`) di komputer, lalu masukkan `http://<IP-laptop>:3000/plugin.zip` di **REMOTE** dari HP di jaringan yang sama.
+
+## Sorotan v1.0.10
+
+- **OpenCode Option A bridge** menghubungkan chat Acode ke layanan OpenCode dan mengisolasi sesi per workspace.
+- **WorkLog** menampilkan panggilan tool OpenCode saat berjalan dan bisa diciutkan atau dibuka kembali untuk melihat perintah, hasil, dan error.
+- **ADB non-root** memakai Android shell `uid=2000`. Setelah reboot, jalankan skrip bawaan `adb-reconnect.sh` untuk menemukan kembali Wireless Debugging. Shizuku `rish` tersedia sebagai fallback bila sudah diotorisasi.
+
+## Fitur Agent Pungoe
+
+Fitur tambahan dibangun di atas Pi durable harness, MutationGate, EditsDoc, dan nativeFetch dari upstream. Batas bundle fork adalah 3,10 MB (`esbuild.config.mjs`).
 
 ### Yang ditambahkan
 
@@ -78,10 +91,6 @@ Config manual (mis. untuk gateway Devora):
 
 Simpan di `.acode/opencode/config.json` (per project) atau `~/.config/opencode/opencode.json` (global). Environment `OPENCODE_BASE_URL`/`OPENCODE_API_KEY`/`OPENCODE_MODEL` juga didukung.
 
-### Install dari plugin.zip
-
-Di laptop: `npm install && npm run build` → `plugin.zip`. Di HP: **Settings → Plugins → + → REMOTE** → `http://<IP-laptop>:3000/plugin.zip` (mode `--serve`: `npm run dev`), atau salin `plugin.zip` ke HP dan install dari file. Plugin resmi boleh tetap terpasang — id berbeda (`acode.sovereign.agent`).
-
 ### File kunci fork
 
 | File | Peran |
@@ -96,6 +105,10 @@ Di laptop: `npm install && npm run build` → `plugin.zip`. Di HP: **Settings �
 | `src/ui/SovereignBar.tsx`, `SovereignPanels.tsx` | Bar mode/God + drawer/timeline |
 
 ---
+
+## Dokumentasi upstream
+
+Banner, tangkapan layar, dan dokumentasi berikut berasal dari [Acode-Foundation/acode-ai-agent](https://github.com/Acode-Foundation/acode-ai-agent).
 
 <p align="center"><img src="https://raw.githubusercontent.com/Acode-Foundation/acode-ai-agent/main/assets/banner.png" alt="Acode AI Agent: a coding agent in an Acode tab" width="100%"></p>
 

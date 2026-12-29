@@ -1,12 +1,12 @@
 {
   "$schema": "https://acode.app/schema/plugin/v0.1.0.json",
-  "id": "acode.sovereign.agent",
-  "name": "Acode Sovereign Agent",
+  "id": "id.kuuhakuid.pungoe",
+  "name": "Agent Pungoe",
   "main": "main.js",
   "version": "1.0.10",
   "readme": "readme.md",
   "changelogs": "changelogs.md",
-  "repository": "https://github.com/Acode-Foundation/acode-ai-agent",
+  "repository": "https://github.com/KuuhakuID/agent-pungoe",
   "icon": "icon-ai.png",
   "files": [],
   "minVersionCode": 1002,
@@ -15,9 +15,8 @@
   "price": 0,
   "permissions": [],
   "author": {
-    "name": "Acode Foundation",
-    "email": "contact@acode.app",
-    "github": "Acode-Foundation"
+    "name": "KuuhakuID",
+    "github": "KuuhakuID"
   },
   "contributors": [
     {

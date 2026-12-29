@@ -1,5 +1,6 @@
 # 1.0.10
 
+- Rebranded as **Agent Pungoe** (`id.kuuhakuid.pungoe`) by KuuhakuID, hosted at [KuuhakuID/agent-pungoe](https://github.com/KuuhakuID/agent-pungoe) and forked from Acode AI Agent (MIT).
 - Recover non-root Android shell access after reboot through Wireless Debugging mDNS or Shizuku rish. `device_adb reconnect` and the bundled `adb-reconnect.sh --tcpip` can promote an authorized connection to TCP port 5555.
 
 # 1.0.9

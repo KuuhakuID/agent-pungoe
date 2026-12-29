@@ -1,10 +1,10 @@
 {
-  "name": "acode-ai-agent",
+  "name": "agent-pungoe",
   "version": "1.0.10",
-  "description": "Coding agent for Acode",
+  "description": "Agent Pungoe — Omni-Harness coding agent for Acode (by KuuhakuID, forked from Acode AI Agent)",
   "license": "MIT",
-  "author": "Acode Foundation",
-  "repository": "https://github.com/Acode-Foundation/Acode",
+  "author": "KuuhakuID",
+  "repository": "https://github.com/KuuhakuID/agent-pungoe",
   "type": "module",
   "main": "dist/main.js",
   "scripts": {
