@@ -1,3 +1,10 @@
+# 2.1.1
+
+Live-device rotation hardening caught on `vivo V2158` Android 14.
+
+- **OpenCode Bridge `v1.2.1` (Fast Fallback Probe Timeout)**: Adds a bounded `15s` probe timeout (`OPENCODE_ROTATE_PROBE_MS`) when auto-rotating across fallback models so hung/stalled free models (e.g. `flint-v1.1-free`) are cooled down for `120s` and skipped automatically instead of stalling rotation before healthy models like `iceman-free` can reply.
+- **Setup Wizard command layout**: Gives copyable command rows clean flex spacing on narrow mobile screens.
+
 # 2.1.0
 
 Major reliability, performance, and flagship upgrade — smart OpenCode 429 auto-rotation, verified live Web Search on non-root Android 14, 10/10 self-healing skills, ~450 KB slimmer `main.js`, Live Dual-Model A/B Compare, and 1-Tap Setup Wizard.

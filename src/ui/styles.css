@@ -5477,6 +5477,12 @@ label.project-select:hover {
   border-color: rgba(199, 121, 18, 0.55);
   color: #f9c97c;
 }
+.acode-agent-root .setup-wizard-command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
 .acode-agent-root .setup-wizard-cmd {
   margin: 0;
   padding: 7px 9px;

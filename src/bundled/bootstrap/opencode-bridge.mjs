@@ -36,7 +36,7 @@ import { promisify } from "node:util";
 process.env.OPENCODE_CLIENT ||= "desktop";
 
 const execFileAsync = promisify(execFile);
-const BRIDGE_VERSION = "1.2.0";
+const BRIDGE_VERSION = "1.2.1";
 const BRIDGE_TOKEN = (process.env.OPENCODE_BRIDGE_TOKEN || "").trim();
 const OPENCODE_ENV = { ...process.env, OPENCODE_CLIENT: "desktop" };
 delete OPENCODE_ENV.OPENCODE_BRIDGE_TOKEN;
@@ -358,6 +358,11 @@ function quota(error) {
 }
 
 const FREE_LIMIT_DEFAULT_COOLDOWN_MS = 60_000;
+const FALLBACK_STALL_COOLDOWN_MS = 120_000;
+const ROTATE_PROBE_TIMEOUT_MS = Math.max(
+  5_000,
+  Math.min(RUN_TIMEOUT, Number(process.env.OPENCODE_ROTATE_PROBE_MS) || 15_000),
+);
 const modelCooldowns = new Map();
 const nonReplayableErrors = new WeakSet();
 let lastWorkingModel;
@@ -1452,10 +1457,24 @@ const server = createServer(async (req, res) => {
           bridgeOpts.effectiveCwd,
           bridgeOpts.clientSession,
         );
+        const isFallback = candidate !== model && !bridgeOpts.noRotate;
+        const probeCtrl = isFallback ? new AbortController() : undefined;
+        let probeTimedOut = false;
+        let probeTimer;
+        const onParentAbort = () => probeCtrl?.abort(signal.reason);
+        if (probeCtrl) {
+          signal.addEventListener("abort", onParentAbort, { once: true });
+          probeTimer = setTimeout(() => {
+            if (!emitted && !chunk && !res.headersSent) {
+              probeTimedOut = true;
+              probeCtrl.abort(new DOMException("Fallback model timed out", "TimeoutError"));
+            }
+          }, ROTATE_PROBE_TIMEOUT_MS);
+        }
         try {
           const text = await runOpenCode(candidate, prompt, session, {
             ...bridgeOpts,
-            signal,
+            signal: probeCtrl?.signal ?? signal,
             onStart: payload.stream
               ? () => {
                   if (chunk || closed()) return;
@@ -1468,6 +1487,7 @@ const server = createServer(async (req, res) => {
             onDelta: payload.stream
               ? (content) => {
                   emitted = true;
+                  clearTimeout(probeTimer);
                   if (!closed()) res.write(chunk({ content }));
                 }
               : undefined,
@@ -1483,10 +1503,17 @@ const server = createServer(async (req, res) => {
           const nonReplayable = Boolean(
             cause && typeof cause === "object" && nonReplayableErrors.has(cause),
           );
+          if (probeTimedOut && !nonReplayable && !emitted && !chunk && !res.headersSent) {
+            modelCooldowns.set(candidate, Date.now() + FALLBACK_STALL_COOLDOWN_MS);
+            continue;
+          }
           if (!quota(cause) || nonReplayable || emitted || chunk || res.headersSent) throw cause;
           coolModel(candidate, cause);
           if (bridgeOpts.noRotate) throw cause;
           lastQuotaError ??= cause;
+        } finally {
+          clearTimeout(probeTimer);
+          signal.removeEventListener("abort", onParentAbort);
         }
       }
       throw freeLimitError(ordered, lastQuotaError);
