@@ -1109,10 +1109,14 @@ export class AgentSession {
           maxTurns: () => sovereignSettings().value.subagentMaxTurns,
           allowNested: () => sovereignSettings().value.godMode,
           maxDepth: () => sovereignSettings().value.subagentMaxDepth,
-          // Sovereign role routing: explore children run the worker model, general the coder
-          // model, when configured — resolved inside the pinned profile (see omniModelRouter).
+          // Resolve the scoped role's model inside the pinned profile (see omniModelRouter).
           roleModelFor: (profile) => {
-            const role = profile === "explore" ? "worker" : "coder";
+            const role =
+              profile === "architect"
+                ? "architect"
+                : profile === "general" || profile === "coder" || profile === "tester"
+                  ? "coder"
+                  : "worker";
             const settings = sovereignSettings().value;
             if (!settings.roleModels[role]) return undefined;
             const resolved = resolveRole(role, {

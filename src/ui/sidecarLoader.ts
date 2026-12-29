@@ -2,6 +2,7 @@ import type { AgentController } from "../app/agentController";
 import type { getBootSnapshot } from "../core/bootMetrics";
 import type { SovereignSettingsStore } from "../core/sovereignSettings";
 import { loadRuntimeScript } from "../platform/pluginAssets";
+import type { ConflictResolverProps } from "./ConflictResolver";
 
 export type Panel = "doctor" | "artifacts" | "checkpoints" | "opencode" | "settings";
 
@@ -20,12 +21,24 @@ export type SidecarRuntime = {
   ): () => void;
 };
 
+export type SovereignPanelsRuntime = SidecarRuntime & {
+  mountConflictResolver(container: HTMLElement, input: ConflictResolverProps): () => void;
+};
+
 declare global {
   interface Window {
-    acodeAiSovereignPanelsRuntime?: SidecarRuntime;
+    acodeAiSovereignPanelsRuntime?: SovereignPanelsRuntime;
     acodeAiOpenCodePanelRuntime?: SidecarRuntime;
     acodeAiSettingsSheetRuntime?: SidecarRuntime;
   }
+}
+
+export function loadSovereignPanelsRuntime(): Promise<SovereignPanelsRuntime> {
+  return loadRuntimeScript(
+    "sovereign-panels.js",
+    "Sovereign panels",
+    () => window.acodeAiSovereignPanelsRuntime,
+  );
 }
 
 export function loadSidecarRuntime(panel: Panel): Promise<SidecarRuntime> {
@@ -43,10 +56,6 @@ export function loadSidecarRuntime(panel: Panel): Promise<SidecarRuntime> {
         () => window.acodeAiSettingsSheetRuntime,
       );
     default:
-      return loadRuntimeScript(
-        "sovereign-panels.js",
-        "Sovereign panels",
-        () => window.acodeAiSovereignPanelsRuntime,
-      );
+      return loadSovereignPanelsRuntime();
   }
 }

@@ -1,9 +1,10 @@
 import { h, render } from "preact";
 import { setSovereignSettingsStore } from "../../core/sovereignSettings";
+import { ConflictResolver } from "../ConflictResolver";
 import { ArtifactDrawer, CheckpointTimeline, DeviceDoctorSheet } from "../SovereignPanels";
-import type { SidecarRuntime } from "../sidecarLoader";
+import type { SovereignPanelsRuntime } from "../sidecarLoader";
 
-const runtime: SidecarRuntime = {
+const runtime: SovereignPanelsRuntime = {
   mount(
     container,
     { panel, controller, onClose, onToast, onInsertPrompt, settings, getBootSnapshot },
@@ -19,6 +20,11 @@ const runtime: SidecarRuntime = {
     render(view, container);
     return () => render(null, container);
   },
+  mountConflictResolver(container, input) {
+    render(h(ConflictResolver, input), container);
+    return () => render(null, container);
+  },
 };
 
 window.acodeAiSovereignPanelsRuntime = runtime;
+export { ConflictResolver };

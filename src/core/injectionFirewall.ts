@@ -1,3 +1,5 @@
+import { redactSecrets } from "../platform/secretRedaction";
+
 export interface InjectionSignal {
   kind: "instruction-override" | "prompt-override" | "hidden-html" | "invisible-unicode";
 }
@@ -57,4 +59,86 @@ function hasHiddenHtml(text: string): boolean {
     if (style && HIDDEN_STYLE.test(style[1] ?? style[2] ?? style[3])) return true;
   }
   return false;
+}
+
+export type ExternalSourceKind = "web" | "readme" | "issue" | "pr" | "mcp";
+
+export function wrapExternalSource(
+  kind: ExternalSourceKind,
+  source: string,
+  content: string,
+): string {
+  const label = redactSecrets(source.replace(/(https?:\/\/)[^/\s]*@/gi, "$1").split(/[?#]/, 1)[0]);
+  const safeKind = /^(?:web|readme|issue|pr|mcp)$/.test(kind) ? kind : "unknown";
+  return wrapUntrustedContent(label, content).replace(
+    /^<untrusted_data /,
+    `<untrusted_data kind="${safeKind}" `,
+  );
+}
+
+const HTML_TOKEN = /<!--[\s\S]*?(?:-->|$)|<\/?[a-z][\w:-]*(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
+const VOID_TAG = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
+
+/** Advisory cleanup for external text. The result still belongs in an untrusted envelope. */
+export function stripHiddenPromptDirectives(content: string): {
+  content: string;
+  signals: InjectionSignal[];
+  removed: number;
+} {
+  const signals = detectInjectionSignals(content);
+  const cleaned = content.replace(new RegExp(INVISIBLE_UNICODE.source, "g"), "");
+  const parts: string[] = [];
+  let cursor = 0;
+  let removed = 0;
+  let hidden: { name: string; depth: number } | undefined;
+  for (const token of cleaned.matchAll(HTML_TOKEN)) {
+    const [tag] = token;
+    const start = token.index!;
+    const end = start + tag.length;
+    if (tag.startsWith("<!--")) {
+      if (!hidden && (INSTRUCTION_OVERRIDE.test(tag) || PROMPT_OVERRIDE.test(tag))) {
+        parts.push(cleaned.slice(cursor, start));
+        cursor = end;
+        removed++;
+      }
+      continue;
+    }
+    const name = /^<\/?([\w:-]+)/.exec(tag)![1].toLowerCase();
+    const closing = tag.startsWith("</");
+    const standalone = VOID_TAG.test(name) || tag.endsWith("/>");
+    if (hidden) {
+      if (name === hidden.name && closing && --hidden.depth === 0) {
+        cursor = end;
+        hidden = undefined;
+      } else if (name === hidden.name && !closing && !standalone) {
+        hidden.depth++;
+      }
+      continue;
+    }
+    // Read actual attribute tokens. A quoted attribute value can itself contain ' hidden'.
+    const attrs = tag.slice(name.length + 1);
+    const attributes = /\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+    const concealed =
+      !closing &&
+      [...attrs.matchAll(attributes)].some(([, attr, double, single, unquoted]) => {
+        const value = double ?? single ?? unquoted ?? "";
+        switch (attr.toLowerCase()) {
+          case "hidden":
+            return true;
+          case "style":
+            return HIDDEN_STYLE.test(value);
+          default:
+            return false;
+        }
+      });
+    if (!concealed) continue;
+    parts.push(cleaned.slice(cursor, start));
+    cursor = end;
+    removed++;
+    if (!standalone) hidden = { name, depth: 1 };
+  }
+  if (!hidden) parts.push(cleaned.slice(cursor));
+  if (removed && !signals.some(({ kind }) => kind === "hidden-html"))
+    signals.push({ kind: "hidden-html" });
+  return { content: parts.join(""), signals, removed };
 }

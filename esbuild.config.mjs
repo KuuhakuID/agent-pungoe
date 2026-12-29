@@ -277,13 +277,18 @@ const buildConfig = {
     }
     for (const file of Object.keys(output.inputs)) {
       if (
-        /^src\/ui\/(SovereignPanels|OpenCodePanel|SovereignSettingsSheet|ShadowGitTimeline|SkillBrowser|PromptPackPicker|MemoryEditor)\.tsx$/.test(
+        /^src\/ui\/(SovereignPanels|OpenCodePanel|SovereignSettingsSheet|ShadowGitTimeline|SkillBrowser|PromptPackPicker|MemoryEditor|ConflictResolver)\.tsx$/.test(
           file,
         )
       ) {
         throw new Error(`Lazy panel included in main.js: ${file}`);
       }
     }
+    if (
+      !result.metafile.outputs["dist/sovereign-panels.js"]?.inputs["src/ui/ConflictResolver.tsx"]
+        ?.bytesInOutput
+    )
+      throw new Error("ConflictResolver is missing from sovereign-panels.js");
     const topInputs = Object.entries(output.inputs)
       .sort(([, a], [, b]) => b.bytesInOutput - a.bytesInOutput)
       .slice(0, 20)

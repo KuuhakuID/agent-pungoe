@@ -10,6 +10,7 @@ import {
   type ToolExecutionApi,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
+import { SUBAGENT_ROLES } from "./subagentRoles";
 
 export const SUBAGENT_TOOL_NAME = "subagent";
 
@@ -88,26 +89,28 @@ const READ_ONLY_TOOLS = new Set([
   "acode_commands",
 ]);
 
-type Profile = { tools: (name: string) => boolean; instructions: string };
+type Profile = { allowsTool: (name: string) => boolean; instructions: string; stepBudget?: number };
 
 const PROFILES = {
   explore: {
-    tools: (name) => READ_ONLY_TOOLS.has(name),
+    allowsTool: (name) => READ_ONLY_TOOLS.has(name),
     instructions:
       "You are a read-only subagent exploring for another agent. Find what the task asks for with targeted searches " +
       "and reads, then reply with a compact report: exact workspace paths and line numbers, the relevant code, and " +
       "what you could not confirm. You cannot change files.",
   },
   general: {
-    tools: (name) => !PARENT_ONLY_TOOLS.has(name),
+    allowsTool: (name) => !PARENT_ONLY_TOOLS.has(name),
     instructions:
       "You are a subagent doing one self-contained task for another agent. Stay inside the task, make the smallest " +
       "correct change, and reply with a compact report: what you did, files changed, how you checked it, and anything " +
       "left open. Ask nothing; if a decision is missing, stop and say so in the report.",
   },
+  ...SUBAGENT_ROLES,
 } satisfies Record<string, Profile>;
 
 export type SubagentProfile = keyof typeof PROFILES;
+const PROFILE_NAMES = Object.keys(PROFILES) as SubagentProfile[];
 
 /** What the running call reports so the UI can follow the child. */
 export type SubagentDetails = {
@@ -137,12 +140,13 @@ export function createSubagentTool(
       "find every caller; use agent=general for a separable change. Write a complete task: the child sees none of " +
       "this conversation. Several subagent calls in one turn run in parallel. Subagents cannot ask the user or keep " +
       "the task list; their edits still need the user's approval. " +
-      "In Sovereign God Mode a subagent may itself delegate (depth-limited); otherwise subagents cannot start subagents.",
+      "Scoped roles have fixed tool allowlists and turn budgets. In Sovereign God Mode legacy profiles may delegate, depth permitting.",
     parameters: obj({
       task: str({ description: "Complete instructions; the subagent sees nothing else" }),
       agent: opt(
-        oneOf(["explore", "general"], {
-          description: "explore: read-only research (default). general: may edit and run commands.",
+        oneOf(PROFILE_NAMES, {
+          description:
+            "Choose explore (default), general, architect, coder, reviewer, tester, or device_ops.",
         }),
       ),
     }),
@@ -176,12 +180,19 @@ export function createSubagentTool(
         // The child starts as a copy of this conversation's agent: model, thinking level, extensions.
         // Sovereign nested delegation: keep the subagent tool only when God Mode allows and depth remains.
         const childTools = tools().filter((tool) => {
-          if (tool.name === SUBAGENT_TOOL_NAME) return nestedAllowed();
-          return profile.tools(tool.name);
+          if (tool.name === SUBAGENT_TOOL_NAME)
+            return profile.stepBudget === undefined && nestedAllowed();
+          return profile.allowsTool(tool.name);
         });
+        const globalBudget = options.maxTurns?.() ?? 0;
+        const roleBudget = profile.stepBudget;
         await configure(tx, created.id, {
           tools: childTools,
           instructions: profile.instructions,
+          maxTurns:
+            roleBudget === undefined || globalBudget <= 0
+              ? roleBudget
+              : Math.min(roleBudget, globalBudget),
         });
         // Sovereign role routing: point the child at its role model (model config only;
         // tools/instructions above stay authoritative). Best-effort — inheritance is fine.
