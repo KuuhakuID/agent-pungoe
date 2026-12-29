@@ -141,6 +141,13 @@ export class MutationGate {
       ].filter((value) => value !== undefined);
       return truncate(`ADB (${target}) · ${args.action} ${details.join(" ")}`.trim(), 2_800);
     }
+    if (toolName === "device_app" || toolName === "android_settings") {
+      const risk = classifyMutationRisk(toolName, args);
+      const details = [args.action, args.packageName ?? args.preset, args.value]
+        .filter((value) => typeof value === "string")
+        .join(" ");
+      return truncate([risk.label, details, risk.rollbackHint].filter(Boolean).join("\n"), 2_800);
+    }
     if (categoryOf(toolName) === "acode")
       return truncate(acodeActionPreview(toolName, args), 2_800);
     if (typeof args.image === "string")
@@ -213,6 +220,137 @@ const EDIT_TOOLS = new Set([
   "create_directory",
 ]);
 
+export type MutationRisk = {
+  tier: "read" | "workspace" | "device" | "destructive";
+  label: string;
+  rollbackHint?: string;
+};
+
+const READ_TOOLS = new Set([
+  "read",
+  "list_dir",
+  "glob",
+  "grep",
+  "tool_search",
+  "web_search",
+  "web_fetch",
+  "acode_guide",
+  "acode_settings",
+  "acode_commands",
+  "syntax_check",
+  "symbol_outline",
+  "logcat_analyzer",
+  "dumpsys",
+  "leak_guard",
+]);
+
+/** Classify known actions without invoking a tool or consulting approval state. */
+export function classifyMutationRisk(
+  toolName: string,
+  args?: Record<string, unknown>,
+): MutationRisk {
+  const action = args?.action;
+  if (READ_TOOLS.has(toolName)) return { tier: "read", label: "Read or analyze information" };
+  if (EDIT_TOOLS.has(toolName)) {
+    return {
+      tier: "workspace",
+      label: "Change workspace files",
+      rollbackHint: "Restore the previous workspace state.",
+    };
+  }
+  switch (toolName) {
+    case "delete_path":
+      return {
+        tier: "destructive",
+        label: "Delete workspace files",
+        rollbackHint: "Restore from a backup or version control if available.",
+      };
+    case "device_app":
+      switch (action) {
+        case "list":
+        case "info":
+        case "permissions":
+        case "history":
+          return { tier: "read", label: "Inspect Android apps" };
+        case "disable":
+        case "enable":
+        case "restore":
+          return {
+            tier: "device",
+            label: "Change Android app state",
+            rollbackHint: "Use the recorded prior package state.",
+          };
+        case "force_stop":
+        case "clear_cache":
+          return { tier: "device", label: "Stop an Android app or clear its cache" };
+        case "uninstall":
+          return {
+            tier: "destructive",
+            label: "Uninstall an Android app for user 0",
+            rollbackHint: "Reinstall the package if it remains available. App data may be lost.",
+          };
+      }
+      break;
+    case "android_settings":
+    case "device_settings":
+      if (action === "list" || action === "get")
+        return { tier: "read", label: "Inspect Android settings" };
+      if (action === undefined || action === "set" || action === "restore") {
+        return {
+          tier: "device",
+          label: "Change an Android setting",
+          rollbackHint: "Restore the previous setting value.",
+        };
+      }
+      break;
+    case "device_adb":
+      if (
+        action === "status" ||
+        action === "battery" ||
+        action === "logcat" ||
+        action === "logcat_analyze" ||
+        action === "dumpsys_summary"
+      ) {
+        return { tier: "read", label: "Inspect the Android device" };
+      }
+      if (
+        action === "auto_connect" ||
+        action === "reconnect" ||
+        action === "connect" ||
+        action === "pair"
+      ) {
+        return { tier: "device", label: "Change an Android debugging connection" };
+      }
+      if (action === "tap" || action === "swipe" || action === "intent") {
+        return { tier: "device", label: "Interact with the Android device" };
+      }
+      if (action === "shell")
+        return { tier: "destructive", label: "Run an unrestricted Android shell command" };
+      break;
+    case ACODE_SETTINGS_TOOL:
+      return {
+        tier: "workspace",
+        label: "Change Acode settings",
+        rollbackHint: "Restore the previous Acode settings.",
+      };
+    case ACODE_UI_TOOL:
+      if (action === "snapshot") return { tier: "read", label: "Inspect the Acode interface" };
+      if (action === "back") return { tier: "workspace", label: "Navigate the Acode interface" };
+      return { tier: "destructive", label: "Interact with an unverified Acode control" };
+    case "acode_plugins":
+      if (action === "installed" || action === "search" || action === "info") {
+        return { tier: "read", label: "Inspect Acode plugins" };
+      }
+      if (action === "install") return { tier: "device", label: "Install an Acode plugin" };
+      break;
+    case "bash":
+      return { tier: "destructive", label: "Run an unrestricted terminal command" };
+    case ACODE_RUN_COMMAND_TOOL:
+      return { tier: "destructive", label: "Run an unrestricted Acode command" };
+  }
+  return { tier: "destructive", label: "Unclassified action with unknown effects" };
+}
+
 const NOUNS: Record<Category, string> = {
   edit: "workspace edit",
   delete: "delete",
@@ -224,9 +362,18 @@ const NOUNS: Record<Category, string> = {
 /** Edits pass in Allow edits mode; deletes, shell commands and Acode changes still ask. */
 function categoryOf(toolName: string, action?: unknown): Category | undefined {
   if (toolName === "device_adb")
-    return ["status", "auto_connect", "logcat", "battery"].includes(String(action))
+    return [
+      "status",
+      "auto_connect",
+      "logcat",
+      "battery",
+      "logcat_analyze",
+      "dumpsys_summary",
+    ].includes(String(action))
       ? undefined
       : "shell";
+  if (toolName === "device_app" || toolName === "android_settings")
+    return classifyMutationRisk(toolName, { action }).tier === "read" ? undefined : "shell";
   if (toolName === "bash") return "shell";
   if (toolName === ACODE_SETTINGS_TOOL || toolName === ACODE_RUN_COMMAND_TOOL) return "acode";
   if (toolName === "delete_path") return "delete";
@@ -237,6 +384,10 @@ function approvalTitle(toolName: string, path: string): string {
   switch (toolName) {
     case "device_adb":
       return "Run ADB device command";
+    case "device_app":
+      return "Change Android app state";
+    case "android_settings":
+      return "Change Android settings";
     case "bash":
       return "Run terminal command";
     case ACODE_SETTINGS_TOOL:

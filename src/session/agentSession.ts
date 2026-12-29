@@ -101,7 +101,7 @@ import {
 import { parseTaskStore, TaskList } from "../tasks/taskList";
 import type { Task, TaskStatus } from "../tasks/types";
 import { createAcodeTools } from "../tools/acodeTools";
-import { createWorkspaceTools, withReadableErrors } from "../tools/createTools";
+import { createAndroidTools, createWorkspaceTools, withReadableErrors } from "../tools/createTools";
 import { formatSize } from "../tools/truncate";
 import { editPairs } from "../tools/textEdits";
 import { createWebSearchContext } from "../tools/web/context";
@@ -169,11 +169,7 @@ import {
 } from "../opencode/bridgeSource";
 import { OPENCODE_ZEN_PROVIDER_ID, zenRateLimitGuidance } from "../opencode/zen";
 import { showToast } from "../platform/toast";
-import {
-  checkDeviceAdb,
-  createDeviceBridgeTools,
-  createWirelessAdbTools,
-} from "../tools/deviceAgentBridge";
+import { checkDeviceAdb, createDeviceBridgeTools } from "../tools/deviceAgentBridge";
 import { createSessionTools } from "./sessionTools";
 import { loadWorkspaceResources } from "./workspaceResources";
 
@@ -973,7 +969,7 @@ export class AgentSession {
           shellRoot: (this.#env.shell as { root?: string } | undefined)?.root,
         }),
         // Wireless ADB: optional/experimental, isolated (checks for adb at runtime).
-        ...createWirelessAdbTools({
+        ...createAndroidTools({
           hasShell: Boolean(this.#env.shell),
           shellExec: (command, signal, timeoutSec = 30) =>
             this.#openCodeShell(command, signal, timeoutSec),

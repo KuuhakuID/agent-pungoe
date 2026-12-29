@@ -20,6 +20,11 @@ import { indexOmissions, NotDirectoryError } from "../workspace/acodeWorkspace";
 import type { AcodeWorkspace, FileEntry, WalkResult } from "../workspace/acodeWorkspace";
 import { isImagePath } from "../workspace/fileMentions";
 import { workspaceRelativeFromIndex } from "../workspace/pathSandbox";
+import {
+  createAndroidManagementTools,
+  createWirelessAdbTools,
+  type DeviceBridgeDeps,
+} from "./deviceAgentBridge";
 import { describeError, fileOperationError, isAbortError } from "./errors";
 import { createFileOperationTools } from "./fileOperations";
 import { globMatcher } from "./glob";
@@ -31,6 +36,10 @@ import type { WorkspaceExecutionEnv } from "./workspaceEnv";
 
 /** Applied when the model gives `bash` no timeout. */
 export const DEFAULT_BASH_TIMEOUT_SECONDS = 120;
+
+export function createAndroidTools(deps: DeviceBridgeDeps): ToolRegistration[] {
+  return [...createWirelessAdbTools(deps), ...createAndroidManagementTools(deps)];
+}
 
 type ToolParameters<T> = T extends ToolRegistration<infer P, infer _D, infer _C> ? P : never;
 

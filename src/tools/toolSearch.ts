@@ -29,6 +29,8 @@ export const DEFERRED_BUILTIN_TOOLS: ReadonlySet<string> = new Set([
   "device_daemon",
   "device_webhook",
   "device_adb",
+  "device_app",
+  "android_settings",
   "memory_add",
   "memory_replace",
   "memory_remove",

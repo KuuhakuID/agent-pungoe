@@ -274,6 +274,20 @@ export function presentTool(
             .join(" "),
         ),
       };
+    case "device_app":
+    case "android_settings":
+      return {
+        kind: "terminal",
+        label: name === "device_app" ? "Managed Android apps" : "Used Android settings",
+        detail: inlinePreview(
+          [
+            firstString(args, ["action"])?.replace(/_/g, " "),
+            firstString(args, ["packageName", "preset"]),
+          ]
+            .filter(Boolean)
+            .join(" "),
+        ),
+      };
     case "device_daemon":
       return {
         kind: "terminal",

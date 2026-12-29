@@ -1,3 +1,12 @@
+# 1.2.0
+
+- Manage Android apps with `device_app`. Inspect packages and permissions, change app state, and get rollback commands where the previous state can be restored.
+- Group repeated crashes and ANRs with `device_adb logcat_analyze`. Read structured battery, memory, and foreground activity data with `device_adb dumpsys_summary`.
+- Read and update allowlisted `android_settings` presets with restore commands. See both Android management tools in WorkLog.
+- Mark fetched page bodies and excerpts as untrusted data with prompt-injection boundary helpers.
+- Add reusable modules for preflight syntax checks, diff leak detection, provider failover cooldowns, context fitting, structural symbol outlines, and a lessons ledger.
+- Add MutationGate risk tiers for read, workspace, device, and destructive actions. Android app and settings changes follow the current approval mode.
+
 # 1.1.0
 
 - Redact credentials in outbound messages while preserving media and provider signatures.

@@ -1,5 +1,6 @@
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vitest";
+import plugin from "../plugin.json";
 import { buildDiagnosticsReport } from "../src/core/diagnosticsReport";
 import { probeZenHealth, zenHealthLabel, zenRateLimitGuidance } from "../src/opencode/zen";
 import {
@@ -185,7 +186,7 @@ it("exports diagnostics with allowlisted settings and redacted status text", () 
   });
   for (const text of [
     "Agent Pungoe",
-    "1.1.0",
+    plugin.version,
     "2026-12-29",
     "workspace: 12.5 ms",
     "opencode-zen",

@@ -1,3 +1,4 @@
+import { wrapUntrustedContent } from "../../core/injectionFirewall";
 import { hostnameOf } from "./request";
 import type { ExtractedContent, SearchResponse, SearchResult } from "./types";
 
@@ -27,7 +28,7 @@ export function formatSearchResponse(response: SearchResponse, query: string): s
       if (!page.content || page.error) continue;
       lines.push(`### ${page.title || hostnameOf(page.url)}`);
       lines.push(page.url);
-      lines.push(page.content.slice(0, 4_000));
+      lines.push(wrapUntrustedContent(page.url, page.content.slice(0, 4_000)));
       lines.push("");
     }
   }
@@ -39,7 +40,9 @@ export function formatFetchResponse(pages: ExtractedContent[]): string {
     .map((page) => {
       if (page.error && !page.content) return `${page.url}\nError: ${page.error}`;
       const header = [page.title, page.url].filter(Boolean).join("\n");
-      const body = page.content || page.error || "Empty page.";
+      const body = page.content
+        ? wrapUntrustedContent(page.url, page.content)
+        : page.error || "Empty page.";
       return `${header}\n\n${body}`;
     })
     .join("\n\n---\n\n");

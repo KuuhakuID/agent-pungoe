@@ -20,6 +20,10 @@ import { num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { ALPINE_MCP_DAEMON_PATH, ensureAlpineMcpDaemon } from "../bundled/FirstBootBootstrapper";
 import { nativeFetch } from "../platform/nativeHttp";
+import { buildSettingCommand, SAFE_SETTINGS_PRESETS } from "./androidSettings";
+import { buildDeviceAppCommand, isValidPackageName, rollbackCommandFor } from "./deviceApp";
+import { parseDumpsysBattery, parseDumpsysMeminfo, parseDumpsysTopActivity } from "./dumpsysParser";
+import { analyzeLogcatCrashes, formatCrashSummary } from "./logcatAnalyzer";
 import { lintShellCommand } from "./shellDialect";
 
 export type DeviceBridgeDeps = {
@@ -173,6 +177,11 @@ const ADB_OFFLINE =
   "ADB shell unavailable. After reboot, turn on Wi-Fi, enable Wireless Debugging (pair if needed) " +
   "or Shizuku Start-on-boot, then retry device_adb reconnect. You can also run adb tcpip 5555 over USB.";
 const ADB_MISSING = "adb is not installed in Alpine. Install with: apk add android-tools.";
+const DUMPSYS_TARGETS = {
+  battery: { command: "battery", parse: parseDumpsysBattery },
+  meminfo: { command: "meminfo", parse: parseDumpsysMeminfo },
+  top_activity: { command: "activity activities", parse: parseDumpsysTopActivity },
+};
 const SHELL_UID = /(?:^|\n)uid=2000\(shell\)(?=\s|$)/;
 const TLS_SERIAL = /^[a-zA-Z0-9_.-]+\._adb-tls-connect\._tcp\.?$/;
 const MDNS_SERVICES = "adb mdns services 2>/dev/null";
@@ -395,6 +404,16 @@ async function adbBattery(run: AdbRun, serial: string): Promise<string> {
   return `Battery / thermal:\n${out.trim() || "No readings returned."}`;
 }
 
+async function runAdbChecked(run: AdbRun, command: string): Promise<string> {
+  const raw = await run(`${command} 2>&1; rc=$?; printf '\\n__RC__:%s' "$rc"`, 20);
+  const status = /\r?\n__RC__:(\d+)\s*$/.exec(raw);
+  if (!status) throw new Error("ADB command exit status unavailable.");
+  const output = raw.slice(0, status.index).trim();
+  if (status[1] !== "0")
+    throw new Error(`ADB command failed (exit ${status[1]}). ${output.slice(0, 500)}`.trim());
+  return output;
+}
+
 /** Read status and battery from an already online device. */
 export async function checkDeviceAdb(run?: AdbRun): Promise<string> {
   if (!run) return unavailable("Device Doctor ADB checks");
@@ -414,7 +433,7 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
   const adb = defineTool({
     name: "device_adb",
     description:
-      "Non-root Android ADB: auto_connect, reconnect (may enable TCP 5555), shell, pair/connect, tap/swipe, intent, logcat, battery.",
+      "Non-root Android ADB: auto_connect, reconnect (may enable TCP 5555), shell, pair/connect, tap/swipe, intent, logcat, battery, logcat_analyze, dumpsys_summary.",
     parameters: obj({
       action: oneOf([
         "status",
@@ -428,6 +447,8 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
         "intent",
         "logcat",
         "battery",
+        "logcat_analyze",
+        "dumpsys_summary",
       ]),
       command: opt(
         str({
@@ -450,6 +471,7 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
       ),
       intentData: opt(str({ description: "Intent data URI" })),
       lines: opt(num({ description: "Lines of logcat, default 100" })),
+      target: opt(oneOf(["battery", "meminfo", "top_activity"])),
     }),
     executionMode: "sequential",
     execute: async (args, _api, context) => {
@@ -591,6 +613,20 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
           );
           return textResult(`battery/thermal:\n${out ?? ""}`);
         }
+        case "logcat_analyze": {
+          const raw = await runAdbChecked(run, `${adb} logcat -d -t 400`);
+          return textResult(formatCrashSummary(analyzeLogcatCrashes(raw)));
+        }
+        case "dumpsys_summary": {
+          if (!args.target) throw new Error("dumpsys_summary needs a target.");
+          const { command, parse } = DUMPSYS_TARGETS[args.target];
+          const summary = parse(await runAdbChecked(run, `${adb} shell dumpsys ${command}`));
+          return textResult(
+            summary && Object.keys(summary).length
+              ? JSON.stringify(summary, null, 2)
+              : `No ${args.target.replace(/_/g, " ")} data found.`,
+          );
+        }
         default:
           throw new Error("Unknown adb action.");
       }
@@ -598,6 +634,119 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
   });
 
   return [adb];
+}
+
+export function createAndroidManagementTools(deps: DeviceBridgeDeps): ToolRegistration[] {
+  async function withDevice(
+    toolName: string,
+    signal: AbortSignal | undefined,
+    execute: (shell: (command: string) => Promise<string>) => Promise<string>,
+  ) {
+    if (!deps.hasShell || !deps.shellExec) return textResult(unavailable(toolName));
+    const exec = deps.shellExec;
+    const run: AdbRun = (command, seconds) => {
+      if (signal?.aborted) throw signal.reason;
+      return exec(command, signal, seconds);
+    };
+    if ((await run("command -v adb >/dev/null 2>&1 && echo yes || echo no", 5)).trim() !== "yes")
+      return textResult(ADB_MISSING);
+    const device = await resolveAdbTarget(run, toolName, undefined, signal);
+    if ("error" in device) return textResult(device.error);
+    const adb = adbCommand(device.serial);
+    const shell = (command: string) => runAdbChecked(run, `${adb} shell ${shellQuote(command)}`);
+    return textResult(await execute(shell));
+  }
+
+  const app = defineTool({
+    name: "device_app",
+    description:
+      "List or inspect Android apps, clear cache, force stop, enable, disable, uninstall for user 0, or restore an existing package. Returns an Android shell rollback command when available.",
+    parameters: obj({
+      action: oneOf([
+        "list",
+        "info",
+        "permissions",
+        "clear_cache",
+        "force_stop",
+        "enable",
+        "disable",
+        "uninstall",
+        "restore",
+      ]),
+      packageName: opt(str({ description: "Android package name. Optional filter for list." })),
+    }),
+    executionMode: "sequential",
+    execute: async ({ action, packageName }, _api, context) => {
+      if (packageName !== undefined && !isValidPackageName(packageName))
+        throw new Error("A valid Android package name is required.");
+      const command = buildDeviceAppCommand(action, packageName);
+      return withDevice("device_app", context.abortSignal, async (shell) => {
+        const readOnly = action === "list" || action === "info" || action === "permissions";
+        let rollback: string | undefined;
+        if (
+          packageName &&
+          (action === "enable" ||
+            action === "disable" ||
+            action === "uninstall" ||
+            action === "restore")
+        ) {
+          const filter = action === "enable" ? " -d" : action === "disable" ? " -e" : "";
+          const packages = await shell(`pm list packages --user 0${filter} ${packageName}`);
+          const listed = packages.split(/\r?\n/).includes(`package:${packageName}`);
+          rollback = rollbackCommandFor({
+            packageName,
+            action,
+            timestamp: Date.now(),
+            wasEnabled: action === "enable" ? !listed : action === "disable" ? listed : undefined,
+            wasInstalled: listed,
+          });
+        }
+        const output = await shell(command);
+        if (!readOnly && /^(?:Error:|Failure\b|Failed\b)/im.test(output))
+          throw new Error(output.slice(0, 500));
+        const preview =
+          output.length > 16_000 ? `${output.slice(0, 16_000)}\n… truncated …` : output;
+        const empty = readOnly ? "No package information returned." : "App command completed.";
+        return [preview || empty, rollback && `Rollback (Android shell): ${rollback}`]
+          .filter(Boolean)
+          .join("\n");
+      });
+    },
+  });
+
+  const settings = defineTool({
+    name: "android_settings",
+    description:
+      "List, read, or update allowlisted Android settings. Updates return a restore command.",
+    parameters: obj({
+      action: oneOf(["list", "get", "set"]),
+      preset: opt(oneOf(SAFE_SETTINGS_PRESETS.map(({ id }) => id))),
+      value: opt(str({ description: "Allowlisted value for set. Use list to see valid values." })),
+    }),
+    executionMode: "sequential",
+    execute: async ({ action, preset, value }, _api, context) => {
+      if (action === "list") {
+        return textResult(
+          SAFE_SETTINGS_PRESETS.map(
+            ({ id, allowedValues, description }) =>
+              `${id} (${allowedValues.join(", ")}) · ${description}`,
+          ).join("\n"),
+        );
+      }
+      const setting = SAFE_SETTINGS_PRESETS.find(({ id }) => id === preset);
+      if (!setting) throw new Error("Choose an Android setting preset.");
+      if (action === "set" && value === undefined) throw new Error("set needs a value.");
+      return withDevice("android_settings", context.abortSignal, async (shell) => {
+        const current = await shell(`settings get ${setting.namespace} ${setting.key}`);
+        if (action === "get") return `${setting.id} = ${current}`;
+        const { command, restoreCommand } = buildSettingCommand(setting.id, value!, current);
+        await shell(command);
+        return `${setting.id} = ${value}\nRestore (Android shell): ${restoreCommand}`;
+      });
+    },
+  });
+
+  return [app, settings];
 }
 
 function textResult(text: string) {
