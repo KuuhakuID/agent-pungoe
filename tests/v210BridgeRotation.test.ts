@@ -8,8 +8,8 @@ const BRIDGE_PATH = "src/bundled/bootstrap/opencode-bridge.mjs";
 describe("v2.1.0 OpenCode Bridge v1.2.0 auto-rotation", () => {
   it("keeps OPENCODE_BRIDGE_VERSION in sync with opencode-bridge.mjs", () => {
     const source = readFileSync(BRIDGE_PATH, "utf8");
-    expect(OPENCODE_BRIDGE_VERSION).toBe("1.2.1");
-    expect(source).toContain('BRIDGE_VERSION = "1.2.1"');
+    expect(OPENCODE_BRIDGE_VERSION).toBe("1.2.2");
+    expect(source).toContain('BRIDGE_VERSION = "1.2.2"');
   });
 
   it("ships valid JavaScript syntax with rotation, opt-out, and cooldown headers", () => {

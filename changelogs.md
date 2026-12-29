@@ -1,3 +1,9 @@
+# 2.1.2
+
+Fixes empty fallback responses during OpenCode auto-rotation (live-verified on `vivo V2158` Android 14).
+
+- **OpenCode Bridge `v1.2.2`**: Treats stalled/timed-out or empty fallback responses during model rotation as unhealthy, cools them down for `120s`, and continues rotating until a healthy free model returns a real response (e.g., skipping `big-pickle` 429, `deepseek-v4.1-flash-free` 429, and stalled `flint-v1.1-free` directly to `iceman-free`).
+
 # 2.1.1
 
 Live-device rotation hardening caught on `vivo V2158` Android 14.

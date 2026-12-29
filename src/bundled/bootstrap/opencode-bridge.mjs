@@ -36,7 +36,7 @@ import { promisify } from "node:util";
 process.env.OPENCODE_CLIENT ||= "desktop";
 
 const execFileAsync = promisify(execFile);
-const BRIDGE_VERSION = "1.2.1";
+const BRIDGE_VERSION = "1.2.2";
 const BRIDGE_TOKEN = (process.env.OPENCODE_BRIDGE_TOKEN || "").trim();
 const OPENCODE_ENV = { ...process.env, OPENCODE_CLIENT: "desktop" };
 delete OPENCODE_ENV.OPENCODE_BRIDGE_TOKEN;
@@ -1493,6 +1493,16 @@ const server = createServer(async (req, res) => {
               : undefined,
           });
           if (closed()) return;
+          if (
+            isFallback &&
+            !emitted &&
+            !chunk &&
+            !res.headersSent &&
+            (probeTimedOut || !String(text ?? "").trim())
+          ) {
+            modelCooldowns.set(candidate, Date.now() + FALLBACK_STALL_COOLDOWN_MS);
+            continue;
+          }
           modelCooldowns.delete(candidate);
           lastWorkingModel = candidate;
           if (!chunk) return json(res, 200, completionResponse(candidate, text));
