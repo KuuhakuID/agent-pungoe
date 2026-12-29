@@ -19,12 +19,28 @@
 import { num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { ALPINE_MCP_DAEMON_PATH, ensureAlpineMcpDaemon } from "../bundled/FirstBootBootstrapper";
+import { evaluateThermalGuard } from "../core/thermalGuard";
 import { nativeFetch } from "../platform/nativeHttp";
 import { buildSettingCommand, SAFE_SETTINGS_PRESETS } from "./androidSettings";
 import { buildDeviceAppCommand, isValidPackageName, rollbackCommandFor } from "./deviceApp";
-import { parseDumpsysBattery, parseDumpsysMeminfo, parseDumpsysTopActivity } from "./dumpsysParser";
+import {
+  parseDumpsysBattery,
+  parseDumpsysMeminfo,
+  parseDumpsysThermalStatus,
+  parseDumpsysTopActivity,
+} from "./dumpsysParser";
 import { analyzeLogcatCrashes, formatCrashSummary } from "./logcatAnalyzer";
+import { shellQuote } from "./scopedStorageBridge";
 import { lintShellCommand } from "./shellDialect";
+import {
+  RISH,
+  RISH_ENV,
+  RISH_MISSING,
+  RISH_PROBE,
+  SHELL_UID,
+  parseShizukuProbe,
+  rishLaunchError,
+} from "./shizukuProbe";
 
 export type DeviceBridgeDeps = {
   hasShell: boolean;
@@ -36,10 +52,6 @@ export type DeviceBridgeDeps = {
 
 const DAEMON_DIR = "/root/.sovereign/daemons";
 const WEBHOOK_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'"'"'`)}'`;
-}
 
 function unavailable(action: string): string {
   return (
@@ -182,33 +194,36 @@ const DUMPSYS_TARGETS = {
   meminfo: { command: "meminfo", parse: parseDumpsysMeminfo },
   top_activity: { command: "activity activities", parse: parseDumpsysTopActivity },
 };
-const SHELL_UID = /(?:^|\n)uid=2000\(shell\)(?=\s|$)/;
 const TLS_SERIAL = /^[a-zA-Z0-9_.-]+\._adb-tls-connect\._tcp\.?$/;
 const MDNS_SERVICES = "adb mdns services 2>/dev/null";
-const RISH = '"$HOME/.sovereign/shizuku/rish"';
-const RISH_DEX = '"$HOME/.sovereign/shizuku/rish_shizuku.dex"';
-const RISH_ENV =
-  'RISH_APPLICATION_ID="${RISH_APPLICATION_ID:-com.foxdebug.acode}"\nexport RISH_APPLICATION_ID\n';
-const RISH_MISSING = "rish is missing";
-const RISH_PROBE_FAILED = "rish probe failed";
-const RISH_PROBE = `rish=${RISH}
-dex=${RISH_DEX}
-if [ ! -e "$rish" ] && [ ! -L "$rish" ]; then
-  echo '${RISH_MISSING}'
-elif [ -L "$rish" ] || [ ! -f "$rish" ] || [ ! -x "$rish" ]; then
-  echo 'rish must be an executable regular file, without a symlink'
-elif [ -L "$dex" ] || [ ! -f "$dex" ]; then
-  echo 'rish_shizuku.dex is missing or a symlink'
-elif [ ! -x /system/bin/app_process ]; then
-  echo 'rish needs /system/bin/app_process, unavailable in this PRoot'
-elif [ -w "$dex" ] && ! chmod 400 "$dex" 2>/dev/null; then
-  echo 'rish needs read-only dex on Android 14+ (chmod 400 failed)'
-elif ${RISH_ENV}output=$(timeout 5 "$rish" -c id 2>&1); then
-  printf '%s\\n' "$output"
-else
-  printf '%s\\n' '${RISH_PROBE_FAILED}' "$output"
-fi`;
+const RECONNECT_ATTEMPTS = 4;
 
+export function computeBackoffMs(attempt: number, initialMs = 250, maxMs = 4_000): number {
+  if (!Number.isFinite(initialMs) || initialMs < 0 || !Number.isFinite(maxMs) || maxMs < 0)
+    throw new Error("Invalid reconnect backoff bounds.");
+  const exponent = Number.isNaN(attempt) ? 0 : Math.max(0, Math.min(52, Math.floor(attempt)));
+  return Math.min(maxMs, initialMs * 2 ** exponent);
+}
+
+function checkReconnectAbort(signal?: AbortSignal) {
+  if (signal?.aborted) throw new DOMException("ADB reconnect aborted", "AbortError");
+}
+
+function waitForReconnect(ms: number, signal?: AbortSignal): Promise<void> {
+  checkReconnectAbort(signal);
+  return new Promise((resolve, reject) => {
+    const finish = () => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    const abort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("ADB reconnect aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+  });
+}
 function isIpEndpoint(endpoint: string): boolean {
   const match = /^(\[[\da-fA-F:.]+\]|\d+\.\d+\.\d+\.\d+):(\d{1,5})$/.exec(endpoint);
   if (!match || Number(match[2]) < 1 || Number(match[2]) > 65_535) return false;
@@ -290,6 +305,17 @@ async function resolveAdbTarget(
   if (explicit) return (await verify(explicit)) ?? { error: failure + ADB_OFFLINE };
 
   const reconnect = action === "reconnect";
+  if (reconnect) {
+    const exec = run;
+    run = async (command, seconds) => {
+      try {
+        return await exec(command, seconds);
+      } catch {
+        checkReconnectAbort(signal);
+        return "";
+      }
+    };
+  }
   const preferred = ({ online }: Awaited<ReturnType<typeof adbDevices>>) =>
     online.includes(LOCAL_ADB) ? LOCAL_ADB : reconnect ? undefined : online[0];
   let devices = await adbDevices(run);
@@ -307,14 +333,24 @@ async function resolveAdbTarget(
     const host = isIpEndpoint(endpoint) ? endpointHost(endpoint) : "";
     return LOOPBACK_HOST.test(host) || localHosts.has(host);
   };
-  if (action !== "auto_connect" || !devices.unauthorized.includes(LOCAL_ADB)) {
+  const attempts = reconnect ? RECONNECT_ATTEMPTS : 1;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    checkReconnectAbort(signal);
+    if (attempt) {
+      await waitForReconnect(computeBackoffMs(attempt - 1), signal);
+      devices = await adbDevices(run);
+      device = await verify(preferred(devices));
+      if (device) return device;
+    }
+    if (devices.unauthorized.includes(LOCAL_ADB) && (reconnect || action === "auto_connect")) break;
     const endpoints = parseMdnsTlsEndpoints(await run(MDNS_SERVICES, 8));
     if (reconnect) {
       const addresses = await run(
         `timeout 2 hostname -i 2>/dev/null; timeout 2 ip -o addr show 2>/dev/null | awk '$3 ~ /^inet6?$/ {split($4, a, "/"); print a[1]}' || true`,
         5,
       ).catch(() => "");
-      if (signal?.aborted) throw signal.reason;
+      checkReconnectAbort(signal);
+      localHosts.clear();
       for (const address of addresses.trim().split(/\s+/)) {
         const endpoint = address.includes(":") ? `[${address}]:1` : `${address}:1`;
         const host = isIpEndpoint(endpoint) ? endpointHost(endpoint) : "";
@@ -328,6 +364,14 @@ async function resolveAdbTarget(
       device =
         local ?? (devices.online.includes(endpoint) ? await verify(endpoint, endpoint) : undefined);
       if (device) return device;
+    }
+    // ADB may auto-connect to a local endpoint between discovery and the next poll.
+    if (reconnect) {
+      devices = await adbDevices(run);
+      const online = devices.online.find((serial) => isLocal(serial));
+      device = await verify(online, online !== LOCAL_ADB ? online : undefined);
+      if (device) return device;
+      if (devices.unauthorized.some(isLocal)) break;
     }
   }
 
@@ -358,24 +402,6 @@ async function promoteAdbTarget(run: AdbRun, tls: string): Promise<AdbTarget | {
   };
 }
 
-function rishLaunchError(output: string): string | undefined {
-  if (
-    /API_V23|SecurityException|shizuku.*(?:permission|denied)|permission.*shizuku/i.test(output)
-  ) {
-    return "Shizuku denied rish access. Check authorization and Acode's Shizuku API_V23 support.";
-  }
-  if (/\/system\/bin\/(?:app_process|sh)\b/.test(output)) {
-    return "rish needs Android app_process and its shell, unavailable in this PRoot.";
-  }
-  if (
-    /\brish['"]?:\s*(?:not found|no such file|permission denied)|(?:not found|no such file|permission denied).*\/rish\b/i.test(
-      output,
-    )
-  ) {
-    return "rish is unavailable or cannot be executed in this PRoot.";
-  }
-}
-
 async function probeRish(run: AdbRun, signal?: AbortSignal): Promise<{ error?: string }> {
   let output: string;
   try {
@@ -384,15 +410,7 @@ async function probeRish(run: AdbRun, signal?: AbortSignal): Promise<{ error?: s
     if (signal?.aborted) throw error;
     return { error: "rish probe could not run in this PRoot" };
   }
-  if (!output.startsWith(RISH_PROBE_FAILED) && SHELL_UID.test(output)) return {};
-  const error =
-    rishLaunchError(output) ??
-    (/permission (?:denied|not granted)|not authorized/i.test(output)
-      ? "rish permission denied. Check Shizuku authorization and Acode API_V23 support."
-      : output.startsWith("rish") && !output.startsWith(RISH_PROBE_FAILED)
-        ? output.split("\n")[0]!.slice(0, 160)
-        : "rish did not verify uid=2000(shell) within the probe");
-  return { error };
+  return parseShizukuProbe(output);
 }
 
 async function adbBattery(run: AdbRun, serial: string): Promise<string> {
@@ -471,13 +489,16 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
       ),
       intentData: opt(str({ description: "Intent data URI" })),
       lines: opt(num({ description: "Lines of logcat, default 100" })),
-      target: opt(oneOf(["battery", "meminfo", "top_activity"])),
+      target: opt(oneOf(["battery", "meminfo", "top_activity", "thermal"])),
     }),
     executionMode: "sequential",
     execute: async (args, _api, context) => {
       if (!deps.hasShell || !deps.shellExec) return textResult(unavailable("device_adb"));
       const signal = context.abortSignal;
-      const run: AdbRun = (cmd, seconds) => deps.shellExec!(cmd, signal, seconds);
+      const run: AdbRun = (cmd, seconds) => {
+        checkReconnectAbort(signal);
+        return deps.shellExec!(cmd, signal, seconds);
+      };
       const t = args.ip && args.port ? `${args.ip}:${args.port}` : "";
       const status = args.action === "auto_connect" || args.action === "reconnect";
       const canUseRish = status || (args.action === "shell" && !t);
@@ -619,6 +640,21 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
         }
         case "dumpsys_summary": {
           if (!args.target) throw new Error("dumpsys_summary needs a target.");
+          if (args.target === "thermal") {
+            const battery = parseDumpsysBattery(
+              await runAdbChecked(run, `${adb} shell dumpsys battery`),
+            );
+            const thermalStatus = parseDumpsysThermalStatus(
+              await runAdbChecked(run, `${adb} shell dumpsys thermalservice`),
+            );
+            return textResult(
+              JSON.stringify(
+                { thermalStatus, ...evaluateThermalGuard(battery, thermalStatus) },
+                null,
+                2,
+              ),
+            );
+          }
           const { command, parse } = DUMPSYS_TARGETS[args.target];
           const summary = parse(await runAdbChecked(run, `${adb} shell dumpsys ${command}`));
           return textResult(

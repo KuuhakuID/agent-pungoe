@@ -210,41 +210,49 @@ report_adb() {
 }
 
 if command -v adb >/dev/null 2>&1; then
-    if shell_ready "$local_adb" || {
-        timeout 8 adb connect "$local_adb" >/dev/null 2>&1 || true
-        shell_ready "$local_adb"
-    }; then
-        report_adb adb-local "$local_adb"
-        exit 0
-    fi
-
-    addresses=$(timeout 2 hostname -i 2>/dev/null; ip_addresses)
-    endpoints=$(timeout 8 adb mdns services 2>/dev/null | mdns_endpoints "$addresses" || true)
     promotion_note=''
-    while IFS= read -r endpoint; do
-        [ -n "$endpoint" ] || continue
-        timeout 8 adb connect "$endpoint" >/dev/null 2>&1 || true
-        shell_ready "$endpoint" || continue
-        if [ "$promote" = true ]; then
-            promote=false
-            timeout 10 adb -s "$endpoint" tcpip 5555 >/dev/null 2>&1 || true
-            sleep 2
+    attempt=0
+    delay=1
+    while [ "$attempt" -lt 4 ]; do
+        if shell_ready "$local_adb" || {
             timeout 8 adb connect "$local_adb" >/dev/null 2>&1 || true
-            if shell_ready "$local_adb"; then
-                report_adb adb-local "$local_adb" ' Promoted to TCP port 5555.'
-                exit 0
-            fi
-            promotion_note=' TCP port 5555 promotion did not stick.'
-            if ! shell_ready "$endpoint"; then
-                timeout 8 adb connect "$endpoint" >/dev/null 2>&1 || true
-                shell_ready "$endpoint" || continue
-            fi
+            shell_ready "$local_adb"
+        }; then
+            report_adb adb-local "$local_adb"
+            exit 0
         fi
-        report_adb adb-tls "$endpoint" "$promotion_note"
-        exit 0
-    done <<EOF
+
+        addresses=$(timeout 2 hostname -i 2>/dev/null; ip_addresses)
+        endpoints=$(timeout 8 adb mdns services 2>/dev/null | mdns_endpoints "$addresses" || true)
+        while IFS= read -r endpoint; do
+            [ -n "$endpoint" ] || continue
+            timeout 8 adb connect "$endpoint" >/dev/null 2>&1 || true
+            shell_ready "$endpoint" || continue
+            if [ "$promote" = true ]; then
+                promote=false
+                timeout 10 adb -s "$endpoint" tcpip 5555 >/dev/null 2>&1 || true
+                sleep 2
+                timeout 8 adb connect "$local_adb" >/dev/null 2>&1 || true
+                if shell_ready "$local_adb"; then
+                    report_adb adb-local "$local_adb" ' Promoted to TCP port 5555.'
+                    exit 0
+                fi
+                promotion_note=' TCP port 5555 promotion did not stick.'
+                if ! shell_ready "$endpoint"; then
+                    timeout 8 adb connect "$endpoint" >/dev/null 2>&1 || true
+                    shell_ready "$endpoint" || continue
+                fi
+            fi
+            report_adb adb-tls "$endpoint" "$promotion_note"
+            exit 0
+        done <<EOF
 $endpoints
 EOF
+        attempt=$((attempt + 1))
+        [ "$attempt" -lt 4 ] || break
+        sleep "$delay"
+        delay=$((delay * 2))
+    done
 else
     printf 'adb is unavailable. Install android-tools in Alpine for Wireless Debugging.\n' >&2
 fi

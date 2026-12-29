@@ -20,6 +20,25 @@ export const SOVEREIGN_SECTION = "sovereign_static";
 export const MEMORY_PREFIX_BUDGET_CHARS = 8_000;
 export const TASTE_PREFIX_BUDGET_CHARS = 4_000;
 
+/** Pi's input, cache-write and cache-read counts describe disjoint prompt tokens. */
+export function computeCacheStats(usage: {
+  input?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+}) {
+  const tokens = (value?: number) =>
+    value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : 0;
+  const cacheReadTokens = tokens(usage.cacheRead);
+  const uncachedTokens = tokens(usage.input) + tokens(usage.cacheWrite);
+  const total = cacheReadTokens + uncachedTokens;
+  return {
+    cacheReadTokens,
+    uncachedTokens,
+    hitRatioPercent: total ? (100 * cacheReadTokens) / total : 0,
+    estimatedSavedTokens: cacheReadTokens,
+  };
+}
+
 function clip(text: string, budget: number): string {
   const trimmed = text.trim();
   return trimmed.length > budget ? `${trimmed.slice(0, budget)}\n… [truncated]` : trimmed;

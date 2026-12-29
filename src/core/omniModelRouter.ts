@@ -12,6 +12,7 @@
  * Multi-key pools rotate per attempt so a single exhausted key does not burn the chain.
  */
 import type { CustomEndpoint } from "../providers/customEndpoints";
+import { getModelStats, type ModelScoreboard } from "./modelScoreboard";
 import { filterRefsForProfile, profileOfRef } from "./profileManager";
 import { sovereignSettings, type ModelRole, type RoleModelRef } from "./sovereignSettings";
 
@@ -106,4 +107,87 @@ export function nextKeyFor(providerId: string): string | undefined {
 /** Test seam: reset the rotation cursor. */
 export function resetKeyCursor(): void {
   keyCursor.clear();
+}
+
+export type TaskModelKind = "chore" | "coding" | "debug" | "architecture" | "vision";
+export type ModelTask = {
+  prompt: string;
+  hasImages?: boolean;
+  requiredContextTokens?: number;
+  requireTools?: boolean;
+  preferFree?: boolean;
+};
+export type TaskModelCandidate = RoleModelRef & {
+  contextWindow?: number;
+  free?: boolean;
+  reasoning?: boolean;
+  vision?: boolean;
+  tools?: boolean;
+};
+
+export function classifyModelTask({ prompt, hasImages }: ModelTask): TaskModelKind {
+  if (
+    hasImages ||
+    /\b(?:[\w-]+\.(?:png|jpe?g|webp)|(?:inspect|analyze|read|describe|compare)\s+(?:this\s+|the\s+|an?\s+)?(?:screenshots?|images?|photos?|diagrams?))\b/i.test(
+      prompt,
+    )
+  )
+    return "vision";
+  if (
+    /\b(?:debug|regression|stack trace|traceback|crash(?:es|ed)?|failing tests?|fix\b[^.\n]{0,60}\b(?:bug|error|failure))\b/i.test(
+      prompt,
+    )
+  )
+    return "debug";
+  if (
+    /\b(?:architect(?:ure)?|system design|design trade-?offs?|design\s+(?:a|the)\s+(?:system|service|schema))\b/i.test(
+      prompt,
+    )
+  )
+    return "architecture";
+  if (
+    /\b(?:implement|refactor|coding|code|unit tests?|patch|function|component|add\s+(?:a|an|the|support for)\s+(?:new\s+)?(?:feature|endpoint|test|model))\b/i.test(
+      prompt,
+    )
+  )
+    return "coding";
+  return "chore";
+}
+
+/** Candidates should already be available in the caller's active profile. Ties keep input order. */
+export function routeTaskModel(
+  task: ModelTask,
+  candidates: readonly TaskModelCandidate[],
+  scoreboard: ModelScoreboard = [],
+) {
+  const kind = classifyModelTask(task);
+  const context = task.requiredContextTokens ?? 0;
+  if (!Number.isSafeInteger(context) || context < 0) throw new Error("Invalid task context size.");
+  const ranked = candidates
+    .flatMap((model) => {
+      const window =
+        Number.isFinite(model.contextWindow) && model.contextWindow! > 0 ? model.contextWindow! : 0;
+      if (
+        (kind === "vision" && !model.vision) ||
+        (task.requireTools && !model.tools) ||
+        window < context
+      )
+        return [];
+      const stats = getModelStats(scoreboard, model);
+      const confidence = Math.min(1, stats.sampleCount / 8);
+      const success = 0.85 + ((stats.successRate ?? 0.85) - 0.85) * confidence;
+      const responsiveness = stats.ttftMs === undefined ? 0 : 1 / (1 + stats.ttftMs / 1_000) - 0.5;
+      const speed =
+        stats.tokensPerSecond === undefined ? 0 : Math.min(1, stats.tokensPerSecond / 80) - 0.5;
+      const complex = kind === "architecture" || kind === "debug";
+      const score =
+        80 * success +
+        (kind === "chore" ? 30 : 14) * (responsiveness + speed) * confidence +
+        (model.reasoning ? (complex ? 18 : kind === "coding" ? 4 : 0) : 0) +
+        (model.free ? (task.preferFree ? 20 : kind === "chore" ? 10 : 2) : 0) +
+        Math.min(8, window / (kind === "architecture" ? 16_000 : 64_000));
+      return [{ model, score }];
+    })
+    .sort((a, b) => b.score - a.score);
+  return { kind, model: ranked[0]?.model, ranked };
 }

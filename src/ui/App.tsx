@@ -59,6 +59,8 @@ import { openCustomTab } from "../platform/authTab";
 import { previewImageInAcode } from "../platform/deviceImage";
 import { pickAcodeSelect } from "../platform/acodeSelect";
 import { modelAcceptsImages } from "../platform/promptImages";
+import { isZenFreeModel, OPENCODE_ZEN_PROVIDER_ID } from "../opencode/zen";
+import { ModelCapabilityBadges } from "./ModelCapabilityBadges";
 import { draftFromParts, promptTextFromDraft, type ComposerDraft } from "./composerDraft";
 import { parseSlashCommand } from "../core/slashCommands";
 import { showToast } from "../platform/toast";
@@ -2589,6 +2591,9 @@ function ModelPicker({
       <div class="model-list">
         {filtered.map((model) => {
           const custom = customIds.includes(model.id);
+          const compat = model.compat as
+            | { supportsTools?: boolean; supportsStrictTools?: boolean }
+            | undefined;
           return (
             <div
               class={`model-row${state.model?.id === model.id ? " selected" : ""}`}
@@ -2604,15 +2609,24 @@ function ModelPicker({
                 <span>
                   <b>{model.name}</b>
                   {model.name !== model.id && <code>{model.id}</code>}
+                  <ModelCapabilityBadges
+                    vision={modelAcceptsImages(model)}
+                    tools={compat?.supportsTools ?? compat?.supportsStrictTools}
+                    reasoning={model.reasoning}
+                    stream
+                    contextWindow={model.contextWindow}
+                    free={
+                      (model.provider === "openrouter" && model.id.endsWith(":free")) ||
+                      (model.provider === OPENCODE_ZEN_PROVIDER_ID && isZenFreeModel(model.id))
+                    }
+                  />
                 </span>
                 <small>
                   {state.model?.id === model.id ? (
                     <Check size={16} strokeWidth={2.2} aria-hidden="true" />
                   ) : custom ? (
                     "custom"
-                  ) : (
-                    `${Math.round(model.contextWindow / 1000)}k`
-                  )}
+                  ) : null}
                 </small>
               </button>
               {custom && (

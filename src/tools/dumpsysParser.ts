@@ -79,6 +79,11 @@ export function parseDumpsysBattery(raw: string): DumpsysBattery {
   return battery;
 }
 
+export function parseDumpsysThermalStatus(raw: string): number | undefined {
+  const match = /^[ \t]*Thermal Status:[ \t]*([0-6])[ \t]*\r?$/m.exec(raw);
+  return match ? Number(match[1]) : undefined;
+}
+
 export function parseDumpsysMeminfo(raw: string): DumpsysMeminfo {
   const memory: DumpsysMeminfo = {};
   for (const [, label, value] of raw.matchAll(
