@@ -311,7 +311,7 @@ const buildConfig = {
     for (const name of [...Object.keys(panelEntries), ...Object.keys(lazySdkEntries)]) {
       const file = `${name}.js`;
       if (!sidecars[file] || !(await fs.stat(path.join("dist", file))).size) {
-        throw new Error(`Missing or empty sidecar: ${file}`);
+        throw new Error(`Missing or empty panel sidecar: ${file}`);
       }
     }
     for (const file of Object.keys(output.inputs)) {

@@ -69,9 +69,11 @@ describe("first-boot seed planning is idempotent and non-destructive", () => {
       const setup = `${base}/${setupPath}`;
       const skillPath = "skills/antigravity-architect/SKILL.md";
       const promptPath = "prompts/plan.md";
+      const customSkill =
+        "---\nname: antigravity-architect\ndescription: Custom skill\n---\ncustom skill";
       const files = new Map([
         [marker, "1.0.5\n"],
-        [`${base}/${skillPath}`, "custom skill"],
+        [`${base}/${skillPath}`, customSkill],
         [`${base}/${promptPath}`, "custom prompt"],
       ]);
       if (content !== undefined) files.set(setup, content);
@@ -105,7 +107,7 @@ describe("first-boot seed planning is idempotent and non-destructive", () => {
         );
         expect(upgraded.seeded).toHaveLength(BUNDLED_GLOBAL_FILES.length - upgraded.skipped.length);
         expect(files.get(setup)).toBe(expected === "skipped" ? content : bundledSetup.content);
-        expect(files.get(`${base}/${skillPath}`)).toBe("custom skill");
+        expect(files.get(`${base}/${skillPath}`)).toBe(customSkill);
         expect(files.get(`${base}/${promptPath}`)).toBe("custom prompt");
         expect(files.get(marker)).toBe(`${plugin.version}\n`);
         expect(await seedGlobalAssets()).toEqual({
