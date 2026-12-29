@@ -9,21 +9,21 @@
       "command": "node",
       "args": ["/root/.sovereign/mcp-local-server.js"],
       "enabled": false,
-      "description": "Server MCP lokal ringan di Alpine PRoot HP (SQLite, AST parser, scraping)"
+      "description": "Lightweight local MCP server in phone Alpine PRoot (SQLite, AST parser, scraping)"
     },
     "workstation-bridge": {
       "transport": "http",
       "url": "http://192.168.1.100:8765/mcp",
       "useAlpineRelayOnCorsError": true,
       "enabled": false,
-      "description": "Bridge ke Laptop/PC via LAN/Tailscale (Playwright Browser QA, Docker, heavy build)"
+      "description": "Bridge to laptop/PC over LAN or Tailscale (Playwright Browser QA, Docker, heavy builds)"
     },
     "droidspaces-worker": {
       "transport": "http",
       "url": "http://192.168.1.101:8766/mcp",
       "useAlpineRelayOnCorsError": true,
       "enabled": false,
-      "description": "Bridge ke HP worker sekunder (Droidspaces Linux container & local embedding/LLM)"
+      "description": "Bridge to secondary Android worker (Droidspaces Linux container and local embedding/LLM)"
     }
   }
 }

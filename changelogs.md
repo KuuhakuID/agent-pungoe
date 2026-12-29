@@ -1,3 +1,14 @@
+# 2.1.0
+
+Major reliability, performance, and flagship upgrade — smart OpenCode 429 auto-rotation, verified live Web Search on non-root Android 14, 10/10 self-healing skills, ~450 KB slimmer `main.js`, Live Dual-Model A/B Compare, and 1-Tap Setup Wizard.
+
+- **OpenCode Bridge `v1.2.0` (Smart 429 Auto-Rotation & `firstAfterId` fix)**: Tracks per-model rate-limit cooldowns from `Retry-After` / `retryAfterMs`, automatically rotates transparently to healthy free models before failing (eliminating `"limit reached"` dead-ends when individual models hit hourly quotas), remembers `lastWorkingModel`, exposes `x-agent-pungoe-model` / `x-agent-pungoe-rotated-from` headers and `/health` cooldown counts, supports `x-opencode-no-rotate: 1` opt-out for fair A/B comparisons, and closes the `firstAfterId` window-overflow edge case.
+- **Verified Live Web Search**: Confirmed live on non-root Android 14 (`vivo V2158`) with zero Web Search form aborts.
+- **10/10 Self-Healing Bundled Skills**: `parseFrontmatter()` now strips UTF-8 BOM and leading blank lines; `FirstBootBootstrapper` exports `hasValidSkillFrontmatter()` and automatically repairs corrupted/legacy `skills/*/SKILL.md` files on upgrade.
+- **~450 KB Slimmer `dist/main.js` & Adaptive Shadow Git**: Externalizes `@google/genai` into an on-demand `google-genai-api.js` sidecar (leaving Google Gemini 100% functional via Chrome 90 Blob URL fallback) and uses adaptive pre-tool wait/backoff in Shadow Git so slow Android PRoot storage never stalls edits.
+- **Live Dual-Model `A/B Compare` & 1-Tap Non-Root `uid=2000` `Setup Wizard`**: Run real parallel text-only prompts across OpenCode Bridge or OpenAI-compatible custom endpoints with exact latency & token counts (`Pick A` / `Pick B` / `Merge`), and verify Bridge, ADB/Shizuku `uid=2000`, and post-reboot reconnect commands in one tap inside `Device Doctor`.
+- **Dark-Mode `Snippet Vault` & English `MCP Preset Store`**: Added dark-mode mobile CSS rules for Snippet Vault, responsive mobile stacking for A/B Compare, Setup Wizard styles, and English descriptions in `mcp.presets.json`.
+
 # 2.0.2
 
 Live-device UI polish for the newly surfaced `Device Doctor` sidecar tabs (`vivo V2158` Android 14).

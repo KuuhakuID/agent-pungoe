@@ -12,6 +12,13 @@ export type AbCompareSide = {
 
 export type AbCompareChoice = "a" | "b" | "merge";
 
+export type AbCompareModelOption = {
+  readonly key: string;
+  readonly label: string;
+  readonly providerId: string;
+  readonly modelId: string;
+};
+
 export interface AbCompareModalProps {
   prompt?: string;
   a: AbCompareSide;
@@ -20,6 +27,15 @@ export interface AbCompareModalProps {
   onMerge?: (merged: string, sides: { a: AbCompareSide; b: AbCompareSide }) => void;
   onClose?: () => void;
   initialMerge?: string;
+  availableModels?: readonly AbCompareModelOption[];
+  selectedA?: string;
+  selectedB?: string;
+  onSelectA?: (key: string) => void;
+  onSelectB?: (key: string) => void;
+  onPromptChange?: (prompt: string) => void;
+  onRunCompare?: () => void;
+  onCancelCompare?: () => void;
+  running?: boolean;
 }
 
 export function formatCompareMetadata(side: AbCompareSide): string {
@@ -106,6 +122,119 @@ const actionsStyle = {
   marginTop: "12px",
 } as const;
 
+const runnerStyle = {
+  display: "flex",
+  flexDirection: "column",
+  gap: "8px",
+  marginBottom: "12px",
+  padding: "10px",
+  borderRadius: "12px",
+  border: "1px solid var(--line, #d0d5dd)",
+  background: "var(--surface, transparent)",
+} as const;
+
+const selectsStyle = {
+  display: "grid",
+  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+  gap: "8px",
+} as const;
+
+const runnerPromptStyle = {
+  width: "100%",
+  boxSizing: "border-box",
+  padding: "8px",
+  borderRadius: "8px",
+  border: "1px solid var(--line, #d0d5dd)",
+  background: "var(--bg, #ffffff)",
+  color: "inherit",
+  fontFamily: "inherit",
+} as const;
+
+function CompareRunner({
+  availableModels,
+  selectedA,
+  selectedB,
+  onSelectA,
+  onSelectB,
+  prompt,
+  onPromptChange,
+  onRunCompare,
+  onCancelCompare,
+  running,
+}: {
+  availableModels: readonly AbCompareModelOption[];
+  selectedA?: string;
+  selectedB?: string;
+  onSelectA?: (key: string) => void;
+  onSelectB?: (key: string) => void;
+  prompt?: string;
+  onPromptChange?: (prompt: string) => void;
+  onRunCompare?: () => void;
+  onCancelCompare?: () => void;
+  running?: boolean;
+}) {
+  const firstKey = availableModels[0]?.key ?? "";
+  const secondKey = availableModels[1]?.key ?? firstKey;
+  const valueA = selectedA ?? firstKey;
+  const valueB = selectedB ?? secondKey;
+  return (
+    <div class="ab-compare-runner" style={runnerStyle}>
+      <textarea
+        class="ab-compare-runner-prompt"
+        aria-label="A/B compare prompt"
+        placeholder="Prompt to compare across both models"
+        rows={3}
+        value={prompt ?? ""}
+        onInput={(event) => onPromptChange?.((event.currentTarget as HTMLTextAreaElement).value)}
+        style={runnerPromptStyle}
+      />
+      <div class="ab-compare-selects" style={selectsStyle}>
+        <label>
+          <span>Model A</span>
+          <select
+            aria-label="Model A"
+            value={valueA}
+            onChange={(event) => onSelectA?.((event.currentTarget as HTMLSelectElement).value)}
+          >
+            {availableModels.map((model) => (
+              <option key={model.key} value={model.key}>
+                {model.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>Model B</span>
+          <select
+            aria-label="Model B"
+            value={valueB}
+            onChange={(event) => onSelectB?.((event.currentTarget as HTMLSelectElement).value)}
+          >
+            {availableModels.map((model) => (
+              <option key={model.key} value={model.key}>
+                {model.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div>
+        <button
+          type="button"
+          class={
+            running
+              ? "ab-compare-runner-button ab-compare-cancel"
+              : "ab-compare-runner-button ab-compare-run"
+          }
+          onClick={() => (running ? onCancelCompare?.() : onRunCompare?.())}
+        >
+          {running ? "Cancel" : "Run A/B Compare"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function SidePane({
   label,
   side,
@@ -166,6 +295,15 @@ export function AbCompareModal({
   onMerge,
   onClose,
   initialMerge,
+  availableModels,
+  selectedA,
+  selectedB,
+  onSelectA,
+  onSelectB,
+  onPromptChange,
+  onRunCompare,
+  onCancelCompare,
+  running,
 }: AbCompareModalProps) {
   const [merging, setMerging] = useState(false);
   const [draft, setDraft] = useState(initialMerge ?? "");
@@ -222,6 +360,21 @@ export function AbCompareModal({
             </button>
           ) : null}
         </header>
+
+        {availableModels && onRunCompare ? (
+          <CompareRunner
+            availableModels={availableModels}
+            selectedA={selectedA}
+            selectedB={selectedB}
+            onSelectA={onSelectA}
+            onSelectB={onSelectB}
+            prompt={prompt}
+            onPromptChange={onPromptChange}
+            onRunCompare={onRunCompare}
+            onCancelCompare={onCancelCompare}
+            running={running}
+          />
+        ) : null}
 
         <div class="ab-compare-grid" style={gridStyle}>
           <SidePane label="A" side={a} onPick={onPick} />

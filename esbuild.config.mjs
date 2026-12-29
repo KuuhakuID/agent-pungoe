@@ -208,16 +208,47 @@ const sovereignBridge = {
   },
 };
 
+// Externalize the heavy @google/genai SDK (~450 KB) into dist/google-genai-api.js so main.js
+// boots faster and keeps generous headroom while Google Gemini stays 100% available on demand.
+const lazyGoogleGenAi = {
+  name: "lazy-google-genai",
+  setup(build) {
+    const pluginAssetsPath = path.resolve("src/platform/pluginAssets.ts").replace(/\\/g, "/");
+    build.onLoad(
+      {
+        filter:
+          /[\\/]@earendil-works[\\/]pi-ai[\\/]dist[\\/]api[\\/]google-generative-ai\.lazy\.js$/,
+      },
+      async () => ({
+        contents: [
+          'import { lazyApi } from "./lazy.js";',
+          `import { loadRuntimeScript } from ${JSON.stringify(pluginAssetsPath)};`,
+          "export const googleGenerativeAIApi = () =>",
+          "  lazyApi(() =>",
+          '    loadRuntimeScript("google-genai-api.js", "Google Gemini SDK", () => window.acodeAiGoogleGenAiApi),',
+          "  );",
+        ].join("\n"),
+        loader: "js",
+      }),
+    );
+  },
+};
+
 const panelEntries = {
   "sovereign-panels": "src/ui/sidecars/sovereignPanelsRuntime.ts",
   "opencode-panel": "src/ui/sidecars/opencodePanelRuntime.ts",
   "settings-sheet": "src/ui/sidecars/settingsSheetRuntime.ts",
 };
 
+const lazySdkEntries = {
+  "google-genai-api": "src/providers/googleGenAiRuntime.ts",
+};
+
 const buildConfig = {
   entryPoints: {
     main: "src/main.ts",
     ...panelEntries,
+    ...lazySdkEntries,
     "diff-view": "src/ui/diffViewRuntime.ts",
     "mermaid-view": "src/ui/mermaidViewRuntime.ts",
     "codemode-worker": "src/codemode/worker.ts",
@@ -246,6 +277,7 @@ const buildConfig = {
   plugins: [
     portableNodeGuard,
     sidebarCssText,
+    lazyGoogleGenAi,
     quickJsWasm,
     sovereignBridge,
     packagedAssets,
@@ -276,13 +308,16 @@ const buildConfig = {
         .filter(([file]) => file.endsWith(".js") && file !== "dist/main.js")
         .map(([file, entry]) => [path.basename(file), entry.bytes]),
     );
-    for (const name of Object.keys(panelEntries)) {
+    for (const name of [...Object.keys(panelEntries), ...Object.keys(lazySdkEntries)]) {
       const file = `${name}.js`;
       if (!sidecars[file] || !(await fs.stat(path.join("dist", file))).size) {
-        throw new Error(`Missing or empty panel sidecar: ${file}`);
+        throw new Error(`Missing or empty sidecar: ${file}`);
       }
     }
     for (const file of Object.keys(output.inputs)) {
+      if (file.startsWith("node_modules/@google/genai/")) {
+        throw new Error(`Heavy SDK leaked into main.js: ${file}`);
+      }
       if (
         /^src\/ui\/(SovereignPanels|OpenCodePanel|SovereignSettingsSheet|ShadowGitTimeline|SkillBrowser|PromptPackPicker|MemoryEditor|ConflictResolver)\.tsx$/.test(
           file,

@@ -240,7 +240,10 @@ async function safeList(reader: ResourceReader, path: string): Promise<ResourceE
 }
 
 function parseFrontmatter(content: string): { values: Record<string, string>; body: string } {
-  const normalized = content.replace(/\r\n?/g, "\n");
+  const normalized = content
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/^(?:[ \t]*\n)+/, "");
   if (!normalized.startsWith("---\n")) return { values: {}, body: normalized };
   const end = normalized.indexOf("\n---", 4);
   if (end < 0) return { values: {}, body: normalized };

@@ -18,6 +18,34 @@ import { loadBundledAssets, SOVEREIGN_SEED_DIR } from "./runtimeAssets";
 export const SOVEREIGN_VERSION = plugin.version;
 const MARKER_FILE = ".sovereign-version";
 const SETUP_SCRIPT = "bootstrap/setup-sovereign-env.sh";
+const BUNDLED_SKILL_FILE = /^skills\/[^/]+\/SKILL\.md$/;
+
+/** True only when a SKILL.md contains parseable frontmatter with valid name and description. */
+export function hasValidSkillFrontmatter(content: unknown): boolean {
+  if (typeof content !== "string") return false;
+  const normalized = content
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/^(?:[ \t]*\n)+/, "");
+  if (!normalized.startsWith("---\n")) return false;
+  const end = normalized.indexOf("\n---", 4);
+  if (end < 0) return false;
+  let name = "";
+  let description = "";
+  for (const line of normalized.slice(4, end).split("\n")) {
+    const match = /^([a-zA-Z][\w-]*):\s*(.*)$/.exec(line);
+    if (!match?.[1]) continue;
+    const raw = (match[2] ?? "").trim();
+    const unquoted =
+      raw.length >= 2 &&
+      ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")))
+        ? raw.slice(1, -1).trim()
+        : raw;
+    if (match[1] === "name") name = unquoted;
+    if (match[1] === "description") description = unquoted;
+  }
+  return Boolean(description) && /^[a-z0-9-]+$/.test(name);
+}
 
 export type SeedReport = {
   seeded: string[];
@@ -110,7 +138,9 @@ async function seedInto(
     const overwrite =
       file.path === SETUP_SCRIPT && file.content.startsWith("#!")
         ? (existing: string) => typeof existing === "string" && !existing.startsWith("#!")
-        : false;
+        : BUNDLED_SKILL_FILE.test(file.path)
+          ? (existing: string) => !hasValidSkillFrontmatter(existing)
+          : false;
     const written = await target.write(uri, file.content, overwrite);
     (written ? seeded : skipped).push(file.path);
   }

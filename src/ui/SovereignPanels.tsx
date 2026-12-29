@@ -6,9 +6,13 @@ import { buildDiagnosticsReport } from "../core/diagnosticsReport";
 import { scanDiffForLeaks, type LeakFinding } from "../core/leakGuard";
 import type { ShadowCheckpoint } from "../core/shadowGit";
 import { sovereignSettings } from "../core/sovereignSettings";
-import { OPENCODE_BRIDGE_PORT, type OpenCodeBridgeHealth } from "../opencode/bridgeSource";
+import {
+  OPENCODE_BRIDGE_PORT,
+  OPENCODE_BRIDGE_PROVIDER_ID,
+  type OpenCodeBridgeHealth,
+} from "../opencode/bridgeSource";
 import { redactSecrets } from "../platform/secretRedaction";
-import { AbCompareModal, type AbCompareSide } from "./AbCompareModal";
+import { AbCompareModal, type AbCompareModelOption, type AbCompareSide } from "./AbCompareModal";
 import { CopyButton } from "./CopyButton";
 import { FirstRunTour } from "./FirstRunTour";
 import {
@@ -24,7 +28,43 @@ import { ShadowGitTimeline } from "./ShadowGitTimeline";
 import { SkillBrowser } from "./SkillBrowser";
 import { SnippetVault } from "./SnippetVault";
 
-export function BridgeHealthStatus({ health }: { health?: OpenCodeBridgeHealth }) {
+export type BridgeHealthDetails = OpenCodeBridgeHealth & {
+  cooldownCount?: number;
+  nextResetMs?: number;
+};
+
+export type SetupChecklistStatus = "ok" | "warn" | "idle";
+
+export type SetupChecklistItem = {
+  readonly id: string;
+  readonly label: string;
+  readonly status: SetupChecklistStatus;
+  readonly detail: string;
+};
+
+function formatCooldown(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "0 ms";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  return `${(ms / 1000).toFixed(ms % 1000 === 0 ? 0 : 2)} s`;
+}
+
+export function BridgeHealthStatus({ health }: { health?: BridgeHealthDetails }) {
+  const cooldownCount =
+    typeof health?.cooldownCount === "number" && Number.isFinite(health.cooldownCount)
+      ? health.cooldownCount
+      : undefined;
+  const nextResetMs =
+    typeof health?.nextResetMs === "number" && Number.isFinite(health.nextResetMs)
+      ? health.nextResetMs
+      : undefined;
+  const cooldownParts: string[] = [];
+  if (cooldownCount !== undefined) {
+    cooldownParts.push(`${cooldownCount} cooldown${cooldownCount === 1 ? "" : "s"}`);
+  }
+  if (nextResetMs !== undefined) {
+    cooldownParts.push(`next reset ${formatCooldown(nextResetMs)}`);
+  }
+  const modelCount = health && Array.isArray(health.models) ? health.models.length : 0;
   return (
     <span
       class="health-badge"
@@ -34,10 +74,92 @@ export function BridgeHealthStatus({ health }: { health?: OpenCodeBridgeHealth }
     >
       Bridge Health ({OPENCODE_BRIDGE_PORT}) ·{" "}
       {health
-        ? `${health.ok ? "Online" : "Offline"} · ${health.version ? `v${redactSecrets(health.version)} · ` : ""}${health.models.length} models`
+        ? `${health.ok ? "Online" : "Offline"} · ${health.version ? `v${redactSecrets(health.version)} · ` : ""}${modelCount} models${cooldownParts.length ? ` · ${cooldownParts.join(" · ")}` : ""}`
         : "Checking…"}
     </span>
   );
+}
+
+export function evaluateSetupChecklist(
+  bridge?: BridgeHealthDetails | null,
+  deviceStatus?: string | null,
+): SetupChecklistItem[] {
+  const health = bridge ?? undefined;
+  const device = typeof deviceStatus === "string" ? deviceStatus.trim() : "";
+
+  let bridgeStatus: SetupChecklistStatus = "idle";
+  let bridgeDetail = "Bridge health has not been checked yet.";
+  if (health) {
+    if (health.ok) {
+      bridgeStatus = "ok";
+      const parts: string[] = ["Bridge healthy"];
+      if (health.version) parts.push(`v${redactSecrets(health.version)}`);
+      const modelCount = Array.isArray(health.models) ? health.models.length : 0;
+      parts.push(`${modelCount} model${modelCount === 1 ? "" : "s"}`);
+      if (typeof health.cooldownCount === "number" && Number.isFinite(health.cooldownCount)) {
+        parts.push(`${health.cooldownCount} cooldown${health.cooldownCount === 1 ? "" : "s"}`);
+      }
+      if (typeof health.nextResetMs === "number" && Number.isFinite(health.nextResetMs)) {
+        parts.push(`next reset ${formatCooldown(health.nextResetMs)}`);
+      }
+      bridgeDetail = parts.join(" · ");
+    } else {
+      bridgeStatus = "warn";
+      bridgeDetail = health.error
+        ? redactSecrets(health.error)
+        : "Bridge offline. Start OpenCode Bridge and refresh.";
+    }
+  }
+
+  let adbStatus: SetupChecklistStatus = "idle";
+  let adbDetail = "Run Check ADB to verify non-root ADB/Shizuku access.";
+  if (device) {
+    if (/uid=2000/i.test(device) || /Shizuku rish fallback connected/i.test(device)) {
+      adbStatus = "ok";
+      adbDetail = "Connected as non-root uid=2000(shell) via ADB/Shizuku.";
+    } else if (/ADB device online/i.test(device)) {
+      adbStatus = "ok";
+      adbDetail = "ADB device online; confirm uid=2000(shell).";
+    } else {
+      adbStatus = "warn";
+      const firstLine =
+        device
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .find(Boolean) ?? device;
+      adbDetail = `ADB/Shizuku is not verified as uid=2000. ${redactSecrets(firstLine.slice(0, 160))}`;
+    }
+  }
+
+  const reconnectStatus: SetupChecklistStatus =
+    /\breconnect\b/i.test(device) && /\b(?:ok|ready|configured|enabled)\b/i.test(device)
+      ? "ok"
+      : "idle";
+  const reconnectDetail =
+    reconnectStatus === "ok"
+      ? "Post-reboot reconnect helper is ready."
+      : "After reboot, run sh ~/.acode/sovereign/bootstrap/reconnect-adb.sh or enable Shizuku on boot.";
+
+  return [
+    {
+      id: "bridge",
+      label: `OpenCode Bridge 127.0.0.1:${OPENCODE_BRIDGE_PORT}`,
+      status: bridgeStatus,
+      detail: bridgeDetail,
+    },
+    {
+      id: "adb",
+      label: "Non-root ADB/Shizuku uid=2000",
+      status: adbStatus,
+      detail: adbDetail,
+    },
+    {
+      id: "reconnect",
+      label: "Post-reboot Auto-Reconnect",
+      status: reconnectStatus,
+      detail: reconnectDetail,
+    },
+  ];
 }
 
 const OEM_GUIDES = [
@@ -82,6 +204,10 @@ const OEM_GUIDES = [
 
 const DIAGNOSTICS_PATH = ".agents/diagnostics-report.md";
 const MCP_BRIDGE_HEALTH_URL = "http://127.0.0.1:8780/healthz";
+const SETUP_WIZARD_ITEM_COMMANDS: Record<string, readonly string[]> = {
+  adb: ["adb pair <ip>:<pair-port> <code>", "adb connect <ip>:<port>"],
+  reconnect: ["sh ~/.acode/sovereign/bootstrap/reconnect-adb.sh"],
+};
 
 type DoctorView =
   | "Skills"
@@ -90,6 +216,7 @@ type DoctorView =
   | "MCP Store"
   | "Snippets"
   | "A/B Compare"
+  | "Setup Wizard"
   | "Tour";
 
 const DOCTOR_VIEWS: readonly DoctorView[] = [
@@ -99,6 +226,7 @@ const DOCTOR_VIEWS: readonly DoctorView[] = [
   "MCP Store",
   "Snippets",
   "A/B Compare",
+  "Setup Wizard",
   "Tour",
 ];
 
@@ -224,6 +352,312 @@ function compareSide(
   };
 }
 
+type CompareEndpoint = {
+  id?: string;
+  name?: string;
+  baseUrl?: string;
+  models?: readonly string[];
+  headers?: Record<string, string>;
+};
+
+function compareEndpoints(controller: AgentController): CompareEndpoint[] {
+  const settings = controller.state.settings as
+    | { customEndpoints?: readonly CompareEndpoint[] }
+    | undefined;
+  const fromState = (
+    controller.state as unknown as { customEndpoints?: readonly CompareEndpoint[] }
+  ).customEndpoints;
+  const list = settings?.customEndpoints ?? fromState;
+  return Array.isArray(list) ? list : [];
+}
+
+function buildCompareModels(
+  models: readonly {
+    id?: string;
+    name?: string;
+    provider?: string;
+    providerId?: string;
+    modelId?: string;
+  }[],
+  endpoints: readonly CompareEndpoint[],
+  activeProviderId: string | undefined,
+): AbCompareModelOption[] {
+  const options: AbCompareModelOption[] = [];
+  const seen = new Set<string>();
+  const add = (providerId: string, modelId: string, label: string) => {
+    const provider = providerId.trim();
+    const model = modelId.trim();
+    if (!provider || !model) return;
+    const key = `${provider}::${model}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    options.push({
+      key,
+      label: label.trim() || model,
+      providerId: provider,
+      modelId: model,
+    });
+  };
+  for (const endpoint of endpoints) {
+    const providerId = typeof endpoint.id === "string" ? endpoint.id : "";
+    const endpointName =
+      typeof endpoint.name === "string" && endpoint.name.trim() ? endpoint.name.trim() : providerId;
+    for (const modelId of Array.isArray(endpoint.models) ? endpoint.models : []) {
+      if (typeof modelId === "string" && modelId.trim()) {
+        add(providerId, modelId, `${endpointName} · ${modelId}`);
+      }
+    }
+  }
+  for (const model of models) {
+    const providerId =
+      typeof model.provider === "string" && model.provider.trim()
+        ? model.provider
+        : typeof model.providerId === "string" && model.providerId.trim()
+          ? model.providerId
+          : (activeProviderId ?? "");
+    const modelId =
+      typeof model.id === "string" && model.id.trim()
+        ? model.id
+        : typeof model.modelId === "string" && model.modelId.trim()
+          ? model.modelId
+          : typeof model.name === "string"
+            ? model.name
+            : "";
+    add(providerId, modelId, modelLabel(model, modelId));
+  }
+  return options;
+}
+
+function compareSideFromOption(option: AbCompareModelOption): AbCompareSide {
+  return {
+    model: option.label,
+    response: `Ready to compare ${option.label}. Enter a prompt and choose Run A/B Compare.`,
+  };
+}
+
+function credentialKeyOf(credential: unknown): string | undefined {
+  if (typeof credential === "string") return credential.trim() || undefined;
+  if (!credential || typeof credential !== "object") return undefined;
+  const record = credential as Record<string, unknown>;
+  const candidates =
+    record.type === "oauth"
+      ? [record.access, record.key, record.apiKey]
+      : [record.key, record.apiKey, record.access];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+  }
+  return undefined;
+}
+
+async function readProviderCredential(
+  controller: AgentController,
+  providerId: string,
+): Promise<unknown> {
+  const store = controller.credentials as unknown as
+    | {
+        get?: (id: string) => unknown;
+        read?: (id: string) => unknown;
+      }
+    | undefined;
+  if (!store) return undefined;
+  try {
+    if (typeof store.get === "function") return await store.get(providerId);
+    if (typeof store.read === "function") return await store.read(providerId);
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function compareErrorText(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  return String(error ?? "Unknown error");
+}
+
+function completionErrorText(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== "object") return undefined;
+  const error = (payload as { error?: unknown }).error;
+  if (typeof error === "string" && error.trim()) return error.trim();
+  if (
+    error &&
+    typeof error === "object" &&
+    typeof (error as { message?: unknown }).message === "string"
+  ) {
+    return (error as { message: string }).message.trim() || undefined;
+  }
+  return undefined;
+}
+
+function completionText(payload: unknown): string {
+  if (!payload || typeof payload !== "object") return "";
+  const record = payload as {
+    choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
+    output_text?: unknown;
+  };
+  const first = Array.isArray(record.choices) ? record.choices[0] : undefined;
+  const content = first?.message?.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (
+          part &&
+          typeof part === "object" &&
+          typeof (part as { text?: unknown }).text === "string"
+        ) {
+          return (part as { text: string }).text;
+        }
+        return "";
+      })
+      .join("");
+  }
+  if (typeof first?.text === "string") return first.text;
+  if (typeof record.output_text === "string") return record.output_text;
+  return "";
+}
+
+function completionUsage(payload: unknown): {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+} {
+  if (!payload || typeof payload !== "object") return {};
+  const usage = (payload as { usage?: unknown }).usage;
+  if (!usage || typeof usage !== "object") return {};
+  const record = usage as Record<string, unknown>;
+  const token = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+  const promptTokens = token(record.prompt_tokens) ?? token(record.input_tokens);
+  const completionTokens = token(record.completion_tokens) ?? token(record.output_tokens);
+  const totalTokens = token(record.total_tokens);
+  const parsed: {
+    promptTokens?: number;
+    completionTokens?: number;
+    totalTokens?: number;
+  } = {};
+  if (promptTokens !== undefined) parsed.promptTokens = promptTokens;
+  if (completionTokens !== undefined) parsed.completionTokens = completionTokens;
+  if (totalTokens !== undefined) parsed.totalTokens = totalTokens;
+  return parsed;
+}
+
+async function readCompletionPayload(response: Response): Promise<{
+  payload?: unknown;
+  rawText: string;
+}> {
+  if (typeof response.json === "function") {
+    try {
+      return { payload: await response.json(), rawText: "" };
+    } catch {
+      // Fall through to text parsing when a mock or proxy only exposes text.
+    }
+  }
+  if (typeof response.text === "function") {
+    try {
+      const rawText = await response.text();
+      try {
+        return { payload: rawText ? JSON.parse(rawText) : undefined, rawText };
+      } catch {
+        return { rawText };
+      }
+    } catch {
+      return { rawText: "" };
+    }
+  }
+  return { rawText: "" };
+}
+
+async function runCompareModel(
+  controller: AgentController,
+  option: AbCompareModelOption,
+  prompt: string,
+  signal: AbortSignal,
+): Promise<AbCompareSide> {
+  const base = { model: option.label };
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  let url: string;
+  if (option.providerId === OPENCODE_BRIDGE_PROVIDER_ID) {
+    url = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/v1/chat/completions`;
+    headers["x-opencode-no-rotate"] = "1";
+  } else {
+    const endpoint = compareEndpoints(controller).find((item) => item.id === option.providerId);
+    if (!endpoint) {
+      return {
+        ...base,
+        response: "",
+        error: `Unsupported provider "${option.providerId}" for live A/B Compare. Use OpenCode Bridge (opencode-acode) or a configured custom endpoint.`,
+      };
+    }
+    const rawBaseUrl = typeof endpoint.baseUrl === "string" ? endpoint.baseUrl.trim() : "";
+    if (!rawBaseUrl) {
+      return {
+        ...base,
+        response: "",
+        error: `Custom endpoint "${option.providerId}" has no base URL.`,
+      };
+    }
+    url = `${rawBaseUrl.replace(/\/+$/, "")}/chat/completions`;
+    if (endpoint.headers && typeof endpoint.headers === "object") {
+      for (const [name, value] of Object.entries(endpoint.headers)) {
+        if (typeof value === "string" && value.trim()) headers[name] = value;
+      }
+    }
+    const key = credentialKeyOf(await readProviderCredential(controller, option.providerId));
+    if (key) headers.Authorization = `Bearer ${key}`;
+  }
+  const started = performance.now();
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: option.modelId,
+        messages: [{ role: "user", content: prompt }],
+        stream: false,
+      }),
+      signal,
+    });
+    const { payload, rawText } = await readCompletionPayload(response);
+    const latencyMs = performance.now() - started;
+    if (!response.ok) {
+      const message =
+        completionErrorText(payload) || rawText.trim().slice(0, 200) || `HTTP ${response.status}`;
+      return {
+        ...base,
+        response: "",
+        latencyMs,
+        error: `HTTP ${response.status}: ${redactSecrets(message)}`,
+      };
+    }
+    const payloadError = completionErrorText(payload);
+    if (payloadError) {
+      return { ...base, response: "", latencyMs, error: redactSecrets(payloadError) };
+    }
+    if (payload === undefined) {
+      return { ...base, response: "", latencyMs, error: "Response was not valid JSON." };
+    }
+    return {
+      ...base,
+      response: completionText(payload),
+      latencyMs,
+      ...completionUsage(payload),
+    };
+  } catch (error) {
+    const latencyMs = performance.now() - started;
+    if (signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+      return { ...base, response: "", latencyMs, error: "Cancelled." };
+    }
+    return {
+      ...base,
+      response: "",
+      latencyMs,
+      error: redactSecrets(compareErrorText(error)),
+    };
+  }
+}
+
 export function DeviceDoctorSheet({
   controller,
   onClose,
@@ -245,7 +679,14 @@ export function DeviceDoctorSheet({
   const [saveStatus, setSaveStatus] = useState("");
   const [view, setView] = useState<DoctorView>();
   const [feedback, setFeedback] = useState("");
+  const [comparePrompt, setComparePrompt] = useState("");
+  const [selectedA, setSelectedA] = useState("");
+  const [selectedB, setSelectedB] = useState("");
+  const [compareRunning, setCompareRunning] = useState(false);
+  const [compareA, setCompareA] = useState<AbCompareSide>();
+  const [compareB, setCompareB] = useState<AbCompareSide>();
   const feedbackNote = useRef("");
+  const compareAbort = useRef<AbortController | null>(null);
   const readMemory = useCallback(
     (path: string) => controller.readWorkspaceText(path, true),
     [controller],
@@ -253,11 +694,30 @@ export function DeviceDoctorSheet({
   const boot = getBootSnapshot();
   const guide = OEM_GUIDES[oem];
   const models = Array.isArray(controller.state.models) ? controller.state.models : [];
+  const activeProviderId =
+    typeof controller.state.settings?.providerId === "string"
+      ? controller.state.settings.providerId
+      : undefined;
+  const compareModels = buildCompareModels(models, compareEndpoints(controller), activeProviderId);
+  const selectedKeyA = compareModels.some((item) => item.key === selectedA)
+    ? selectedA
+    : (compareModels[0]?.key ?? "");
+  const selectedKeyB = compareModels.some((item) => item.key === selectedB)
+    ? selectedB
+    : (compareModels[1]?.key ?? compareModels[0]?.key ?? "");
+  const selectedModelA = compareModels.find((item) => item.key === selectedKeyA);
+  const selectedModelB = compareModels.find((item) => item.key === selectedKeyB);
   const notify = useCallback((message: string) => {
     const text = redactSecrets(message);
     const note = feedbackNote.current;
     feedbackNote.current = "";
     setFeedback(note ? `${text} ${note}` : text);
+  }, []);
+  const cancelCompare = useCallback(() => {
+    const active = compareAbort.current;
+    compareAbort.current = null;
+    active?.abort();
+    setCompareRunning(false);
   }, []);
 
   const installMcpPreset = async (card: McpPresetCard, config: McpPresetCardConfig) => {
@@ -299,6 +759,20 @@ export function DeviceDoctorSheet({
       active = false;
     };
   }, [controller]);
+  useEffect(
+    () => () => {
+      compareAbort.current?.abort();
+      compareAbort.current = null;
+    },
+    [],
+  );
+  useEffect(() => {
+    if (view === "A/B Compare") return;
+    const active = compareAbort.current;
+    compareAbort.current = null;
+    active?.abort();
+    setCompareRunning(false);
+  }, [view]);
 
   const refresh = async () => {
     setRefreshing(true);
@@ -318,6 +792,52 @@ export function DeviceDoctorSheet({
     } finally {
       setChecking(false);
     }
+  };
+  const runFullCheck = async () => {
+    await Promise.allSettled([refresh(), checkAdb()]);
+  };
+  const copySetupCommand = async (command: string) => {
+    const copied = await copyText(command);
+    notify(
+      copied
+        ? "Setup command copied to the clipboard."
+        : `Clipboard unavailable. Copy this command manually: ${command}`,
+    );
+  };
+  const runCompare = async () => {
+    const text = comparePrompt.trim();
+    if (!text) {
+      notify("Enter a prompt to compare both models.");
+      return;
+    }
+    if (!selectedModelA || !selectedModelB) {
+      notify("Select Model A and Model B before running the comparison.");
+      return;
+    }
+    compareAbort.current?.abort();
+    const abort = new AbortController();
+    compareAbort.current = abort;
+    setCompareRunning(true);
+    const [resultA, resultB] = await Promise.allSettled([
+      runCompareModel(controller, selectedModelA, text, abort.signal),
+      runCompareModel(controller, selectedModelB, text, abort.signal),
+    ]);
+    if (abort.signal.aborted || compareAbort.current !== abort) return;
+    compareAbort.current = null;
+    setCompareRunning(false);
+    const settle = (
+      result: PromiseSettledResult<AbCompareSide>,
+      option: AbCompareModelOption,
+    ): AbCompareSide =>
+      result.status === "fulfilled"
+        ? result.value
+        : {
+            model: option.label,
+            response: "",
+            error: redactSecrets(compareErrorText(result.reason)),
+          };
+    setCompareA(settle(resultA, selectedModelA));
+    setCompareB(settle(resultB, selectedModelB));
   };
   const report = () => {
     const { providerId, modelId } = controller.state.settings;
@@ -369,7 +889,10 @@ export function DeviceDoctorSheet({
                   class="sovereign-chip"
                   aria-pressed={view === item}
                   disabled={(item === "Skills" || item === "Memory") && !controller.state.workspace}
-                  onClick={() => setView(view === item ? undefined : item)}
+                  onClick={() => {
+                    if (view === "A/B Compare" && item !== view) cancelCompare();
+                    setView(view === item ? undefined : item);
+                  }}
                 >
                   {item}
                 </button>
@@ -430,15 +953,58 @@ export function DeviceDoctorSheet({
             )}
             {view === "A/B Compare" && (
               <AbCompareModal
-                a={compareSide(models[0], "Model A", "No model configured")}
-                b={compareSide(
-                  models[1],
-                  "Model B",
-                  models.length > 0 ? "Only one model configured" : "No model configured",
-                )}
+                prompt={comparePrompt}
+                a={
+                  compareA ??
+                  (selectedModelA
+                    ? compareSideFromOption(selectedModelA)
+                    : compareSide(models[0], "Model A", "No model configured"))
+                }
+                b={
+                  compareB ??
+                  (selectedModelB
+                    ? compareSideFromOption(selectedModelB)
+                    : compareSide(
+                        models[1],
+                        "Model B",
+                        models.length > 0 ? "Only one model configured" : "No model configured",
+                      ))
+                }
+                availableModels={compareModels}
+                selectedA={selectedKeyA}
+                selectedB={selectedKeyB}
+                onSelectA={(key) => {
+                  setSelectedA(key);
+                  setCompareA(undefined);
+                }}
+                onSelectB={(key) => {
+                  setSelectedB(key);
+                  setCompareB(undefined);
+                }}
+                onPromptChange={setComparePrompt}
+                onRunCompare={compareModels.length > 0 ? () => void runCompare() : undefined}
+                onCancelCompare={cancelCompare}
+                running={compareRunning}
                 onPick={(choice, side) => {
-                  notify(`Picked ${choice.toUpperCase()}: ${side.model}`);
                   setView(undefined);
+                  const text = side.response.trim();
+                  if (!text) {
+                    notify(`Picked ${choice.toUpperCase()} has no response to insert.`);
+                    return;
+                  }
+                  if (onInsertPrompt) {
+                    onInsertPrompt(text);
+                    notify(`Inserted ${choice.toUpperCase()} response into chat.`);
+                    onClose();
+                    return;
+                  }
+                  void copyText(text).then((copied) => {
+                    notify(
+                      copied
+                        ? `Copied ${choice.toUpperCase()} response to the clipboard.`
+                        : `Clipboard unavailable. ${choice.toUpperCase()} response: ${text}`,
+                    );
+                  });
                 }}
                 onMerge={(merged) => {
                   const text = merged.trim();
@@ -446,8 +1012,10 @@ export function DeviceDoctorSheet({
                     notify("Merged response is empty.");
                     return;
                   }
+                  setView(undefined);
                   if (onInsertPrompt) {
                     onInsertPrompt(text);
+                    notify("Inserted merged response into chat.");
                     onClose();
                     return;
                   }
@@ -457,11 +1025,71 @@ export function DeviceDoctorSheet({
                         ? "Merged response copied."
                         : "Clipboard unavailable; copy the merged response manually.",
                     );
-                    setView(undefined);
                   });
                 }}
-                onClose={() => setView(undefined)}
+                onClose={() => {
+                  cancelCompare();
+                  setView(undefined);
+                }}
               />
+            )}
+            {view === "Setup Wizard" && (
+              <section class="setup-wizard">
+                <div class="diagnostics-row">
+                  <h3>Setup Wizard</h3>
+                  <button
+                    type="button"
+                    class="sovereign-chip setup-wizard-run"
+                    onClick={() => void runFullCheck()}
+                  >
+                    Run Full Check
+                  </button>
+                </div>
+                <ul class="setup-wizard-list">
+                  {evaluateSetupChecklist(bridge, deviceStatus).map((item) => {
+                    const commands = SETUP_WIZARD_ITEM_COMMANDS[item.id] ?? [];
+                    return (
+                      <li
+                        class="setup-wizard-item"
+                        key={item.id}
+                        data-setup-id={item.id}
+                        data-status={item.status}
+                      >
+                        <div class="setup-wizard-head">
+                          <strong>{item.label}</strong>
+                          <span class="setup-wizard-badge" data-status={item.status}>
+                            {item.status === "ok"
+                              ? "OK"
+                              : item.status === "warn"
+                                ? "Needs attention"
+                                : "Not checked"}
+                          </span>
+                        </div>
+                        <p>{item.detail}</p>
+                        {commands.map((command) => (
+                          <div class="setup-wizard-command" key={command}>
+                            <code
+                              class="setup-wizard-cmd"
+                              title="Copy command"
+                              onClick={() => void copySetupCommand(command)}
+                            >
+                              {command}
+                            </code>
+                            <button
+                              type="button"
+                              class="sovereign-chip setup-wizard-copy"
+                              aria-label={`Copy command ${command}`}
+                              onClick={() => void copySetupCommand(command)}
+                            >
+                              Copy
+                            </button>
+                          </div>
+                        ))}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
             )}
             {view === "Tour" && (
               <FirstRunTour

@@ -15,13 +15,40 @@
 
 **Agent Pungoe** (`id.kuuhakuid.pungoe`) is an **Omni-Harness AI coding agent plugin for [Acode](https://acode.app)** built for **non-root Android developers** by **KuuhakuID**. It is an MIT-licensed fork of [Acode-Foundation/acode-ai-agent](https://github.com/Acode-Foundation/acode-ai-agent) — both plugins use separate IDs, so you can install them side by side.
 
-**v2.0.1** ships all **110 roadmap features** with lazy sidecars, non-root `uid=2000` Android tooling, smart routing, EN/ID localization, PC companion support, **250 deterministic resilience tests** (`tests/resilience100.test.ts` + `tests/resilience250.test.ts`), and **1,783 tests across 107 files**. See [FEATURES.md](FEATURES.md) for the full `#1`–`#110` status matrix and [docs/DEVICE_COMPATIBILITY.md](docs/DEVICE_COMPATIBILITY.md) for tested Android OEM notes.
+**v2.1.0** ships **OpenCode Bridge v1.2.0** (smart per-model 429 cooldown auto-rotation + verified live Web Search consent handling), **10/10 self-healing bundled skills**, lazy **`google-genai-api.js`** SDK offloading (`~450 KB` slimmer `dist/main.js`), **Live Dual-Model A/B Compare**, **1-Tap Non-Root `uid=2000` Setup Wizard**, dark-mode **Snippet Vault**, English **MCP Preset Store**, and all **110 roadmap features** with **250+ deterministic resilience tests**. See [FEATURES.md](FEATURES.md) for the full `#1`–`#110` status matrix and [docs/DEVICE_COMPATIBILITY.md](docs/DEVICE_COMPATIBILITY.md) for tested Android OEM notes.
 
-### New in v2.0.1
+### New in v2.1.0
 
-- **Zero-Abort OpenCode Bridge v1.1.0**: automatic Web Search form handling, clean non-blocking recovery for interactive forms, and the `limit=100` overflow fix.
-- **Live sidecar tabs in Device Doctor**: **MCP Preset Store**, **Snippet Vault**, **A/B Model Compare**, and **First-Run Tour** load on demand from the lazy `sovereign-panels.js` sidecar, so `dist/main.js` gains 0 bytes.
-- **Chrome 90 WebView hardening**: banned modern APIs and CSS stay out of WebView UI bundles, the strict `3,100,000 B` main-bundle budget stays enforced, and source and workflows use LF line endings.
+- **OpenCode Bridge v1.2.0 (Smart 429 Auto-Rotation)**: tracks per-model rate-limit cooldowns (`Retry-After` / `retryAfterMs`) and automatically rotates to healthy free models (e.g. `opencode/iceman-free`) before failing — eliminating `"limit reached"` dead-ends when individual free models hit hourly quotas. Exposes `x-agent-pungoe-model` / `x-agent-pungoe-rotated-from` headers and supports strict opt-out (`x-opencode-no-rotate: 1`) for fair A/B comparisons.
+- **Verified Live Web Search on Non-Root Android 14**: OpenCode `websearch` consent forms auto-resolve with zero `"form reply required"` aborts (live-verified on `vivo V2158`).
+- **10/10 Self-Healing Bundled Skills**: strips UTF-8 BOM & leading blank lines during frontmatter parsing and automatically repairs corrupted or legacy `SKILL.md` files on upgrade.
+- **~450 KB Slimmer `dist/main.js` (Faster Cold Start)**: offloads `@google/genai` into an on-demand `google-genai-api.js` sidecar with Chrome 90 Blob URL fallback, plus adaptive Shadow Git pre-tool snapshot timing.
+- **Live Dual-Model A/B Compare & 1-Tap Setup Wizard**: run parallel text-only prompts across OpenCode Bridge or OpenAI-compatible endpoints with exact latency & token counts (`Pick A` / `Pick B` / `Merge`), and check Bridge, `uid=2000` ADB/Shizuku, and post-reboot reconnect commands in one tap.
+- **Dark-Mode Snippet Vault & English MCP Preset Store**: full dark-mode mobile stacking for Snippet Vault, responsive A/B Compare grid, and crisp English MCP preset descriptions.
+
+### Architecture
+
+```mermaid
+flowchart LR
+  subgraph Phone["Non-Root Android Phone (Acode + WebView Chrome 90)"]
+    UI["Agent Pungoe UI<br/>(main.js ~2.5 MB)"]
+    SC["Lazy Sidecars<br/>sovereign-panels · opencode-panel · settings-sheet · google-genai-api"]
+    UI -. on demand .-> SC
+    UI --> SG["Shadow Git Checkpoints<br/>(.acode-shadow-git)"]
+    UI --> HR["Hermes Memory & 10 Self-Healing Skills"]
+  end
+  subgraph PRoot["Alpine PRoot Sandbox"]
+    BR["OpenCode Bridge v1.2.0 (:8781)<br/>Auto-Rotation · Web Search Consent"]
+    MCP["MCP Bridge Daemon (:8780)"]
+  end
+  subgraph Device["Non-Root uid=2000 Shell"]
+    ADB["Local ADB / Wireless Debugging / Shizuku rish"]
+  end
+  UI --> BR --> OC["OpenCode Free & Zen Models"]
+  UI --> EXT["OpenRouter · Gemini · OpenAI · Custom LAN"]
+  UI --> MCP
+  UI --> ADB
+```
 
 > Real screenshots below were captured directly on a **non-root Android 14 device (`vivo V2158`)** running Agent Pungoe — status bar and navigation bar cropped only to remove personal notifications.
 

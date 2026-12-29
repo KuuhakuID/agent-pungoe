@@ -3,7 +3,7 @@
   "id": "id.kuuhakuid.pungoe",
   "name": "Agent Pungoe",
   "main": "main.js",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "readme": "readme.md",
   "changelogs": "changelogs.md",
   "repository": "https://github.com/KuuhakuID/agent-pungoe",

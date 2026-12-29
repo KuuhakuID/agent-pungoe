@@ -770,8 +770,10 @@ it("reports bridge version without cwd and checks a supplied health token", asyn
   const health = await request([], false, false, "health");
   expect(JSON.parse(health.chunks[0]!)).toEqual({
     ok: true,
-    version: "1.1.0",
+    version: "1.2.0",
     models: expect.any(Number),
+    cooldownCount: 0,
+    nextResetMs: 0,
   });
   expect(health.headers.vary).toBe("Origin");
   expect(health.headers["access-control-allow-origin"]).toBeUndefined();
@@ -1126,7 +1128,7 @@ it.each([true, false])("surfaces assistant free quota without retry, stream=%s",
   polls = [
     [{ type: "assistant", error: { name: "FreeUsageLimitError", data: { retryAfterMs: 4100 } } }],
   ];
-  const res = await request(undefined, stream);
+  const res = await request(undefined, stream, false, false, { "x-opencode-no-rotate": "1" });
   expect(res.status).toBe(stream ? 200 : 429);
   expect(res.chunks.at(-1)).toContain('"retryAfterMs":4100');
   expect(res.chunks.at(-1)).toContain("provider.free-limit");
@@ -1139,7 +1141,7 @@ it.each([{ retryAfter: 1.25 }, { retry_after: 1.25 }])(
   "reads assistant retry seconds from %j",
   async (data) => {
     polls = [[{ type: "assistant", error: { name: "FreeUsageLimitError", data } }]];
-    const res = await request();
+    const res = await request(undefined, false, false, false, { "x-opencode-no-rotate": "1" });
     expect(res.status).toBe(429);
     expect(res.headers).toMatchObject({ "retry-after-ms": "1250", "retry-after": "2" });
   },

@@ -36,7 +36,7 @@ import { promisify } from "node:util";
 process.env.OPENCODE_CLIENT ||= "desktop";
 
 const execFileAsync = promisify(execFile);
-const BRIDGE_VERSION = "1.1.0";
+const BRIDGE_VERSION = "1.2.0";
 const BRIDGE_TOKEN = (process.env.OPENCODE_BRIDGE_TOKEN || "").trim();
 const OPENCODE_ENV = { ...process.env, OPENCODE_CLIENT: "desktop" };
 delete OPENCODE_ENV.OPENCODE_BRIDGE_TOKEN;
@@ -354,6 +354,82 @@ function quota(error) {
     [error?.name, error?.type, error?.data?.message, error?.message]
       .filter((value) => typeof value === "string")
       .join(" "),
+  );
+}
+
+const FREE_LIMIT_DEFAULT_COOLDOWN_MS = 60_000;
+const modelCooldowns = new Map();
+const nonReplayableErrors = new WeakSet();
+let lastWorkingModel;
+
+function freeLimitRetryAfter(error) {
+  const hint = retryDelay(undefined, error);
+  return Number.isFinite(hint) && hint >= 0 ? hint : undefined;
+}
+
+function coolModel(id, error) {
+  const hint = freeLimitRetryAfter(error);
+  const wait = hint === undefined ? FREE_LIMIT_DEFAULT_COOLDOWN_MS : Math.max(0, hint);
+  const previous = modelCooldowns.get(id) ?? 0;
+  modelCooldowns.set(id, Math.max(previous, Date.now() + wait));
+}
+
+function cooldownState(now = Date.now()) {
+  let cooldownCount = 0;
+  let nextResetMs = 0;
+  for (const [id, until] of modelCooldowns) {
+    if (!(until > now)) {
+      modelCooldowns.delete(id);
+      continue;
+    }
+    cooldownCount += 1;
+    const remaining = Math.max(0, until - now);
+    if (!nextResetMs || remaining < nextResetMs) nextResetMs = Math.ceil(remaining);
+  }
+  return { cooldownCount, nextResetMs };
+}
+
+function modelOrder(preferred, list) {
+  const base = [...new Set((list.length ? list : FALLBACK_FREE_MODELS).filter(Boolean))];
+  const index = base.indexOf(preferred);
+  const ordered =
+    index >= 0 ? [...base.slice(index), ...base.slice(0, index)] : [preferred, ...base];
+  const unique = [...new Set(ordered)];
+  if (lastWorkingModel && lastWorkingModel !== preferred && unique.includes(lastWorkingModel)) {
+    const rest = unique.filter((id) => id !== preferred && id !== lastWorkingModel);
+    return unique.includes(preferred)
+      ? [preferred, lastWorkingModel, ...rest]
+      : [lastWorkingModel, ...rest];
+  }
+  return unique;
+}
+
+function readyModels(preferred, list) {
+  const ordered = modelOrder(preferred, list);
+  const now = Date.now();
+  const ready = [];
+  for (const id of ordered) {
+    const until = modelCooldowns.get(id) ?? 0;
+    if (until > now) continue;
+    if (until) modelCooldowns.delete(id);
+    ready.push(id);
+  }
+  return { ordered, ready };
+}
+
+function freeLimitError(ordered, fallback) {
+  const now = Date.now();
+  const untils = ordered.map((id) => modelCooldowns.get(id) ?? 0).filter((until) => until > now);
+  const hinted = freeLimitRetryAfter(fallback);
+  const retryAfterMs = untils.length ? Math.min(...untils) - now : hinted;
+  return Object.assign(
+    new Error("OpenCode free usage limit reached. Retry after quota resets or switch models."),
+    {
+      name: "FreeUsageLimitError",
+      type: "provider.free-limit",
+      status: 429,
+      ...(retryAfterMs === undefined ? {} : { retryAfterMs: Math.max(0, Math.ceil(retryAfterMs)) }),
+    },
   );
 }
 
@@ -945,6 +1021,7 @@ async function runOpenCode(model, prompt, session, opts) {
     const run = { noReplay: false };
     const timeout = Object.assign(new Error("OpenCode request timed out."), { status: 504 });
     let active;
+    let progressed = false;
     try {
       const resolved = await ensureSession(session, modelID, prompt, signal, opts);
       active = `/api/session/${encodeURIComponent(resolved.id)}`;
@@ -972,6 +1049,7 @@ async function runOpenCode(model, prompt, session, opts) {
       let previous;
       let seenPrompt = false;
       let firstAfterId;
+      const staleIds = new Set();
       while (Date.now() < deadline) {
         const [listing, permissions, forms] = await timed(
           signal,
@@ -1000,14 +1078,19 @@ async function runOpenCode(model, prompt, session, opts) {
           after = [...data].reverse();
         } else if (index >= 0) {
           seenPrompt = true;
+          for (const message of data.slice(index + 1)) {
+            if (typeof message?.id === "string") staleIds.add(message.id);
+          }
           after = data.slice(0, index).reverse();
-          if (!firstAfterId && after[0]?.id) firstAfterId = after[0].id;
+          const first = after.find((message) => typeof message?.id === "string");
+          if (!firstAfterId && first?.id) firstAfterId = first.id;
         } else if (seenPrompt) {
+          const fresh = (message) => !(typeof message?.id === "string" && staleIds.has(message.id));
           if (firstAfterId) {
             const fi = data.findIndex((message) => message?.id === firstAfterId);
-            after = fi >= 0 ? data.slice(0, fi + 1).reverse() : [...data].reverse();
+            after = (fi >= 0 ? data.slice(0, fi + 1) : data).filter(fresh).reverse();
           } else {
-            after = [...data].reverse();
+            after = data.filter(fresh).reverse();
           }
         } else {
           after = [];
@@ -1034,6 +1117,7 @@ async function runOpenCode(model, prompt, session, opts) {
         }
         assistants.forEach(output.append);
         let text = output.flush();
+        if (text) progressed = true;
         if (onDelta && text) run.noReplay = true;
 
         let notice = "";
@@ -1146,6 +1230,9 @@ async function runOpenCode(model, prompt, session, opts) {
       }
       throw timeout;
     } catch (error) {
+      if (error && typeof error === "object" && (progressed || run.noReplay)) {
+        nonReplayableErrors.add(error);
+      }
       if (signal.aborted || error === timeout || error.name === "TimeoutError") {
         await interrupt(run.service, active);
         await updateSessionMapping(session);
@@ -1236,11 +1323,15 @@ async function bridgeOptions(payload, headers) {
   const fullAuto = Boolean(godMode || permissionMode === "full-access");
   const candidate =
     typeof opts.cwd === "string" && opts.cwd.trim() ? opts.cwd : headers["x-acode-cwd"];
+  const noRotate =
+    opts.noRotate === true ||
+    /^(?:1|true)$/i.test(String(headers["x-opencode-no-rotate"] ?? "").trim());
   return {
     clientSession: opts.sessionId || headers["x-acode-session"] || headers["x-opencode-session"],
     autoApprove: fullAuto,
     allowEdits: !fullAuto && permissionMode === "allow-edits",
     structuredTools: opts.structuredTools === true || headers["x-acode-structured-tools"] === "1",
+    noRotate,
     effectiveCwd: await workspaceCwd(candidate, trusted),
   };
 }
@@ -1279,7 +1370,11 @@ const server = createServer(async (req, res) => {
   res.setHeader(
     "access-control-allow-headers",
     "authorization, content-type, x-acode-session, x-opencode-session, " +
-      "x-acode-permission-mode, x-acode-god-mode, x-acode-cwd, x-acode-structured-tools, x-acode-bridge-token",
+      "x-acode-permission-mode, x-acode-god-mode, x-acode-cwd, x-acode-structured-tools, x-acode-bridge-token, x-opencode-no-rotate",
+  );
+  res.setHeader(
+    "access-control-expose-headers",
+    "x-agent-pungoe-model, x-agent-pungoe-rotated-from, retry-after-ms, retry-after",
   );
   res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
   if (req.method === "OPTIONS") {
@@ -1299,7 +1394,14 @@ const server = createServer(async (req, res) => {
       const token = req.headers["x-acode-bridge-token"];
       if (token !== undefined && (!BRIDGE_TOKEN || !tokenMatches(token)))
         return json(res, 403, { ok: false });
-      return json(res, 200, { ok: true, version: BRIDGE_VERSION, models: models.length });
+      const cooldowns = cooldownState();
+      return json(res, 200, {
+        ok: true,
+        version: BRIDGE_VERSION,
+        models: models.length,
+        cooldownCount: cooldowns.cooldownCount,
+        nextResetMs: cooldowns.nextResetMs,
+      });
     }
     if (req.method === "GET" && req.url?.startsWith("/v1/models")) {
       if (!req.url.includes("cached=1")) await loadModels(true);
@@ -1320,44 +1422,74 @@ const server = createServer(async (req, res) => {
       if (closed()) return;
       const model =
         (list.includes(requested) && requested) ||
-        list.find((id) => id.endsWith(requested) || requested.endsWith(id)) ||
-        list[0];
+        (requested && list.find((id) => id.endsWith(requested) || requested.endsWith(id))) ||
+        (lastWorkingModel && list.includes(lastWorkingModel) ? lastWorkingModel : list[0]);
       if (!model)
         return json(res, 503, { error: { message: "No free OpenCode models available." } });
       const messages = Array.isArray(payload.messages) ? payload.messages : [];
       const prompt = buildPrompt(messages);
       if (!prompt) return json(res, 400, { error: { message: "User message is empty." } });
       let chunk;
+      let emitted = false;
       const bridgeOpts = await bridgeOptions(payload, req.headers);
-      const session = sessionId(
-        model,
-        prompt.firstUser,
-        req.headers,
-        bridgeOpts.effectiveCwd,
-        bridgeOpts.clientSession,
-      );
-      const text = await runOpenCode(model, prompt, session, {
-        ...bridgeOpts,
-        signal,
-        onStart: payload.stream
-          ? () => {
-              if (chunk || closed()) return;
-              chunk = streamCompletion(res, model);
-              heartbeat = setInterval(() => {
-                if (!closed()) res.write(": ping\n\n");
-              }, 5000);
-            }
-          : undefined,
-        onDelta: payload.stream
-          ? (content) => {
-              if (!closed()) res.write(chunk({ content }));
-            }
-          : undefined,
-      });
-      if (closed()) return;
-      if (!chunk) return json(res, 200, completionResponse(model, text));
-      res.write(chunk({}, "stop"));
-      return res.end("data: [DONE]\n\n");
+      const { ordered, ready } = bridgeOpts.noRotate
+        ? { ordered: [model], ready: [model] }
+        : readyModels(model, list);
+      if (!ready.length) throw freeLimitError(ordered);
+      let lastQuotaError;
+      for (const candidate of ready) {
+        if (closed()) return;
+        try {
+          res.setHeader("x-agent-pungoe-model", candidate);
+          if (candidate !== model) res.setHeader("x-agent-pungoe-rotated-from", model);
+        } catch {
+          // Response headers were already flushed by a stream before this rotation.
+        }
+        const session = sessionId(
+          candidate,
+          prompt.firstUser,
+          req.headers,
+          bridgeOpts.effectiveCwd,
+          bridgeOpts.clientSession,
+        );
+        try {
+          const text = await runOpenCode(candidate, prompt, session, {
+            ...bridgeOpts,
+            signal,
+            onStart: payload.stream
+              ? () => {
+                  if (chunk || closed()) return;
+                  chunk = streamCompletion(res, candidate);
+                  heartbeat = setInterval(() => {
+                    if (!closed()) res.write(": ping\n\n");
+                  }, 5000);
+                }
+              : undefined,
+            onDelta: payload.stream
+              ? (content) => {
+                  emitted = true;
+                  if (!closed()) res.write(chunk({ content }));
+                }
+              : undefined,
+          });
+          if (closed()) return;
+          modelCooldowns.delete(candidate);
+          lastWorkingModel = candidate;
+          if (!chunk) return json(res, 200, completionResponse(candidate, text));
+          res.write(chunk({}, "stop"));
+          return res.end("data: [DONE]\n\n");
+        } catch (cause) {
+          if (closed()) return;
+          const nonReplayable = Boolean(
+            cause && typeof cause === "object" && nonReplayableErrors.has(cause),
+          );
+          if (!quota(cause) || nonReplayable || emitted || chunk || res.headersSent) throw cause;
+          coolModel(candidate, cause);
+          if (bridgeOpts.noRotate) throw cause;
+          lastQuotaError ??= cause;
+        }
+      }
+      throw freeLimitError(ordered, lastQuotaError);
     }
     return json(res, 404, { error: { message: "Not found" } });
   } catch (cause) {

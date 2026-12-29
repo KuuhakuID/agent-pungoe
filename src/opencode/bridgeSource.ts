@@ -23,7 +23,7 @@ export const OPENCODE_BRIDGE_START = [
   "});",
 ].join("\n");
 export const OPENCODE_BRIDGE_PORT = 8781;
-export const OPENCODE_BRIDGE_VERSION = "1.1.0";
+export const OPENCODE_BRIDGE_VERSION = "1.2.0";
 export const OPENCODE_BRIDGE_PROVIDER_ID = "opencode-acode";
 export const OPENCODE_BRIDGE_NAME = "OpenCode Free (Acode)";
 export const OPENCODE_BRIDGE_BASE_URL = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/v1`;
@@ -34,6 +34,8 @@ export type OpenCodeBridgeHealth = {
   version?: string;
   models: string[];
   error?: string;
+  cooldownCount?: number;
+  nextResetMs?: number;
 };
 
 export function parseOpenCodeBridgeModels(raw: string): string[] {
@@ -49,6 +51,9 @@ export function parseOpenCodeBridgeResponse(raw: string):
   | {
       ok?: boolean;
       version?: string;
+      models?: number;
+      cooldownCount?: number;
+      nextResetMs?: number;
       data?: Array<{ id?: string }>;
     }
   | undefined {

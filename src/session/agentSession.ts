@@ -229,6 +229,10 @@ export async function disposeOpenCodeBridges(): Promise<void> {
   await Promise.allSettled(states.map(async (state) => (await state.daemon)?.stop()));
 }
 
+const SHADOW_WAIT_MIN_MS = 750;
+const SHADOW_WAIT_MAX_MS = 5_000;
+const SHADOW_QUEUE_WAIT_MS = 5_000;
+
 /** The session task list, stored with the conversation so it follows forks and restarts. */
 const TasksDoc = defineDoc<{ store: JsonValue }>({
   kind: "acode.tasks",
@@ -1406,6 +1410,10 @@ export class AgentSession {
   }
 
   #shadowFallbackReason?: string;
+  /** Observed Shadow Git snapshot runtime in ms, used to size the adaptive pre-tool wait. */
+  #shadowSnapshotMs?: number;
+  /** In-flight Shadow Git snapshot jobs for queue-aware pre-tool waiting. */
+  #shadowJobs = new Set<{ startedAt?: number }>();
   /** Sovereign lifecycle hook engine, created lazily with the session's shell runner. */
   #hookEngineInstance: HookEngine | undefined;
   get #hookEngine(): HookEngine {
@@ -1442,7 +1450,8 @@ export class AgentSession {
   /**
    * Sovereign Shadow Git: before a mutating tool call, snapshot the worktree into the hidden
    * `.acode-shadow-git` repo. Terminal folders only (shell); SAF folders fall back to the
-   * upstream EditsDoc per-turn snapshots. Bound the wait so slow Git never stalls a turn.
+   * upstream EditsDoc per-turn snapshots. The wait adapts to recent snapshot timing and queue
+   * depth, but stays bounded so slow Git never stalls a turn.
    */
   async #maybeShadowSnapshot(toolName: string, signal?: AbortSignal): Promise<void> {
     const settings = sovereignSettings().value;
@@ -1454,32 +1463,87 @@ export class AgentSession {
     }
     const label = `${toolName} @ ${new Date().toISOString()}`;
     const script = shadowSnapshotScript(root, label, settings.shadowGitRetention);
+    const meta: { startedAt?: number } = {};
+    this.#shadowJobs.add(meta);
     let started = false;
+    let onStarted: (() => void) | undefined;
     const { id, done } = this.#background.enqueue("Shadow Git snapshot", async (jobSignal) => {
       started = true;
+      meta.startedAt = Date.now();
+      onStarted?.();
       const output = await this.#shadowExec(script, jobSignal);
       if (!output.trim()) throw new Error("Shadow snapshot failed");
       this.#shadowFallbackReason = undefined;
     });
-    const cancel = () => this.#background.cancel(id);
-    signal?.addEventListener("abort", cancel, { once: true });
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<void>((resolve) => {
-      timer = setTimeout(() => {
-        if (!started) this.#background.cancel(id);
-        this.#logShadowFallback("snapshot exceeded the pre-tool wait");
-        resolve();
-      }, 750);
+    let resolveWait: (() => void) | undefined;
+    const wait = new Promise<void>((resolve) => {
+      resolveWait = resolve;
     });
-    const settled = done.then((job) => {
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      resolveWait?.();
+    };
+    const cancel = () => {
+      this.#background.cancel(id);
+      this.#shadowJobs.delete(meta);
+      finish();
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    const enqueuedAt = Date.now();
+    const schedule = (delay: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(
+        () => {
+          if (finished) return;
+          if (!started) {
+            const queuedFor = Date.now() - enqueuedAt;
+            if (queuedFor < SHADOW_QUEUE_WAIT_MS) {
+              schedule(Math.min(250, SHADOW_QUEUE_WAIT_MS - queuedFor));
+              return;
+            }
+            this.#background.cancel(id);
+            this.#shadowJobs.delete(meta);
+          }
+          this.#logShadowFallback("snapshot exceeded the pre-tool wait");
+          finish();
+        },
+        Math.max(0, delay),
+      );
+    };
+    onStarted = () => {
+      if (!finished) schedule(this.#shadowWaitBudget());
+    };
+    const settled = done.then((result) => {
       signal?.removeEventListener("abort", cancel);
-      if (job.status === "failed" && !job.cancelled) this.#logShadowFallback("snapshot failed");
+      this.#shadowJobs.delete(meta);
+      if (meta.startedAt !== undefined && !result.cancelled) {
+        const elapsed = Math.max(0, Date.now() - meta.startedAt);
+        this.#shadowSnapshotMs =
+          this.#shadowSnapshotMs === undefined
+            ? elapsed
+            : Math.round(this.#shadowSnapshotMs * 0.6 + elapsed * 0.4);
+      }
+      if (result.status === "failed" && !result.cancelled)
+        this.#logShadowFallback("snapshot failed");
     });
+    settled.then(finish, finish);
+    schedule(started ? this.#shadowWaitBudget() : SHADOW_QUEUE_WAIT_MS);
     try {
-      await Promise.race([settled, deadline]);
+      await wait;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
     }
+  }
+
+  #shadowWaitBudget(): number {
+    const observed = this.#shadowSnapshotMs;
+    if (observed === undefined) return SHADOW_WAIT_MIN_MS;
+    return Math.min(SHADOW_WAIT_MAX_MS, Math.max(SHADOW_WAIT_MIN_MS, Math.ceil(observed * 2)));
   }
 
   #logShadowFallback(reason: string): void {
@@ -2183,19 +2247,43 @@ export async function probeOpenCodeBridgeHealth(
   shell?: TerminalShell,
 ): Promise<OpenCodeBridgeHealth> {
   let version: string | undefined;
+  let cooldownCount: number | undefined;
+  let nextResetMs: number | undefined;
   try {
     const health = parseOpenCodeBridgeResponse(
       await bridgeProbe(shell, OPENCODE_BRIDGE_HEALTH_URL, 2),
     );
     if (health?.ok === true) {
       version = typeof health.version === "string" ? health.version : undefined;
+      cooldownCount =
+        typeof health.cooldownCount === "number" && Number.isFinite(health.cooldownCount)
+          ? health.cooldownCount
+          : undefined;
+      nextResetMs =
+        typeof health.nextResetMs === "number" && Number.isFinite(health.nextResetMs)
+          ? health.nextResetMs
+          : undefined;
       const models = parseOpenCodeBridgeModels(
         await bridgeProbe(shell, `${OPENCODE_BRIDGE_BASE_URL}/models?cached=1`, 2),
       );
-      return { ok: true, version, models };
+      return {
+        ok: true,
+        version,
+        models,
+        ...(cooldownCount === undefined ? {} : { cooldownCount }),
+        ...(nextResetMs === undefined ? {} : { nextResetMs }),
+      };
     }
   } catch {
-    if (version) return { ok: true, version, models: [], error: "Cached models are unavailable." };
+    if (version)
+      return {
+        ok: true,
+        version,
+        models: [],
+        error: "Cached models are unavailable.",
+        ...(cooldownCount === undefined ? {} : { cooldownCount }),
+        ...(nextResetMs === undefined ? {} : { nextResetMs }),
+      };
   }
   return { ok: false, models: [], error: "OpenCode Bridge did not respond on port 8781." };
 }
