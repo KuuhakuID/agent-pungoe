@@ -1,3 +1,7 @@
+import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+
+const LESSONS_PATH = ".agents/lessons.json";
+
 export interface LessonInput {
   scope: string;
   symptom: string;
@@ -11,6 +15,36 @@ export interface LessonEntry extends LessonInput {
 }
 
 export type LessonsLedger = readonly Readonly<LessonEntry>[];
+
+export async function loadLessons(
+  workspace: Pick<AcodeWorkspace, "readText">,
+): Promise<LessonsLedger> {
+  try {
+    const value: unknown = JSON.parse(await workspace.readText(LESSONS_PATH));
+    if (!Array.isArray(value) || !value.every(isLesson)) return [];
+    return value;
+  } catch {
+    return [];
+  }
+}
+
+export async function saveLessons(
+  workspace: Pick<AcodeWorkspace, "writeText">,
+  ledger: LessonsLedger,
+): Promise<void> {
+  await workspace.writeText(LESSONS_PATH, JSON.stringify(ledger, null, 2) + "\n");
+}
+
+function isLesson(value: unknown): value is LessonEntry {
+  if (!value || typeof value !== "object") return false;
+  const { id, scope, symptom, fix, hits, updatedAt } = value as Partial<LessonEntry>;
+  return (
+    [id, scope, symptom, fix, updatedAt].every((field) => typeof field === "string") &&
+    typeof hits === "number" &&
+    Number.isSafeInteger(hits) &&
+    hits > 0
+  );
+}
 
 function oneLine(value: string): string {
   return value.trim().replace(/\s+/g, " ");

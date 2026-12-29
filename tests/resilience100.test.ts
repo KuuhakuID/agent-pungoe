@@ -899,9 +899,9 @@ describe("Provider and UI compatibility with Chrome 90", () => {
   });
 
   it("enforces a strict 3,100,000-byte main bundle ceiling", () => {
-    expect(source("esbuild.config.mjs")).toMatch(
-      /if \(output\.bytes >= 3_100_000\) \{\s*throw new Error/,
-    );
+    const config = source("esbuild.config.mjs");
+    expect(config).toContain("const mainLimit = 3_100_000;");
+    expect(config).toMatch(/if \(output\.bytes >= mainLimit\) \{\s*throw new Error/);
   });
 
   it("keeps Array.at calls out of WebView UI source files", () => {

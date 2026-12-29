@@ -1,14 +1,19 @@
 import { FileText, RotateCcw } from "lucide-preact";
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { AgentController } from "../app/agentController";
-import { getBootSnapshot } from "../core/bootMetrics";
+import { getBootSnapshot as localBootSnapshot } from "../core/bootMetrics";
 import { buildDiagnosticsReport } from "../core/diagnosticsReport";
+import { scanDiffForLeaks, type LeakFinding } from "../core/leakGuard";
 import type { ShadowCheckpoint } from "../core/shadowGit";
 import { sovereignSettings } from "../core/sovereignSettings";
 import { OPENCODE_BRIDGE_PORT, type OpenCodeBridgeHealth } from "../opencode/bridgeSource";
 import { redactSecrets } from "../platform/secretRedaction";
 import { CopyButton } from "./CopyButton";
 import { Sheet } from "./Sheet";
+import { MemoryEditor } from "./MemoryEditor";
+import { PromptPackPicker } from "./PromptPackPicker";
+import { ShadowGitTimeline } from "./ShadowGitTimeline";
+import { SkillBrowser } from "./SkillBrowser";
 
 export function BridgeHealthStatus({ health }: { health?: OpenCodeBridgeHealth }) {
   return (
@@ -71,9 +76,13 @@ const DIAGNOSTICS_PATH = ".agents/diagnostics-report.md";
 export function DeviceDoctorSheet({
   controller,
   onClose,
+  getBootSnapshot = localBootSnapshot,
+  onInsertPrompt,
 }: {
   controller: AgentController;
   onClose: () => void;
+  getBootSnapshot?: typeof localBootSnapshot;
+  onInsertPrompt?: (prompt: string) => void;
 }) {
   const userAgent = navigator.userAgent;
   const [oem, setOem] = useState(OEM_GUIDES.findIndex((guide) => guide.hint.test(userAgent)));
@@ -83,6 +92,11 @@ export function DeviceDoctorSheet({
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState("");
+  const [view, setView] = useState<"Skills" | "Prompt packs" | "Memory">();
+  const readMemory = useCallback(
+    (path: string) => controller.readWorkspaceText(path, true),
+    [controller],
+  );
   const boot = getBootSnapshot();
   const guide = OEM_GUIDES[oem];
 
@@ -155,6 +169,43 @@ export function DeviceDoctorSheet({
             <h2>Device Doctor</h2>
           </header>
           <div class="oc-body device-doctor">
+            <nav class="prompt-pack" aria-label="Workspace panels">
+              {(["Skills", "Prompt packs", "Memory"] as const).map((item) => (
+                <button
+                  type="button"
+                  key={item}
+                  class="sovereign-chip"
+                  aria-pressed={view === item}
+                  disabled={item !== "Prompt packs" && !controller.state.workspace}
+                  onClick={() => setView(view === item ? undefined : item)}
+                >
+                  {item}
+                </button>
+              ))}
+            </nav>
+            {view === "Skills" && (
+              <SkillBrowser
+                skills={controller.skillCards()}
+                onToggle={(name, enabled) => controller.setSkillEnabled(name, enabled)}
+              />
+            )}
+            {view === "Prompt packs" && onInsertPrompt && (
+              <PromptPackPicker
+                custom={controller.state.commands
+                  .filter(({ source }) => source === "prompt")
+                  .map(({ name }) => name)}
+                onPick={(prompt) => {
+                  onClose();
+                  onInsertPrompt(prompt);
+                }}
+              />
+            )}
+            {view === "Memory" && (
+              <MemoryEditor
+                read={readMemory}
+                save={(path, text) => controller.writeWorkspaceText(path, text)}
+              />
+            )}
             <section>
               <h3>Cold start · {boot.totalMs.toFixed(1)} ms</h3>
               {boot.marks.length > 0 ? (
@@ -247,10 +298,58 @@ export function DeviceDoctorSheet({
               {!controller.state.workspace && <p>Open a project folder to save the report.</p>}
               {saveStatus && <p role="status">{saveStatus}</p>}
             </section>
+            <DiffLeakScanner />
           </div>
         </>
       )}
     </Sheet>
+  );
+}
+
+export function DiffLeakScanner() {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [findings, setFindings] = useState<LeakFinding[]>();
+  return (
+    <section class="diff-leak-scanner">
+      <textarea
+        ref={input}
+        aria-label="Paste diff or text"
+        placeholder="Paste diff or text"
+        spellcheck={false}
+      />
+      <button
+        type="button"
+        class="sovereign-chip"
+        onClick={() => {
+          const field = input.current;
+          if (!field) return;
+          const text = field.value;
+          field.value = "";
+          const diff = /^(?:diff --git |@@ |--- [^\r\n]+\r?\n\+\+\+ )/m.test(text)
+            ? text
+            : text.replace(/^/gm, "+ ");
+          setFindings(scanDiffForLeaks(diff));
+        }}
+      >
+        Scan Diff for Leaks
+      </button>
+      {findings && (
+        <>
+          <p role="status">
+            {findings.length} {findings.length === 1 ? "finding" : "findings"}
+          </p>
+          {findings.length > 0 && (
+            <ul>
+              {findings.map(({ line, kind, message }) => (
+                <li key={`${line}-${kind}`}>
+                  Line {line} · {kind} · {message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -363,16 +462,18 @@ export function CheckpointTimeline({
 }) {
   const [checkpoints, setCheckpoints] = useState<ShadowCheckpoint[] | undefined>(undefined);
   const [mode, setMode] = useState<"git" | "edits" | "none">("none");
-  const [confirmId, setConfirmId] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const inspect = useCallback(
+    async (id: string) => redactSecrets(await controller.inspectShadowCheckpoint(id)),
+    [controller],
+  );
 
   useEffect(() => {
     let live = true;
     void (async () => {
       const loaded = await controller.shadowCheckpoints().catch(() => undefined);
-      if (!live || !loaded) return;
-      setCheckpoints(loaded.checkpoints);
-      setMode(loaded.mode);
+      if (!live) return;
+      setCheckpoints(loaded?.checkpoints ?? []);
+      setMode(loaded?.mode ?? "none");
     })();
     return () => {
       live = false;
@@ -380,16 +481,12 @@ export function CheckpointTimeline({
   }, [controller]);
 
   const restore = async (id: string) => {
-    setBusyId(id);
     try {
       const message = await controller.restoreShadowCheckpoint(id);
       onToast(message);
       onClose();
     } catch (error) {
-      onToast(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusyId(null);
-      setConfirmId(null);
+      onToast(redactSecrets(error instanceof Error ? error.message : String(error)));
     }
   };
 
@@ -418,39 +515,11 @@ export function CheckpointTimeline({
                 turn in Terminal folders; SAF folders keep per-turn edit snapshots instead.
               </p>
             ) : (
-              <ul class="checkpoint-list">
-                {checkpoints.map((cp) => (
-                  <li key={cp.id} class="checkpoint-row">
-                    <div class="checkpoint-copy">
-                      <strong>{cp.label}</strong>
-                      <small>
-                        {new Date(cp.timestamp).toLocaleString()} · {cp.id}
-                      </small>
-                      {cp.summary ? <span class="checkpoint-summary">{cp.summary}</span> : null}
-                    </div>
-                    {confirmId === cp.id ? (
-                      <button
-                        type="button"
-                        class="checkpoint-restore confirm"
-                        disabled={busyId === cp.id}
-                        onClick={() => void restore(cp.id)}
-                      >
-                        {busyId === cp.id ? "Restoring…" : "Confirm restore"}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        class="checkpoint-restore"
-                        onClick={() => setConfirmId(cp.id)}
-                        aria-label={`Restore checkpoint ${cp.label}`}
-                      >
-                        <RotateCcw size={14} strokeWidth={2} aria-hidden="true" />
-                        <span>Restore</span>
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
+              <ShadowGitTimeline
+                checkpoints={checkpoints}
+                onInspect={mode === "git" ? inspect : undefined}
+                onRollback={restore}
+              />
             )}
           </div>
         </>

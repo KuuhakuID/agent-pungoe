@@ -23,6 +23,7 @@ export type ComposerDraft = {
 export type UserPart =
   | { type: "text"; text: string }
   | { type: "file"; path: string }
+  | { type: "context"; name: string }
   | {
       type: "attachment";
       name: string;
@@ -50,8 +51,11 @@ export function filePlaceholder(name: string): string {
   return `[#file ${name.replace(/\]/g, "") || "file"}]`;
 }
 
-const TOKEN =
-  /@((?:[\w.-]+\/)+[\w.-]+|[\w.-]+\.[A-Za-z][\w.-]*)|\[#image\s+([^\]]+)\]|\[#file\s+([^\]]+)\]|\[paste #(\d+)( (\+\d+ lines|\d+ chars))?\]/g;
+export const CONTEXT_MENTIONS = ["symbol", "diff", "logcat", "terminal"] as const;
+const TOKEN = new RegExp(
+  `@${String.raw`((?:[\w.-]+\/)+[\w.-]+|[\w.-]+\.[A-Za-z][\w.-]*)|\[#image\s+([^\]]+)\]|\[#file\s+([^\]]+)\]|\[paste #(\d+)( (\+\d+ lines|\d+ chars))?\]`}|@(${CONTEXT_MENTIONS.join("|")})${String.raw`(?![\w/-])`}`,
+  "g",
+);
 const ATTACHMENTS = /\n*<attached_files>\n[\s\S]*?\n<\/attached_files>\s*$/;
 
 export function mentionedFilePaths(text: string): string[] {
@@ -67,20 +71,23 @@ export function mentionedFilePaths(text: string): string[] {
 
 export function splitUserText(
   text: string,
-): Array<Extract<UserPart, { type: "text" | "file" | "attachment" | "imageRef" | "paste" }>> {
+): Array<
+  Extract<UserPart, { type: "text" | "file" | "attachment" | "imageRef" | "paste" | "context" }>
+> {
   const parts: Array<
-    Extract<UserPart, { type: "text" | "file" | "attachment" | "imageRef" | "paste" }>
+    Extract<UserPart, { type: "text" | "file" | "attachment" | "imageRef" | "paste" | "context" }>
   > = [];
   const source = stripAttachedFiles(text ?? "");
   let cursor = 0;
   TOKEN.lastIndex = 0;
   for (const match of source.matchAll(TOKEN)) {
     const start = match.index ?? 0;
-    if (match[1] && isEmailAt(source, start)) continue;
+    if ((match[1] || match[7]) && isEmailAt(source, start)) continue;
     if (start > cursor) parts.push({ type: "text", text: source.slice(cursor, start) });
     if (match[2]) parts.push({ type: "imageRef", name: match[2] });
     else if (match[3]) parts.push({ type: "attachment", name: match[3] });
     else if (match[4]) parts.push({ type: "paste", id: Number(match[4]), label: match[0] });
+    else if (match[7]) parts.push({ type: "context", name: match[7] });
     else parts.push({ type: "file", path: match[1]! });
     cursor = start + match[0].length;
   }

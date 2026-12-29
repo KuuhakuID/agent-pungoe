@@ -201,9 +201,16 @@ const sovereignBridge = {
   },
 };
 
+const panelEntries = {
+  "sovereign-panels": "src/ui/sidecars/sovereignPanelsRuntime.ts",
+  "opencode-panel": "src/ui/sidecars/opencodePanelRuntime.ts",
+  "settings-sheet": "src/ui/sidecars/settingsSheetRuntime.ts",
+};
+
 const buildConfig = {
   entryPoints: {
     main: "src/main.ts",
+    ...panelEntries,
     "diff-view": "src/ui/diffViewRuntime.ts",
     "mermaid-view": "src/ui/mermaidViewRuntime.ts",
     "codemode-worker": "src/codemode/worker.ts",
@@ -256,12 +263,45 @@ const buildConfig = {
     console.log("Building for production...");
     const result = await esbuild.build(buildConfig);
     const output = result.metafile.outputs["dist/main.js"];
+    const mainLimit = 3_100_000;
+    const sidecars = Object.fromEntries(
+      Object.entries(result.metafile.outputs)
+        .filter(([file]) => file.endsWith(".js") && file !== "dist/main.js")
+        .map(([file, entry]) => [path.basename(file), entry.bytes]),
+    );
+    for (const name of Object.keys(panelEntries)) {
+      const file = `${name}.js`;
+      if (!sidecars[file] || !(await fs.stat(path.join("dist", file))).size) {
+        throw new Error(`Missing or empty panel sidecar: ${file}`);
+      }
+    }
+    for (const file of Object.keys(output.inputs)) {
+      if (
+        /^src\/ui\/(SovereignPanels|OpenCodePanel|SovereignSettingsSheet|ShadowGitTimeline|SkillBrowser|PromptPackPicker|MemoryEditor)\.tsx$/.test(
+          file,
+        )
+      ) {
+        throw new Error(`Lazy panel included in main.js: ${file}`);
+      }
+    }
     const topInputs = Object.entries(output.inputs)
       .sort(([, a], [, b]) => b.bytesInOutput - a.bytesInOutput)
-      .slice(0, 12);
-    console.log("Top 12 inputs in dist/main.js (bytesInOutput)");
-    for (const [file, { bytesInOutput }] of topInputs) console.log(`  ${bytesInOutput}  ${file}`);
-    console.log(`dist/main.js: ${output.bytes} bytes, ${3_100_000 - output.bytes} bytes headroom`);
+      .slice(0, 20)
+      .map(([file, { bytesInOutput }]) => ({ file, bytesInOutput }));
+    const report = {
+      version: JSON.parse(await fs.readFile("plugin.json", "utf8")).version,
+      mainBytes: output.bytes,
+      mainLimit,
+      headroomBytes: mainLimit - output.bytes,
+      sidecars,
+      topInputs,
+    };
+    // pack-zip includes the entire dist directory.
+    await fs.mkdir("reports", { recursive: true });
+    await fs.writeFile("reports/bundle-report.json", JSON.stringify(report, null, 2) + "\n");
+    console.log("Top 20 inputs in dist/main.js (bytesInOutput)");
+    for (const { file, bytesInOutput } of topInputs) console.log(`  ${bytesInOutput}  ${file}`);
+    console.log(`dist/main.js: ${output.bytes} bytes, ${report.headroomBytes} bytes headroom`);
     const externalImports = Object.values(result.metafile.outputs).flatMap((entry) =>
       entry.imports.filter((item) => item.external),
     );
@@ -271,7 +311,7 @@ const buildConfig = {
       );
     }
     // Keep the agent and provider SDKs within the mobile bundle budget.
-    if (output.bytes >= 3_100_000) {
+    if (output.bytes >= mainLimit) {
       throw new Error(`AI bundle must be under 3,100,000 bytes: ${output.bytes} bytes`);
     }
     await packZip();

@@ -51,7 +51,7 @@ export function formatOutput(output: readonly CodemodeOutputItem[]): OutputBlock
 export function joinAdjacentText(items: readonly OutputBlock[]): OutputBlock[] {
   const joined: OutputBlock[] = [];
   for (const item of items) {
-    const last = joined.at(-1);
+    const last = joined[joined.length - 1];
     if (item.type === "text" && last?.type === "text") {
       const separator = last.text === "" || last.text.endsWith("\n") ? "" : "\n";
       joined[joined.length - 1] = { type: "text", text: `${last.text}${separator}${item.text}` };

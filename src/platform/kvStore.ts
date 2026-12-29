@@ -215,6 +215,7 @@ function idbKeys(store: IDBObjectStore): Promise<string[]> {
 
 function clone<T>(value: T): T {
   if (value === undefined) return value;
-  if (typeof structuredClone === "function") return structuredClone(value);
+  const cloneValue = globalThis.structuredClone;
+  if (cloneValue) return cloneValue(value);
   return JSON.parse(JSON.stringify(value)) as T;
 }

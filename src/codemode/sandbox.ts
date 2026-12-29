@@ -12,8 +12,16 @@ export type { CodemodeResult } from "@earendil-works/pi-codemode";
 /** The worker as the host sees it: a Web Worker, or an in-process double in tests. */
 export type WorkerLike = {
   postMessage(message: unknown): void;
-  addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
-  addEventListener(type: "error", listener: (event: { message?: string }) => void): void;
+  addEventListener(
+    type: "message",
+    listener: (event: { data: unknown }) => void,
+    options?: AddEventListenerOptions,
+  ): void;
+  addEventListener(
+    type: "error",
+    listener: (event: { message?: string }) => void,
+    options?: AddEventListenerOptions,
+  ): void;
   terminate(): void;
 };
 
@@ -21,6 +29,8 @@ export type WorkerLike = {
 export type CodemodeRuntime = {
   wasm: WebAssembly.Module;
   createWorker(): WorkerLike;
+  disposeSignal?: AbortSignal;
+  releaseWorker?(worker: WorkerLike): void;
 };
 
 /**
@@ -38,8 +48,8 @@ export type CodemodeSandboxOptions = CodemodeSandboxBaseOptions & {
 /**
  * Pi's code-mode sandbox with each VM in a Web Worker. Tools, globals, store, timeouts, aborts and
  * the bridge are pi's own (`CodemodeSandboxBase`); this only decides where the VM runs, because
- * pi's `CodemodeSandbox` needs Node's `worker_threads`. Each `execute()` gets its own worker, so a
- * runaway script is killed with `terminate()` and cannot affect a later run.
+ * pi's `CodemodeSandbox` needs Node's `worker_threads`. Each execution has exclusive use of a
+ * worker. Only a cleanly disposed VM may return its worker to the pool.
  */
 export class CodemodeSandbox extends CodemodeSandboxBase {
   constructor({ runtime, ...options }: CodemodeSandboxOptions) {
@@ -67,9 +77,30 @@ function webWorkerLauncher(runtime: () => Promise<CodemodeRuntime>): VmLauncher 
     } catch (error) {
       throw new Error(`Failed to start worker: ${errorMessage(error)}`);
     }
-    worker.addEventListener("message", ({ data: message }) => events.message(message));
-    worker.addEventListener("error", (event) =>
-      events.failure({ kind: "sandbox", message: event.message || "The script worker failed" }),
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    loaded.disposeSignal?.addEventListener(
+      "abort",
+      () => {
+        events.failure({ kind: "aborted", message: "Codemode runtime disposed" });
+      },
+      options,
+    );
+    let reusable = false;
+    worker.addEventListener(
+      "message",
+      ({ data: message }) => {
+        reusable = (message as { type?: string } | null)?.type === "done";
+        events.message(message);
+      },
+      options,
+    );
+    worker.addEventListener(
+      "error",
+      (event) => {
+        events.failure({ kind: "sandbox", message: event.message || "The script worker failed" });
+      },
+      options,
     );
     const init: WorkerInit = {
       type: "init",
@@ -78,10 +109,21 @@ function webWorkerLauncher(runtime: () => Promise<CodemodeRuntime>): VmLauncher 
       interrupt,
       maxStackSize: WORKER_MAX_STACK_SIZE,
     };
-    worker.postMessage(init);
+    try {
+      worker.postMessage(init);
+    } catch (error) {
+      listeners.abort();
+      worker.terminate();
+      throw error;
+    }
     return {
       post: (message) => worker.postMessage(message),
       stop: async () => {
+        listeners.abort();
+        if (reusable && loaded.releaseWorker) {
+          loaded.releaseWorker(worker);
+          return;
+        }
         if (interrupt) Atomics.store(new Int32Array(interrupt), 0, 1);
         try {
           worker.terminate();

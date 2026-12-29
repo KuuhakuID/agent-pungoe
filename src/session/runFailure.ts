@@ -1,5 +1,6 @@
 import type { LiveState } from "@earendil-works/pi-durable";
 import type { RunFailureNotice } from "../core/types";
+import { classifyError } from "../core/errorClassifier";
 
 /** Why a prompt went unanswered, for the user: Pi's detail when it has one. */
 export function describeUnanswered(reason: string, detail: unknown): string {
@@ -56,9 +57,11 @@ export function failureNotice(
     failure.reason === "turn_limit"
       ? describeUnanswered(failure.reason, failure.detail)
       : (error ?? describeUnanswered(failure.reason, failure.detail));
+  const { kind, advice } = classifyError(message);
   return {
     title: TITLES[failure.reason] ?? "Request failed",
-    message,
+    message:
+      failure.reason !== "turn_limit" && kind !== "unknown" ? `${message}\n${advice}` : message,
     retryable: RETRYABLE.has(failure.reason),
     signIn:
       failure.reason === "model_error" &&

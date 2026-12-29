@@ -155,6 +155,14 @@ export function shadowListScript(projectDir: string, limit = 50): string {
   return `git --git-dir=${shellQuote(gitDir)} --work-tree=${shellQuote(dir)} log --format='%H%x09%ct%x09%s' -${limit} 2>/dev/null || echo none`;
 }
 
+/** Read only the changed-file summary for a shadow checkpoint. */
+export function shadowInspectScript(projectDir: string, id: string): string {
+  if (!/^[0-9a-f]{7,64}$/i.test(id)) throw new Error("Invalid Shadow Git checkpoint.");
+  const dir = projectDir.replace(/\/+$/, "") || "/";
+  const gitDir = `${dir}/${SHADOW_GIT_DIR}`;
+  return `git --git-dir=${shellQuote(gitDir)} --work-tree=${shellQuote(dir)} show --no-ext-diff --format= --stat --stat-count=30 ${shellQuote(id)} --`;
+}
+
 /** Parse `git log --format='%H%x09%ct%x09%s'` output into checkpoints. */
 export function parseShadowLog(output: string): ShadowCheckpoint[] {
   const checkpoints: ShadowCheckpoint[] = [];

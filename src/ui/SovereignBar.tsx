@@ -41,6 +41,8 @@ export function SovereignBar({
   onOpenSettings,
   onOpenOpenCode,
   onOpenDeviceDoctor,
+  phaseEnabled,
+  onTogglePhase,
   onToast,
 }: {
   controller: AgentController;
@@ -49,6 +51,8 @@ export function SovereignBar({
   onOpenSettings: () => void;
   onOpenOpenCode: () => void;
   onOpenDeviceDoctor: () => void;
+  phaseEnabled: boolean;
+  onTogglePhase: () => void;
   onToast: (message: string) => void;
 }) {
   const [settings, setSettings] = useState(sovereignSettings().value);
@@ -118,6 +122,14 @@ export function SovereignBar({
           </button>
         ))}
       </div>
+      <button
+        type="button"
+        class="sovereign-chip"
+        aria-pressed={phaseEnabled}
+        onClick={onTogglePhase}
+      >
+        Phases
+      </button>
       <button
         type="button"
         class={`sovereign-god${settings.godMode ? " on" : ""}`}

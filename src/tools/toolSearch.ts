@@ -31,6 +31,8 @@ export const DEFERRED_BUILTIN_TOOLS: ReadonlySet<string> = new Set([
   "device_adb",
   "device_app",
   "android_settings",
+  "symbol_outline",
+  "cross_ref",
   "memory_add",
   "memory_replace",
   "memory_remove",

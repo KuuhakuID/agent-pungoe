@@ -5,6 +5,7 @@ export type DiffViewInput = {
   path: string;
   oldContents: string;
   newContents: string;
+  onApplySelection?: (nextContents: string) => void;
 };
 
 export type AcodeDiffViewRuntime = {
@@ -58,7 +59,11 @@ export function loadMermaidRuntime(): Promise<AcodeMermaidRuntime> {
 }
 
 /** Load a script shipped next to `main.js` once and resolve the global it defines. */
-function loadRuntimeScript<T>(file: string, label: string, read: () => T | undefined): Promise<T> {
+export function loadRuntimeScript<T>(
+  file: string,
+  label: string,
+  read: () => T | undefined,
+): Promise<T> {
   const ready = read();
   if (ready) return Promise.resolve(ready);
   const existing = runtimePromises.get(file) as Promise<T> | undefined;
@@ -74,7 +79,10 @@ function loadRuntimeScript<T>(file: string, label: string, read: () => T | undef
     script.onload = () => {
       const runtime = read();
       if (runtime) resolve(runtime);
-      else reject(new Error(`The ${label} did not initialize.`));
+      else {
+        script.remove();
+        reject(new Error(`The ${label} did not initialize.`));
+      }
     };
     script.onerror = () => {
       script.remove();
@@ -82,9 +90,8 @@ function loadRuntimeScript<T>(file: string, label: string, read: () => T | undef
     };
     document.head.append(script);
   });
-  const settled = pending.catch((error) => {
+  const settled = pending.finally(() => {
     runtimePromises.delete(file);
-    throw error;
   });
   runtimePromises.set(file, settled);
   return settled;

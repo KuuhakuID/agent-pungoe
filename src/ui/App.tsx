@@ -17,7 +17,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { AgentController, CommandPanelData } from "../app/agentController";
 import type { ComposerRequest } from "../app/agentActions";
 import type { Mailbox } from "../core/events";
+import { getBootSnapshot } from "../core/bootMetrics";
+import { sovereignSettings } from "../core/sovereignSettings";
 import { PERMISSION_MODES } from "../core/schema";
+import { transitionPhase, type Phase } from "../core/phaseMachine";
+import { classifyMutationRisk } from "../permissions/mutationGate";
 import type {
   ChatSummary,
   MutationDecision,
@@ -45,10 +49,9 @@ import { buildTurns, formatWorkDuration, turnDurationMs, type ChatTurn } from ".
 import { useChatScroll } from "./useChatScroll";
 import { AskCard } from "./AskCard";
 import { TaskSheet, TaskTray, taskStatusLine } from "./TaskTray";
-import { SovereignSettingsSheet } from "./SovereignSettingsSheet";
+import { loadSidecarRuntime, type Panel } from "./sidecarLoader";
 import { SovereignBar } from "./SovereignBar";
-import { ArtifactDrawer, CheckpointTimeline, DeviceDoctorSheet } from "./SovereignPanels";
-import { OpenCodePanel } from "./OpenCodePanel";
+import { PhaseBar } from "./PhaseBar";
 import { ChangedFiles } from "./ChangedFiles";
 import { shareFileIconStyles } from "./hostIcons";
 import { WorkingIndicator, WorkLog } from "./WorkLog";
@@ -93,6 +96,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
   const [sovereignOpen, setSovereignOpen] = useState(false);
   const [openCodeOpen, setOpenCodeOpen] = useState(false);
   const [deviceDoctorOpen, setDeviceDoctorOpen] = useState(false);
+  const [phase, setPhase] = useState<Phase | null>(null);
   const [dismissedTray, setDismissedTray] = useState("");
   const [resuming, setResuming] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -126,7 +130,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
     : waitingOnAsk
       ? "Waiting for your answer"
       : taskStatusLine(state.tasks);
-  const trayKey = `${state.activeChatId ?? ""}:${state.tasks.map((task) => task.id).join(",")}`;
+  const trayKey = `${state.activeChatId ?? ""}:${state.tasks.map((task) => task.id).join(",")}:${state.backgroundJob?.id ?? ""}`;
   useEffect(() => {
     setDismissedTray("");
   }, [state.activeChatId]);
@@ -729,14 +733,19 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
               onApprove={(decision) => controller.approve(decision)}
             />
           )}
-          {state.tasks.length > 0 && !state.questionnaire && dismissedTray !== trayKey && (
-            <TaskTray
-              tasks={state.tasks}
-              running={running}
-              onOpen={() => setTasksOpen(true)}
-              onDismiss={() => setDismissedTray(trayKey)}
-            />
-          )}
+          {(state.tasks.length > 0 ||
+            state.backgroundJob?.status === "queued" ||
+            state.backgroundJob?.status === "running") &&
+            !state.questionnaire &&
+            dismissedTray !== trayKey && (
+              <TaskTray
+                tasks={state.tasks}
+                backgroundJob={state.backgroundJob}
+                running={running}
+                onOpen={() => setTasksOpen(true)}
+                onDismiss={() => setDismissedTray(trayKey)}
+              />
+            )}
         </div>
 
         {sponsor.placement && (
@@ -750,8 +759,17 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
           onOpenSettings={() => setSovereignOpen(true)}
           onOpenOpenCode={() => setOpenCodeOpen(true)}
           onOpenDeviceDoctor={() => setDeviceDoctorOpen(true)}
+          phaseEnabled={phase !== null}
+          onTogglePhase={() => setPhase((current) => transitionPhase(current, "toggle"))}
           onToast={showToast}
         />
+        <PhaseBar phase={phase} onChange={setPhase} />
+        {state.contextOverBudget && (
+          <small class="context-budget-notice" role="status">
+            Context exceeds the safe input budget of{" "}
+            {state.contextPlan?.safeInputTokens.toLocaleString()} tokens.
+          </small>
+        )}
         <Composer
           ref={composerRef}
           controller={controller}
@@ -801,24 +819,47 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
         />
       )}
       {artifactsOpen && (
-        <ArtifactDrawer controller={controller} onClose={() => setArtifactsOpen(false)} />
+        <LazyPanel
+          panel="artifacts"
+          controller={controller}
+          onClose={() => setArtifactsOpen(false)}
+        />
       )}
-      {sovereignOpen && <SovereignSettingsSheet onClose={() => setSovereignOpen(false)} />}
+      {sovereignOpen && (
+        <LazyPanel
+          panel="settings"
+          controller={controller}
+          onClose={() => setSovereignOpen(false)}
+        />
+      )}
       {openCodeOpen && (
-        <OpenCodePanel controller={controller} onClose={() => setOpenCodeOpen(false)} />
+        <LazyPanel
+          panel="opencode"
+          controller={controller}
+          onClose={() => setOpenCodeOpen(false)}
+        />
       )}
       {deviceDoctorOpen && (
-        <DeviceDoctorSheet
+        <LazyPanel
+          panel="doctor"
           key={state.workspace?.id}
           controller={controller}
           onClose={() => setDeviceDoctorOpen(false)}
+          onInsertPrompt={(prompt) => {
+            const composer = composerRef.current;
+            if (!composer) return;
+            const draft = composer.getDraft();
+            composer.restore({ ...draft, text: `${prompt} ${draft.text}` });
+            composer.focus();
+          }}
         />
       )}
       {checkpointsOpen && (
-        <CheckpointTimeline
+        <LazyPanel
+          panel="checkpoints"
+          key={state.workspace?.id}
           controller={controller}
           onClose={() => setCheckpointsOpen(false)}
-          onToast={showToast}
         />
       )}
       {settingsOpen && (
@@ -876,6 +917,83 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
       )}
       {preview && <AttachmentPreviewSheet file={preview} onClose={() => setPreview(null)} />}
     </div>
+  );
+}
+
+function LazyPanel({
+  panel,
+  controller,
+  onClose,
+  onInsertPrompt,
+}: {
+  panel: Panel;
+  controller: AgentController;
+  onClose: () => void;
+  onInsertPrompt?: (prompt: string) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  const insertPrompt = useRef(onInsertPrompt);
+  insertPrompt.current = onInsertPrompt;
+  const [attempt, retry] = useState(0);
+  const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
+  const [backId] = useState(() => backActionId("loading-panel", true));
+  useBackAction(backId, onClose, status !== "ready");
+
+  useLayoutEffect(() => {
+    const container = host.current!;
+    let active = true;
+    let unmount: (() => void) | undefined;
+    setStatus("loading");
+    void loadSidecarRuntime(panel)
+      .then((runtime) => {
+        if (!active) return;
+        unmount = runtime.mount(container, {
+          panel,
+          controller,
+          onClose: () => close.current(),
+          onInsertPrompt: (prompt) => insertPrompt.current?.(prompt),
+          onToast: showToast,
+          settings: sovereignSettings(),
+          getBootSnapshot,
+        });
+        setStatus("ready");
+      })
+      .catch(() => {
+        if (active) setStatus("failed");
+      });
+    return () => {
+      active = false;
+      unmount?.();
+    };
+  }, [panel, controller, attempt]);
+
+  // Only the sidecar's copy of Preact renders inside this element.
+  return (
+    <>
+      <div ref={host} style={{ display: "contents" }} />
+      {status !== "ready" && (
+        <div class="sheet-layer">
+          <div class="sheet-dim" style={{ opacity: 1 }} onClick={onClose} />
+          <section class="sheet" style={{ transform: "none" }}>
+            <header class="sheet-header">
+              <span role="status">
+                {status === "loading" ? "Loading panel…" : "Could not open panel."}
+              </span>
+              {status === "failed" && (
+                <button type="button" style={{ width: "auto" }} onClick={() => retry(attempt + 1)}>
+                  Retry
+                </button>
+              )}
+              <button type="button" style={{ width: "auto" }} onClick={onClose}>
+                Close
+              </button>
+            </header>
+          </section>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -2580,7 +2698,14 @@ function JumpLatest({ visible, onJump }: { visible: boolean; onJump: () => void 
   );
 }
 
-function ApprovalPanel({
+const RISK_LABELS = {
+  read: "Read-Only",
+  workspace: "Workspace Edit",
+  device: "Device Mutation",
+  destructive: "Destructive",
+} as const;
+
+export function ApprovalPanel({
   approval,
   onApprove,
 }: {
@@ -2588,6 +2713,7 @@ function ApprovalPanel({
   onApprove: (decision: MutationDecision) => void;
 }) {
   const ref = useRef<HTMLElement>(null);
+  const risk = classifyMutationRisk(approval.toolName, approval.args ?? {});
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -2606,6 +2732,9 @@ function ApprovalPanel({
                 : "Edit"}
         </span>
         <strong>{approval.title}</strong>
+        <span class={`approval-risk risk-${risk.tier}`} title={risk.label}>
+          {RISK_LABELS[risk.tier]}
+        </span>
       </header>
       <pre>{approval.preview}</pre>
       <div class="approval-actions">
@@ -2635,6 +2764,7 @@ function retryable(turn: ChatTurn): boolean {
     (part) =>
       part.type === "text" ||
       part.type === "file" ||
+      part.type === "context" ||
       part.type === "paste" ||
       (part.type === "attachment" && part.kind === "paste"),
   );

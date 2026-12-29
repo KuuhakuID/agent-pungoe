@@ -5,7 +5,7 @@ import type { Usage } from "@earendil-works/pi-ai";
  * predate a field, still adds up.
  */
 export function addUsage(total: Usage | undefined, usage: Usage): Usage {
-  if (!total) return structuredClone(usage);
+  if (!total) return usage.cost ? { ...usage, cost: { ...usage.cost } } : { ...usage };
   const sum = (a: number | undefined, b: number | undefined) => (a ?? 0) + (b ?? 0);
   // Breakdowns only some providers report: kept when either side has one, absent otherwise.
   const optional = (key: "cacheWrite1h" | "reasoning" | "imageOutput") =>

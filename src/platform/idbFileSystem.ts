@@ -447,7 +447,7 @@ function toBytes(content: string | Uint8Array): Uint8Array {
 
 function toInfo(node: NodeRecord): FileInfo {
   return {
-    name: node.path.split("/").at(-1) ?? "",
+    name: node.path.slice(node.path.lastIndexOf("/") + 1),
     path: node.path,
     kind: node.kind,
     size: node.size,

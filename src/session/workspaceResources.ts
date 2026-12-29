@@ -1,3 +1,4 @@
+import { SOVEREIGN_SEED_DIR } from "../bundled/runtimeAssets";
 import type { AcodeWorkspace, FileEntry } from "../workspace/acodeWorkspace";
 import type { PromptTemplate, Skill, WorkspaceResources } from "./promptTemplates";
 
@@ -126,7 +127,11 @@ function automaticGlobalSkillRoots(): string[] {
 function automaticGlobalPromptRoots(): string[] {
   const roots: string[] = [];
   const storage = (globalThis as { DATA_STORAGE?: string }).DATA_STORAGE;
-  if (storage) roots.push(joinUri(storage, ".pi/agent/prompts"));
+  if (storage)
+    roots.push(
+      joinUri(storage, `${SOVEREIGN_SEED_DIR}/prompts`),
+      joinUri(storage, ".pi/agent/prompts"),
+    );
   for (const folder of (globalThis as { addedFolder?: Acode.AddedFolder }).addedFolder ?? []) {
     if (/(?:^|\/)\.pi\/agent\/prompts\/?$/i.test(folder.url)) roots.push(folder.url);
   }
@@ -205,7 +210,8 @@ async function readSkill(reader: ResourceReader, path: string): Promise<Skill | 
   try {
     const parsed = parseFrontmatter(await reader.readText(path));
     const parts = path.replace(/\/+$/, "").split("/");
-    const parentName = parts.at(-2) || parts.at(-1)?.replace(/\.md$/i, "") || "skill";
+    const parentName =
+      parts[parts.length - 2] || parts[parts.length - 1]?.replace(/\.md$/i, "") || "skill";
     const name = parsed.values.name || parentName;
     const description = parsed.values.description?.trim();
     if (!description || !/^[a-z0-9-]+$/.test(name)) {

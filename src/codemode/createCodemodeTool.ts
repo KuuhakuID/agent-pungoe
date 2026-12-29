@@ -1,5 +1,5 @@
 import { type Context, withAbortSignal } from "@earendil-works/chord/context";
-import type { JsonValue } from "@earendil-works/chord/json";
+import { copyJson, type JsonValue } from "@earendil-works/chord/json";
 import type { CodemodeTool } from "@earendil-works/pi-codemode";
 import { renderToolSample, toCodemodeIdentifier } from "@earendil-works/pi-codemode/declarations";
 import { CodemodeSourceError, parseCodemodeSource } from "@earendil-works/pi-codemode/source";
@@ -169,7 +169,9 @@ export function createCodemodeTool(options: CodemodeToolOptions): ToolRegistrati
       const publish = () => {
         publishTimer ??= setTimeout(() => {
           publishTimer = undefined;
-          api.details(structuredClone(details) as unknown as JsonValue, context).catch(() => {});
+          api
+            .details(copyJson(details, { omitUndefinedProperties: true }), context)
+            .catch(() => {});
         }, 120);
       };
 
@@ -261,7 +263,10 @@ export function createCodemodeTool(options: CodemodeToolOptions): ToolRegistrati
       try {
         const store = await api.commit(
           async (tx) =>
-            structuredClone((await tx.doc(CodemodeStoreDoc, api.conversationId)).values),
+            copyJson((await tx.doc(CodemodeStoreDoc, api.conversationId)).values) as Record<
+              string,
+              JsonValue
+            >,
           context,
         );
         result = await sandbox.execute(parsed.code, { signal: context.abortSignal, store });

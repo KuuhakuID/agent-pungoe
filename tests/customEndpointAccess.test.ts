@@ -12,6 +12,7 @@ import {
   OPENCODE_BRIDGE_PROVIDER_ID,
 } from "../src/opencode/bridgeSource";
 import { App } from "../src/ui/App";
+import "../src/ui/sidecars/settingsSheetRuntime";
 import { showToast } from "../src/platform/toast";
 
 vi.mock("../src/platform/toast", () => ({ showToast: vi.fn() }));

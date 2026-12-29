@@ -12,6 +12,7 @@
  */
 import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
 import { sovereignSettings } from "./sovereignSettings";
+import { formatLessonsForPrompt, loadLessons, pruneLessons } from "./lessonsLedger";
 
 export const SOVEREIGN_SECTION = "sovereign_static";
 
@@ -78,10 +79,11 @@ export class SovereignPrefixReader {
     if (this.#frozen !== undefined) return this.#frozen || undefined;
     const settings = sovereignSettings().value;
     const mode = settings.harnessMode;
-    const [taste, memory, user] = await Promise.all([
+    const [taste, memory, user, ledger] = await Promise.all([
       this.#read("TASTE.md"),
       this.#read("MEMORY.md"),
       this.#read("USER.md"),
+      loadLessons(this.#workspace),
     ]);
     const parts: string[] = [
       `Sovereign harness mode: ${mode}. ` +
@@ -105,6 +107,8 @@ export class SovereignPrefixReader {
       );
     if (user.trim())
       parts.push(`## USER.md (frozen for this session)\n${clip(user, MEMORY_PREFIX_BUDGET_CHARS)}`);
+    const lessons = formatLessonsForPrompt(pruneLessons(ledger), 1200);
+    if (lessons) parts.push(`## Workspace lessons\n${lessons}`);
     this.#frozen = parts.join("\n\n");
     return this.#frozen || undefined;
   }

@@ -220,6 +220,10 @@ export function presentTool(
       return { kind: "search", label: "Searched files", detail: query };
     case "glob":
       return { kind: "search", label: "Found files", detail: query ?? path };
+    case "symbol_outline":
+      return { kind: "read", label: "Symbol outline", detail: path };
+    case "cross_ref":
+      return { kind: "search", label: "Cross references", detail: firstString(args, ["symbol"]) };
     case "web_search":
       return {
         kind: "web",

@@ -260,7 +260,7 @@ function normalizePosix(path: string): string {
   for (const part of path.split("/")) {
     if (!part || part === ".") continue;
     if (part === "..") {
-      if (parts.length && parts.at(-1) !== "..") {
+      if (parts.length && parts[parts.length - 1] !== "..") {
         parts.pop();
         continue;
       }

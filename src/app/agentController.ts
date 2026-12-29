@@ -486,16 +486,24 @@ export class AgentController {
   }
 
   /** Sovereign UI: read a workspace text file (artifacts drawer). */
-  async readWorkspaceText(path: string): Promise<string> {
+  async readWorkspaceText(path: string, allowMissing = false): Promise<string> {
     const session = this.#activeSession();
     if (!session) throw new Error("Open a session first.");
-    return session.readWorkspaceText(path);
+    return session.readWorkspaceText(path, allowMissing);
   }
 
   async writeWorkspaceText(path: string, text: string): Promise<"buffer" | "disk"> {
-    const workspace = this.#activeSession()?.workspace;
-    if (!workspace) throw new Error("Open a project folder before saving a report.");
-    return workspace.writeText(path, text);
+    const session = this.#activeSession();
+    if (!session) throw new Error("Open a project folder before saving.");
+    return session.writeWorkspaceText(path, text);
+  }
+
+  skillCards() {
+    return this.#activeSession()?.skillCards() ?? [];
+  }
+
+  setSkillEnabled(name: string, enabled: boolean): void {
+    this.#activeSession()?.setSkillEnabled(name, enabled);
   }
 
   async checkDeviceDoctor(): Promise<string> {
@@ -509,6 +517,12 @@ export class AgentController {
     const session = this.#activeSession();
     if (!session) return { mode: "none", checkpoints: [] };
     return session.shadowCheckpoints();
+  }
+
+  async inspectShadowCheckpoint(id: string): Promise<string> {
+    const session = this.#activeSession();
+    if (!session) throw new Error("Open a session first.");
+    return session.inspectShadowCheckpoint(id);
   }
 
   async #ensureZenCredential(): Promise<void> {
@@ -1681,6 +1695,9 @@ export class AgentController {
       error: snapshot?.error,
       usage: snapshot?.usage ?? { tokens: 0, cost: 0 },
       contextTokens: snapshot?.contextTokens ?? 0,
+      contextPlan: snapshot?.contextPlan,
+      contextOverBudget: snapshot?.contextOverBudget,
+      backgroundJob: snapshot?.backgroundJob,
       commands: snapshot?.commands ?? BUILT_IN_SLASH_COMMANDS,
       tasks: snapshot?.tasks ?? [],
       edits: snapshot?.edits ?? {},

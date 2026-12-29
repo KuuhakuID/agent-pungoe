@@ -132,6 +132,7 @@ export type ToolActivity = {
 export type MutationRequest = {
   id: string;
   toolName: string;
+  args?: Record<string, unknown>;
   path: string;
   title: string;
   preview: string;
@@ -205,6 +206,9 @@ export type PublicAgentState = {
   settings: AgentSettings;
   usage: { tokens: number; cost: number };
   contextTokens: number;
+  contextPlan?: ReturnType<typeof import("./contextFitter").computeContextPlan>;
+  contextOverBudget?: boolean;
+  backgroundJob?: import("../tasks/backgroundQueue").BackgroundJob;
   error?: string;
   chats: ChatSummary[];
   commands: SlashCommand[];

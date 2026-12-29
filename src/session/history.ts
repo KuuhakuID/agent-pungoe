@@ -38,7 +38,7 @@ export function transcriptFromEntries(
   let open: EntryId | undefined;
   const closeTurn = () => {
     if (open !== undefined && stopped.has(open)) {
-      const last = messages.at(-1);
+      const last = messages[messages.length - 1];
       messages.push({
         role: "runNotice",
         timestamp: last && "timestamp" in last ? last.timestamp : 0,
@@ -193,7 +193,7 @@ export async function buildTreeItems(
     }
     if (record.id === activeId) {
       activeVisible = new Set(visible.map((entry) => entry.id));
-      activeTip = visible.at(-1)?.id;
+      activeTip = visible[visible.length - 1]?.id;
     }
   }
   const shown = [...owned.values()]

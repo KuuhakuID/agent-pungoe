@@ -27,7 +27,10 @@ import {
 } from "./deviceAgentBridge";
 import { describeError, fileOperationError, isAbortError } from "./errors";
 import { createFileOperationTools } from "./fileOperations";
-import { globMatcher } from "./glob";
+import { findCrossReferences } from "./crossRef";
+import { globMatcher, isSearchableFile, workspaceIgnoreMatcher } from "./glob";
+import { extractSymbols } from "./symbolOutline";
+import { validateFileSyntax } from "./syntaxCheck";
 import { legacyEditArguments } from "./textEdits";
 import { assertTextFile, detectSupportedImageMimeType, isBinaryPath } from "./textFiles";
 import { DEFAULT_MAX_BYTES, formatSize, truncateHead } from "./truncate";
@@ -384,17 +387,22 @@ export function createWorkspaceTools(
           description: "Number of matching files to skip (to continue a truncated result)",
         }),
       ),
+      includeIgnored: opt(
+        bool({ description: "Include paths excluded by workspace ignore files" }),
+      ),
+      includeBinary: opt(bool({ description: "Include known binary file types" })),
     }),
     executionMode: workspace.info.remote ? "sequential" : "parallel",
     // Read-only: rerun after an interruption instead of failing the call.
     replay: "safe",
     execute: async (params, _api, context) => {
       const signal = context.abortSignal;
-      const input = params as { pattern: string; path?: string; limit?: number; offset?: number };
+      const input = params;
       const pattern = String(input.pattern ?? "");
       if (!pattern.trim()) throw new Error("Glob pattern cannot be empty.");
       const matcher = globMatcher(pattern);
       const path = workspace.sandbox.normalize(input.path ?? "");
+      const ignored = input.includeIgnored ? undefined : await workspaceIgnoreMatcher(workspace);
       const limit = clampInteger(input.limit, GLOB_DEFAULT_LIMIT, 1, GLOB_MAX_LIMIT);
       const offset = clampInteger(input.offset, 0, 0, Number.MAX_SAFE_INTEGER);
       const maxScanned = workspace.info.remote ? REMOTE_GLOB_SCAN_FILES : GLOB_SCAN_FILES;
@@ -405,7 +413,10 @@ export function createWorkspaceTools(
         maxFiles: limit,
         maxScanned,
         skip: offset,
-        filter: (entry) => matcher.test(entry.path),
+        filter: (entry) =>
+          matcher.test(entry.path) &&
+          isSearchableFile(entry.path, input.includeBinary) &&
+          !ignored?.(entry.path),
         signal,
         onEntry: (entry) => {
           matches.push(entry);
@@ -444,6 +455,62 @@ export function createWorkspaceTools(
     },
   });
 
+  const symbolOutline = defineTool({
+    name: "symbol_outline",
+    description: "List declarations and signatures with line numbers in a workspace source file.",
+    parameters: obj({ path: str({ description: "Workspace-relative source file path" }) }),
+    executionMode,
+    replay: "safe",
+    execute: async ({ path: input }, _api, context) => {
+      const path = workspace.sandbox.normalize(input);
+      if (!isSearchableFile(path)) throw new Error("Choose a workspace text source file.");
+      throwIfAborted(context.abortSignal);
+      const body = await workspace.readText(path);
+      assertTextFile(path, body);
+      const symbols = extractSymbols(path, body);
+      const lines = symbols.map(({ line, kind, signature }) => `${line}: ${kind} ${signature}`);
+      if (symbols.length === 200) lines.push("[Outline capped at 200 declarations.]");
+      return result(lines.join("\n") || "No declarations found.", {
+        operation: "symbol_outline",
+        path,
+        count: symbols.length,
+      });
+    },
+  });
+
+  const crossRef = defineTool({
+    name: "cross_ref",
+    description:
+      "Find likely callers, references, and affected tests for a source identifier using a bounded lexical workspace search.",
+    parameters: obj({
+      symbol: str({ description: "Identifier to find, e.g. createTools" }),
+      path: opt(str({ description: "Workspace-relative directory to search in" })),
+    }),
+    executionMode,
+    replay: "safe",
+    execute: async ({ symbol, path: input }, _api, context) => {
+      const path = workspace.sandbox.normalize(input ?? "");
+      const { matches, truncated, skipped } = await findCrossReferences(
+        workspace,
+        symbol,
+        path,
+        context.abortSignal,
+      );
+      const lines = matches.map(
+        (match) => `${match.path}:${match.line} ${match.test ? "test " : ""}${match.kind}`,
+      );
+      if (!lines.length) lines.push("No references found in the scanned files.");
+      if (truncated) lines.push("[Search capped. Narrow the directory to scan further.]");
+      if (skipped) lines.push(`[${skipped} oversized, binary, or unreadable files skipped.]`);
+      return result(lines.join("\n"), {
+        operation: "cross_ref",
+        path,
+        count: matches.length,
+        truncated,
+      });
+    },
+  });
+
   const piWrite = createWriteTool();
   const write = defineTool({
     ...piWrite,
@@ -453,7 +520,12 @@ export function createWorkspaceTools(
       assertTextFile(path, args.content);
       await options.editRecorder?.before(api, path, context);
       try {
-        return noteBufferTarget(await piWrite.execute({ ...args, path }, api, context), api, path);
+        const output = noteBufferTarget(
+          await piWrite.execute({ ...args, path }, api, context),
+          api,
+          path,
+        );
+        return syntaxAdvisory(output, path, () => args.content);
       } finally {
         await options.editRecorder?.after(api, path, context);
       }
@@ -474,7 +546,12 @@ export function createWorkspaceTools(
       const path = workspace.sandbox.normalize(args.path);
       await options.editRecorder?.before(api, path, context);
       try {
-        return noteBufferTarget(await piEdit.execute({ ...args, path }, api, context), api, path);
+        const output = noteBufferTarget(
+          await piEdit.execute({ ...args, path }, api, context),
+          api,
+          path,
+        );
+        return await syntaxAdvisory(output, path, () => workspace.readText(path));
       } catch (error) {
         // Pi reports environment failures as "Error code: not_found"; keep the readable cause.
         const cause = (error as { cause?: unknown } | null)?.cause;
@@ -501,6 +578,8 @@ export function createWorkspaceTools(
     listDir,
     grep,
     glob,
+    symbolOutline,
+    crossRef,
     write,
     edit,
     ...(options.bash
@@ -546,11 +625,35 @@ function noteBufferTarget<T extends JsonValue>(
   if (env?.takeWriteTarget(path) !== "buffer") return output;
   const note = "The file is open in the editor, so the change is in its unsaved buffer.";
   const content = [...(output.output ?? [])];
-  const last = content.at(-1);
+  const last = content[content.length - 1];
   if (last?.type === "text")
     content[content.length - 1] = { ...last, text: `${last.text} ${note}` };
   else content.push({ type: "text", text: note });
   return { ...output, output: content };
+}
+
+async function syntaxAdvisory<T extends JsonValue>(
+  output: ToolExecutionResult<T> | ToolPark,
+  path: string,
+  read: () => string | Promise<string>,
+): Promise<ToolExecutionResult<T> | ToolPark> {
+  if (output.kind || output.isError || !/\.(?:json|sh|bash|[cm]?[jt]s)$/i.test(path)) return output;
+  try {
+    const issues = validateFileSyntax(path, await read());
+    if (!issues.length) return output;
+    const notes = issues
+      .slice(0, 3)
+      .map(({ line, message }) => (line ? `line ${line}: ${message}` : message));
+    return {
+      ...output,
+      output: [
+        ...(output.output ?? []),
+        { type: "text", text: `Syntax advisory: ${notes.join(" ")}` },
+      ],
+    };
+  } catch {
+    return output;
+  }
 }
 
 /**

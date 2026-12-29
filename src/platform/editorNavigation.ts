@@ -12,7 +12,7 @@ export function openWorkspaceFile(path: string, workspace?: WorkspaceInfo): bool
       return true;
     }
     const fileBrowser = acode.require("fileBrowser") as FileBrowser | undefined;
-    const name = uri.split(/[/\\]/).filter(Boolean).at(-1) || uri;
+    const name = uri.split(/[/\\]/).filter(Boolean).pop() || uri;
     if (typeof fileBrowser?.openFile === "function") {
       fileBrowser.openFile({ type: "file", url: uri, name });
       return true;

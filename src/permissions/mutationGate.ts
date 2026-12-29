@@ -86,6 +86,7 @@ export class MutationGate {
       this.#pending = {
         id,
         toolName,
+        args: typeof args.action === "string" ? { action: args.action } : undefined,
         path,
         title: source ? `${source} · ${title}` : title,
         preview,
@@ -239,6 +240,7 @@ const READ_TOOLS = new Set([
   "acode_commands",
   "syntax_check",
   "symbol_outline",
+  "cross_ref",
   "logcat_analyzer",
   "dumpsys",
   "leak_guard",

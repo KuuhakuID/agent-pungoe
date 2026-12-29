@@ -4,47 +4,57 @@ import {
   isWorkerInit,
   type HostToWorkerMessage,
   type MessagePortLike,
+  type WorkerToHostMessage,
 } from "./protocol";
 
 /**
- * One worker runs one script inside a fresh QuickJS VM (its own wasm instance), driven by pi's
- * own VM bridge, and relays its messages to the host. The host terminates the worker when the
- * script settles, times out, or is aborted. Keeping the VM off the UI thread means a spinning
- * script never freezes Acode.
+ * Each init gets a fresh VM. Delay the terminal message until outside the VM's post callback:
+ * dispose must never re-enter QuickJS, and the next init must never see the old session.
  */
 export function runCodemodeWorker(port: MessagePortLike): void {
-  let started = false;
-  let session: VmSession | undefined;
-  // The VM may call tools before `startVm` resolves; their results wait for the session.
-  const queued: HostToWorkerMessage[] = [];
-  const post = (message: unknown) => port.postMessage(message);
+  let deliver: ((message: HostToWorkerMessage) => void) | undefined;
+  const crash = (error: unknown) => {
+    deliver = undefined;
+    port.postMessage({
+      type: "crash",
+      message: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+    });
+  };
 
   port.addEventListener("message", ({ data }) => {
-    if (isWorkerInit(data)) {
-      if (started) return;
-      started = true;
-      const interrupt = data.interrupt ? new Int32Array(data.interrupt) : undefined;
-      startVm({
-        data: data.data,
-        wasm: data.wasm,
-        maxStackSize: data.maxStackSize,
-        post,
-        shouldInterrupt: interrupt ? () => Atomics.load(interrupt, 0) !== 0 : () => false,
-      }).then(
-        (created) => {
-          session = created;
-          for (const message of queued.splice(0)) created.deliver(message);
-        },
-        (error: unknown) =>
-          post({
-            type: "crash",
-            message: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-          }),
-      );
+    if (!isWorkerInit(data)) {
+      if (isHostToWorkerMessage(data)) deliver?.(data);
       return;
     }
-    if (!isHostToWorkerMessage(data)) return;
-    if (session) session.deliver(data);
-    else queued.push(data);
+    if (deliver) return;
+    const queued: HostToWorkerMessage[] = [];
+    deliver = (message) => queued.push(message);
+    const interrupt = data.interrupt ? new Int32Array(data.interrupt) : undefined;
+    let terminal: WorkerToHostMessage | undefined;
+    const finish = (session: VmSession) => {
+      if (!terminal) return;
+      deliver = undefined;
+      session.dispose();
+      port.postMessage(terminal);
+    };
+    void startVm({
+      data: data.data,
+      wasm: data.wasm,
+      maxStackSize: data.maxStackSize,
+      post(message) {
+        if (message.type === "crash" || message.type === "done") terminal = message;
+        else if (!terminal) port.postMessage(message);
+      },
+      shouldInterrupt: interrupt ? () => Atomics.load(interrupt, 0) !== 0 : () => false,
+    })
+      .then((session) => {
+        deliver = (message) => {
+          session.deliver(message);
+          finish(session);
+        };
+        finish(session);
+        for (const message of queued) deliver?.(message);
+      })
+      .catch(crash);
   });
 }

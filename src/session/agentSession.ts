@@ -41,6 +41,14 @@ import { ASK_TOOL_NAME } from "../ask/types";
 import { parseQuestions, validateQuestionnaire } from "../ask/validate";
 import { systemPromptSections } from "../context/contextBuilder";
 import { Signal } from "../core/events";
+import { computeContextPlan } from "../core/contextFitter";
+import {
+  createFailoverState,
+  isCoolingDown,
+  recordFailure,
+  recordSuccess,
+  type FailoverState,
+} from "../core/failoverChain";
 import type { ExtensionRegistry } from "../core/extensionRegistry";
 import { browserImageProcessor } from "../platform/readImageProcessor";
 import { nativeFetch } from "../platform/nativeHttp";
@@ -72,6 +80,7 @@ import { SovereignPrefixReader, SOVEREIGN_SECTION } from "../core/promptCache";
 import {
   isMutatingTool,
   parseShadowLog,
+  shadowInspectScript,
   shadowListScript,
   shadowRestoreScript,
   shadowSnapshotScript,
@@ -87,6 +96,7 @@ import {
 } from "../core/omniModelRouter";
 import { sovereignSettings, type RoleModelRef } from "../core/sovereignSettings";
 import { createTaskTools } from "../tasks/createTaskTools";
+import { BackgroundQueue, type BackgroundJob } from "../tasks/backgroundQueue";
 import {
   buildTaskReminder,
   createCadenceState,
@@ -182,6 +192,9 @@ export type AgentSessionSnapshot = {
   compacting: boolean;
   usage: { tokens: number; cost: number };
   contextTokens: number;
+  contextPlan?: ReturnType<typeof computeContextPlan>;
+  contextOverBudget?: boolean;
+  backgroundJob?: BackgroundJob;
   commands: SlashCommand[];
   tasks: Task[];
   edits: Record<string, RunEditSummary>;
@@ -253,7 +266,13 @@ export class AgentSession {
   #view?: ConversationFeed;
   /** Token estimate of the active context the model sees, refreshed as entries land. */
   #contextTokens = 0;
-  #contextTokensFor?: EntryId;
+  #contextTokensFor?: { newest?: EntryId };
+  #contextWindow?: number;
+  #failoverState: FailoverState = createFailoverState();
+  #background = new BackgroundQueue();
+  #backgroundJob?: BackgroundJob;
+  static #disabledSkillsByWorkspace = new Map<string, Set<string>>();
+  #disabledSkills: Set<string>;
   #resources: WorkspaceResources = { skills: [], promptTemplates: [], skillRoots: [] };
   #tasks = new TaskList();
   #cadence = createCadenceState();
@@ -280,7 +299,7 @@ export class AgentSession {
   /** Live views of running subagents, for their progress line under the call. */
   #children = new Map<number, ConversationFeed | undefined>();
   #persistTasks: Promise<void> = Promise.resolve();
-  #snapshot: AgentSessionSnapshot = {
+  #snapshot: Omit<AgentSessionSnapshot, "commands"> = {
     messages: [],
     activities: [],
     queued: [],
@@ -289,7 +308,6 @@ export class AgentSession {
     hasEarlier: false,
     usage: { tokens: 0, cost: 0 },
     contextTokens: 0,
-    commands: resourceSlashCommands({}),
     tasks: [],
     edits: {},
   };
@@ -316,6 +334,26 @@ export class AgentSession {
     this.mutationGate = options.mutationGate;
     this.#env = new WorkspaceExecutionEnv(options.workspace, options.shell);
     this.#editRecorder = createEditRecorder((path) => this.#currentContent(path));
+    const key = this.#skillStorageKey;
+    this.#disabledSkills = AgentSession.#disabledSkillsByWorkspace.get(key) ?? new Set<string>();
+    if (!AgentSession.#disabledSkillsByWorkspace.has(key)) {
+      try {
+        const disabled: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+        if (Array.isArray(disabled)) {
+          for (const name of disabled) if (typeof name === "string") this.#disabledSkills.add(name);
+        }
+      } catch {
+        // Skills default to enabled when storage is unavailable.
+      }
+      AgentSession.#disabledSkillsByWorkspace.set(key, this.#disabledSkills);
+    }
+    this.#unsubscribers.push(
+      this.#background.changes.subscribe((job) => {
+        if (this.#backgroundJob && job.id < this.#backgroundJob.id) return;
+        this.#backgroundJob = job;
+        this.#publish();
+      }),
+    );
   }
 
   get title(): string {
@@ -338,7 +376,10 @@ export class AgentSession {
       messages: [...this.#snapshot.messages],
       activities: [...this.#snapshot.activities],
       queued: [...this.#snapshot.queued],
-      commands: [...this.#snapshot.commands],
+      commands: resourceSlashCommands(
+        { ...this.#resources, skills: this.#enabledSkills },
+        this.#settings(),
+      ),
       tasks: [...this.#snapshot.tasks],
     };
   }
@@ -422,7 +463,16 @@ export class AgentSession {
       current.thinkingLevel !== thinkingLevel
     )
       await this.#saveMeta({ model: { providerId, modelId, thinkingLevel } }, false);
+    this.#contextTokensFor = undefined;
+    this.#refreshContextWindow();
     if (this.#conversation) await this.#configure(this.#conversation);
+    this.#publish();
+  }
+
+  #refreshContextWindow(): void {
+    const { providerId, modelId } = this.model;
+    const window = this.#providers.harnessModels?.getModel(providerId, modelId)?.contextWindow;
+    this.#contextWindow = window && window > 0 && Number.isFinite(window) ? window : undefined;
   }
 
   /** Point a conversation at the chat's model; Pi stores the choice on it. */
@@ -461,6 +511,35 @@ export class AgentSession {
     this.#installExtensions();
   }
 
+  get #skillStorageKey(): string {
+    return `pungoe.disabled-skills:${this.workspace.info.id}`;
+  }
+
+  get #enabledSkills() {
+    return this.#resources.skills.filter(({ name }) => !this.#disabledSkills.has(name));
+  }
+
+  skillCards() {
+    const encoder = new TextEncoder();
+    return this.#resources.skills.map(({ name, description, content }) => ({
+      name,
+      description,
+      bytes: encoder.encode(content).byteLength,
+      enabled: !this.#disabledSkills.has(name),
+    }));
+  }
+
+  setSkillEnabled(name: string, enabled: boolean): void {
+    if (enabled) this.#disabledSkills.delete(name);
+    else this.#disabledSkills.add(name);
+    try {
+      localStorage.setItem(this.#skillStorageKey, JSON.stringify([...this.#disabledSkills]));
+    } catch {
+      // Keep the preference for this session when storage is unavailable.
+    }
+    this.#publish();
+  }
+
   async reloadResources(): Promise<{ skills: string[]; prompts: string[]; roots: string[] }> {
     const settings = this.#settings();
     this.#resources = await loadWorkspaceResources(this.workspace, settings.globalSkillRoots);
@@ -474,6 +553,7 @@ export class AgentSession {
   }
 
   applySettings(): void {
+    this.#refreshContextWindow();
     // Harness settings are read live through getters; only the tool set and UI state change here.
     if (this.#harness && this.#settings().codemode !== this.#codemodeInstalled)
       this.#installExtensions();
@@ -489,7 +569,7 @@ export class AgentSession {
   async invokeResource(commandName: string, args: string): Promise<void> {
     if (commandName.startsWith("skill:")) {
       const name = commandName.slice("skill:".length).toLowerCase();
-      const skill = this.#resources.skills.find((item) => item.name.toLowerCase() === name);
+      const skill = this.#enabledSkills.find((item) => item.name.toLowerCase() === name);
       if (!skill) throw new Error(`Unknown skill command: /${commandName}`);
       await this.prompt(skillInvocation(skill, args), "followUp");
       return;
@@ -552,10 +632,10 @@ export class AgentSession {
     const owner = await this.#ownerOf(entryId);
     if (!owner) throw new Error("That message is no longer in this chat.");
     const history = await historyEntries(owner, context, entryId);
-    const entry = history.at(-1);
+    const entry = history[history.length - 1];
     if (!entry || entry.id !== entryId) throw new Error("That message is no longer in this chat.");
     if (UserEntry.is(entry)) {
-      const before = history.at(-2);
+      const before = history[history.length - 2];
       const next = before
         ? await this.#branchAt(owner, before.id)
         : await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
@@ -587,7 +667,8 @@ export class AgentSession {
     const entryId = Number(target) as EntryId;
     const owner = await this.#ownerOf(entryId);
     if (!owner) throw new Error("That message is no longer in this chat.");
-    const entry = (await historyEntries(owner, context, entryId)).at(-1);
+    const history = await historyEntries(owner, context, entryId);
+    const entry = history[history.length - 1];
     if (!entry || entry.id !== entryId || !UserEntry.is(entry))
       throw new Error("Only your own prompts can be edited.");
     return restorePrompt((entry.model![0] as { content: unknown }).content);
@@ -601,7 +682,7 @@ export class AgentSession {
     const owner = await this.#ownerOf(entryId);
     if (!owner) throw new Error("That message is no longer in this chat.");
     const history = await historyEntries(owner, context, entryId);
-    const entry = history.at(-1);
+    const entry = history[history.length - 1];
     if (!entry || entry.id !== entryId || !UserEntry.is(entry))
       throw new Error("Forks must start from a user message.");
     return { entries: history.slice(0, -1), restoredText: messagePlainText(entry.model![0]!) };
@@ -807,6 +888,7 @@ export class AgentSession {
     for (const child of this.#children.values()) child?.dispose();
     this.#children.clear();
     for (const unsubscribe of this.#unsubscribers.splice(0)) unsubscribe();
+    this.#background.cancelAll();
     this.mutationGate.dispose();
     this.questionGate.dispose();
     this.changes.clear();
@@ -822,6 +904,8 @@ export class AgentSession {
     this.#view?.dispose();
     this.#view = undefined;
     this.#contextTokensFor = undefined;
+    this.#contextTokens = 0;
+    this.#refreshContextWindow();
     this.#conversation = conversation;
     if (this.#meta.conversationId !== conversation.id)
       await this.#saveMeta({ conversationId: conversation.id }, false);
@@ -842,12 +926,19 @@ export class AgentSession {
   /** Re-estimate the active context once a new entry lands; compaction can shrink it. */
   #refreshContextTokens(): void {
     const conversation = this.#conversation;
-    const newest = this.#view?.value.entries.at(-1)?.id;
-    if (!conversation || newest === this.#contextTokensFor) return;
-    this.#contextTokensFor = newest;
+    const entries = this.#view?.value.entries;
+    const newest = entries?.[entries.length - 1]?.id;
+    if (
+      !conversation ||
+      !entries ||
+      (this.#contextTokensFor && this.#contextTokensFor.newest === newest)
+    )
+      return;
+    const marker = { newest };
+    this.#contextTokensFor = marker;
     void conversation.context(context).then(
       (view) => {
-        if (this.#conversation !== conversation || this.#contextTokensFor !== newest) return;
+        if (this.#conversation !== conversation || this.#contextTokensFor !== marker) return;
         this.#contextTokens = estimateContextTokens(view.messages as Message[]).tokens;
         this.#publish();
       },
@@ -889,6 +980,8 @@ export class AgentSession {
     const current = this.model;
     try {
       const settled = await submission.wait(context);
+      if (settled.status === "done" && epoch === this.#abortEpoch)
+        this.#failoverState = recordSuccess(this.#failoverState, current);
       // The view feed may still be publishing the terminal assistant entry.
       const detail =
         settled.status === "unanswered"
@@ -903,10 +996,18 @@ export class AgentSession {
         !(current.providerId === OPENCODE_ZEN_PROVIDER_ID && zenRateLimitGuidance(detail))
       ) {
         const customEndpoints = this.#settings().customEndpoints ?? [];
-        const remaining = chain ?? fallbackChain({ current, customEndpoints });
+        const now = Date.now();
+        this.#failoverState = recordFailure(this.#failoverState, current, "model_error", now);
+        const configured = chain ?? fallbackChain({ current, customEndpoints });
+        const currentIndex = configured.findIndex((candidate) => sameRef(candidate, current));
+        const candidates = currentIndex < 0 ? [] : configured.slice(currentIndex + 1);
+        const remaining = [
+          current,
+          ...candidates.filter((candidate) => !isCoolingDown(this.#failoverState, candidate, now)),
+        ];
         const next = nextInChain(remaining, current);
         // Consume one hop. A manual switch or exhausted chain must never wrap to the head.
-        if (next && next !== remaining[0] && !sameRef(next, current)) {
+        if (next && !sameRef(next, current)) {
           assertProfileAllows(sovereignSettings().value.profileId, next, customEndpoints);
           await this.applyModel({ ...next, thinkingLevel: current.thinkingLevel });
           if (epoch !== this.#abortEpoch) return;
@@ -1058,7 +1159,7 @@ export class AgentSession {
             workspace: this.workspace,
             settings: this.#settings,
             extensions: this.#extensions,
-            skills: () => this.#resources.skills,
+            skills: () => this.#enabledSkills,
             deferredTools: () => this.#deferredTools,
             shell: Boolean(this.#env.shell),
           }),
@@ -1295,8 +1396,6 @@ export class AgentSession {
     return target;
   }
 
-  /** Serial queue so shadow snapshots never race each other. */
-  #shadowQueue: Promise<void> = Promise.resolve();
   #shadowFallbackReason?: string;
   /** Sovereign lifecycle hook engine, created lazily with the session's shell runner. */
   #hookEngineInstance: HookEngine | undefined;
@@ -1346,25 +1445,29 @@ export class AgentSession {
     }
     const label = `${toolName} @ ${new Date().toISOString()}`;
     const script = shadowSnapshotScript(root, label, settings.shadowGitRetention);
-    let skip = false;
-    this.#shadowQueue = this.#shadowQueue
-      .then(async () => {
-        if (skip || signal?.aborted) return;
-        const output = await this.#shadowExec(script, signal);
-        if (output.trim()) this.#shadowFallbackReason = undefined;
-        else this.#logShadowFallback("snapshot failed");
-      })
-      .catch(() => this.#logShadowFallback("snapshot failed"));
+    let started = false;
+    const { id, done } = this.#background.enqueue("Shadow Git snapshot", async (jobSignal) => {
+      started = true;
+      const output = await this.#shadowExec(script, jobSignal);
+      if (!output.trim()) throw new Error("Shadow snapshot failed");
+      this.#shadowFallbackReason = undefined;
+    });
+    const cancel = () => this.#background.cancel(id);
+    signal?.addEventListener("abort", cancel, { once: true });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<void>((resolve) => {
       timer = setTimeout(() => {
-        skip = true;
+        if (!started) this.#background.cancel(id);
         this.#logShadowFallback("snapshot exceeded the pre-tool wait");
         resolve();
       }, 750);
     });
+    const settled = done.then((job) => {
+      signal?.removeEventListener("abort", cancel);
+      if (job.status === "failed" && !job.cancelled) this.#logShadowFallback("snapshot failed");
+    });
     try {
-      await Promise.race([this.#shadowQueue, deadline]);
+      await Promise.race([settled, deadline]);
     } finally {
       clearTimeout(timer);
     }
@@ -1401,8 +1504,19 @@ export class AgentSession {
   }
 
   /** Read a workspace text file for the sovereign UI (artifacts drawer). */
-  async readWorkspaceText(path: string): Promise<string> {
+  async readWorkspaceText(path: string, allowMissing = false): Promise<string> {
+    if (allowMissing) {
+      const text = await this.#currentContent(path);
+      if (text !== undefined) return text ?? "";
+      throw new Error(`Could not read ${path}.`);
+    }
     return this.workspace.readText(path);
+  }
+
+  async writeWorkspaceText(path: string, text: string): Promise<"buffer" | "disk"> {
+    const target = await this.workspace.writeText(path, text);
+    if (["MEMORY.md", "USER.md", "TASTE.md"].includes(path)) this.#prefixReader.invalidate();
+    return target;
   }
 
   /**
@@ -1436,6 +1550,12 @@ export class AgentSession {
           .slice(0, 160),
       }));
     return edits.length ? { mode: "edits", checkpoints: edits } : { mode: "none", checkpoints: [] };
+  }
+
+  async inspectShadowCheckpoint(id: string): Promise<string> {
+    const root = this.#env.shell?.root;
+    if (!root) throw new Error("Terminal workspace unavailable.");
+    return (await this.#shadowExec(shadowInspectScript(root, id))).trim();
   }
 
   /** Restore a checkpoint: git hard-reset (Terminal) or per-turn revert (SAF). */
@@ -1680,7 +1800,7 @@ export class AgentSession {
       executionMode: "parallel",
       replay: "safe",
       execute: async (args) => {
-        const skill = this.#resources.skills.find(
+        const skill = this.#enabledSkills.find(
           (item) => item.name.toLowerCase() === args.name.toLowerCase(),
         );
         if (!skill) throw new Error(`Unknown skill: ${args.name}`);
@@ -1737,6 +1857,10 @@ export class AgentSession {
     const streaming = live?.generation?.message as AssistantMessage | undefined;
     const retry = live?.generation?.retry;
     const settings = this.#settings();
+    const contextPlan =
+      this.#contextWindow === undefined
+        ? undefined
+        : computeContextPlan(this.#contextWindow, settings.compactionReserveTokens);
     this.#snapshot = {
       messages,
       streamingMessage: running ? streaming : undefined,
@@ -1748,7 +1872,9 @@ export class AgentSession {
       compacting,
       usage: this.#chatUsage ?? totalUsage(usage),
       contextTokens: this.#contextTokens,
-      commands: resourceSlashCommands(this.#resources, settings),
+      contextPlan,
+      contextOverBudget: contextPlan && this.#contextTokens > contextPlan.safeInputTokens,
+      backgroundJob: this.#backgroundJob,
       tasks: this.#tasks.list(),
       edits: this.#editSummary,
       recovery: this.#recovery,
@@ -2022,10 +2148,13 @@ async function bridgeProbe(
   }
   const fetchScript = [
     "const token = process.env.OPENCODE_BRIDGE_TOKEN;",
-    'fetch(process.argv[1], { redirect: "error", headers: token ? { "x-acode-bridge-token": token } : {}, signal: AbortSignal.timeout(Number(process.argv[2]) * 1000) })',
+    "const abort = new AbortController();",
+    "const timer = setTimeout(() => abort.abort(), Number(process.argv[2]) * 1000);",
+    'fetch(process.argv[1], { redirect: "error", headers: token ? { "x-acode-bridge-token": token } : {}, signal: abort.signal })',
     '.then((res) => { if (!res.ok) throw new Error("HTTP " + res.status); return res.text(); })',
     ".then((body) => console.log(body))",
-    ".catch((error) => { console.error(error.cause?.code ?? error.message); process.exitCode = 1; });",
+    ".catch((error) => { console.error(error.cause?.code ?? error.message); process.exitCode = 1; })",
+    ".finally(() => clearTimeout(timer));",
   ].join("");
   const target = shellQuote(url);
   const fetch = `node -e ${shellQuote(fetchScript)} ${target} ${timeout}`;

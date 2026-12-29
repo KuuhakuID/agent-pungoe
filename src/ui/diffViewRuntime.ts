@@ -1,12 +1,14 @@
 import { unifiedMergeView } from "@codemirror/merge";
 import { EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
-import type { AcodeDiffViewRuntime } from "../platform/pluginAssets";
+import { structuredPatch } from "diff";
+import type { AcodeDiffViewRuntime, DiffViewInput } from "../platform/pluginAssets";
 
 const runtime: AcodeDiffViewRuntime = {
   mount(container, input) {
     container.replaceChildren();
     container.setAttribute("aria-label", `Changes in ${input.path}`);
+    if (input.onApplySelection) addHunkControls(container, input, input.onApplySelection);
     const view = new EditorView({
       parent: container,
       doc: input.newContents,
@@ -25,7 +27,7 @@ const runtime: AcodeDiffViewRuntime = {
           collapseUnchanged: { margin: 2, minSize: 6 },
           diffConfig: { scanLimit: 500, timeout: 750 },
         }),
-        codeDiffTheme(isDarkSurface(container)),
+        codeDiffTheme(isDarkSurface(container), container.childElementCount > 0),
       ],
     });
     return () => {
@@ -38,7 +40,65 @@ const runtime: AcodeDiffViewRuntime = {
 
 window.acodeAiDiffViewRuntime = runtime;
 
-function codeDiffTheme(dark: boolean) {
+function addHunkControls(
+  container: HTMLElement,
+  input: DiffViewInput,
+  apply: (text: string) => void,
+) {
+  const { path, oldContents, newContents } = input;
+  const patch = structuredPatch(path, path, oldContents, newContents, "", "", {
+    context: 0,
+    timeout: 750,
+  });
+  if (!patch) {
+    const notice = document.createElement("div");
+    notice.textContent = "Hunk selection unavailable for this diff.";
+    container.append(notice);
+    return;
+  }
+  if (!patch.hunks.length) return;
+  const bar = document.createElement("div");
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "Check to accept a hunk, uncheck to reject");
+  bar.style.cssText = "display:flex;align-items:center;gap:8px;height:48px;white-space:nowrap";
+  const choices = document.createElement("div");
+  choices.style.cssText = "display:flex;gap:12px;overflow-x:auto;flex:1";
+  const boxes = patch.hunks.map((hunk, index) => {
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = true;
+    label.append(
+      box,
+      ` Accept #${index + 1} (−${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines})`,
+    );
+    choices.append(label);
+    return box;
+  });
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "sovereign-chip";
+  button.textContent = "Apply selected";
+  button.onclick = () => {
+    // Slice the original lines with their terminators intact. Each range uses its own
+    // version's coordinates, regardless of changes skipped earlier in the file.
+    const before = oldContents.split(/(?<=\n)/);
+    const after = newContents.split(/(?<=\n)/);
+    const parts: string[] = [];
+    let cursor = 0;
+    patch.hunks.forEach(({ oldStart, oldLines, newStart, newLines }, index) => {
+      if (!boxes[index]!.checked) return;
+      parts.push(before.slice(cursor, oldStart - 1).join(""));
+      parts.push(after.slice(newStart - 1, newStart - 1 + newLines).join(""));
+      cursor = oldStart - 1 + oldLines;
+    });
+    apply(parts.join("") + before.slice(cursor).join(""));
+  };
+  bar.append(choices, button);
+  container.append(bar);
+}
+
+function codeDiffTheme(dark: boolean, controls: boolean) {
   return EditorView.theme(
     {
       "&": {
@@ -49,7 +109,7 @@ function codeDiffTheme(dark: boolean) {
       },
       "&.cm-focused": { outline: "none" },
       ".cm-scroller": {
-        maxHeight: "360px",
+        maxHeight: controls ? "312px" : "360px",
         overflow: "auto",
         fontFamily: 'ui-monospace, "SFMono-Regular", Menlo, monospace',
         lineHeight: "18px",

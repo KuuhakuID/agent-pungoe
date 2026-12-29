@@ -12,7 +12,8 @@ export function combineSignals(signal: AbortSignal | undefined, timeoutMs: numbe
 }
 
 export function timeoutSignal(timeoutMs: number): AbortSignal {
-  if (typeof AbortSignal.timeout === "function") return AbortSignal.timeout(timeoutMs);
+  const nativeTimeout = AbortSignal.timeout;
+  if (typeof nativeTimeout === "function") return nativeTimeout.call(AbortSignal, timeoutMs);
   const controller = new AbortController();
   const timer = setTimeout(
     () => controller.abort(new DOMException("The operation timed out.", "TimeoutError")),

@@ -46,6 +46,7 @@ import {
   setCaret,
 } from "./composerDom";
 import {
+  CONTEXT_MENTIONS,
   draftFileFromPaste,
   filePlaceholder,
   imagePlaceholder,
@@ -60,6 +61,8 @@ import {
   type UserPart,
 } from "./composerDraft";
 import { filterSlashCommands, slashCommandQuery, type SlashCommand } from "../core/slashCommands";
+
+type MentionOption = MentionFile | { name: string; context: true };
 
 export type ComposerHandle = {
   setText: (text: string) => void;
@@ -118,6 +121,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
   const [hits, setHits] = useState<MentionFile[]>([]);
   const [active, setActive] = useState(0);
   const [searching, setSearching] = useState(false);
+  const mentionOptions: MentionOption[] = mention
+    ? [
+        ...CONTEXT_MENTIONS.filter((name) => name.startsWith(mention.query.toLowerCase())).map(
+          (name) => ({ name, context: true as const }),
+        ),
+        ...hits,
+      ]
+    : [];
   const [imageCount, setImageCount] = useState(0);
   const canSend = !empty && !props.disabled && !busy;
   const showStop = props.running && empty;
@@ -199,6 +210,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
           if (part.type === "text") insertText(root, part.text);
           else if (part.type === "file")
             insertChip(root, createFileChip(part.path, chipHandlers()));
+          else if (part.type === "context") insertChip(root, createContextChip(part.name));
         }
         for (const file of draft.files) {
           attachments.current.set(file.id, file);
@@ -281,11 +293,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     },
   });
 
-  const insertFile = (file: MentionFile) => {
+  const insertMention = (item: MentionOption) => {
     const root = editor.current;
     if (!root) return;
     consumeMention(root);
-    insertChip(root, createFileChip(file.path, chipHandlers()));
+    insertChip(
+      root,
+      "context" in item ? createContextChip(item.name) : createFileChip(item.path, chipHandlers()),
+    );
     consumeMention(root);
     setMention(null);
     setHits([]);
@@ -441,11 +456,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
           {mention && !props.disabled && (
             <MentionMenu
               query={mention.query}
-              hits={hits}
+              hits={mentionOptions}
               active={active}
               searching={searching}
               onHover={setActive}
-              onPick={insertFile}
+              onPick={insertMention}
             />
           )}
           {props.queued.length > 0 && (
@@ -577,20 +592,23 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
                     return;
                   }
                 }
-                if (mention && (hits.length || searching)) {
-                  if (event.key === "ArrowDown" && hits.length) {
+                if (mention) {
+                  if (event.key === "ArrowDown" && mentionOptions.length) {
                     event.preventDefault();
-                    setActive((index) => (index + 1) % hits.length);
+                    setActive((index) => (index + 1) % mentionOptions.length);
                     return;
                   }
-                  if (event.key === "ArrowUp" && hits.length) {
+                  if (event.key === "ArrowUp" && mentionOptions.length) {
                     event.preventDefault();
-                    setActive((index) => (index - 1 + hits.length) % hits.length);
+                    setActive(
+                      (index) => (index - 1 + mentionOptions.length) % mentionOptions.length,
+                    );
                     return;
                   }
-                  if ((event.key === "Enter" || event.key === "Tab") && hits[active]) {
+                  const picked = mentionOptions[active];
+                  if ((event.key === "Enter" || event.key === "Tab") && picked) {
                     event.preventDefault();
-                    insertFile(hits[active]!);
+                    insertMention(picked);
                     return;
                   }
                   if (event.key === "Escape") {
@@ -801,14 +819,14 @@ function MentionMenu({
   onPick,
 }: {
   query: string;
-  hits: MentionFile[];
+  hits: MentionOption[];
   active: number;
   searching: boolean;
   onHover: (index: number) => void;
-  onPick: (file: MentionFile) => void;
+  onPick: (file: MentionOption) => void;
 }) {
   return (
-    <div class="mention-menu" role="listbox" aria-label="Workspace files">
+    <div class="mention-menu" role="listbox" aria-label="Files and context mentions">
       {hits.length === 0 ? (
         <p class="mention-empty">
           {searching
@@ -824,14 +842,20 @@ function MentionMenu({
             role="option"
             aria-selected={index === active}
             class={`mention-row${index === active ? " active" : ""}`}
-            key={file.path}
+            key={"context" in file ? `@${file.name}` : file.path}
             onMouseDown={(event) => event.preventDefault()}
             onMouseEnter={() => onHover(index)}
             onClick={() => onPick(file)}
           >
-            <span class={`file-glyph ${fileIconClass(file.name)}`} aria-hidden="true" />
-            <span class="mention-name">{highlightMatch(file.name, query)}</span>
-            {fileDir(file.path) && <span class="mention-dir">{fileDir(file.path)}</span>}
+            {"context" in file ? (
+              <span class="mention-name">@{highlightMatch(file.name, query)}</span>
+            ) : (
+              <>
+                <span class={`file-glyph ${fileIconClass(file.name)}`} aria-hidden="true" />
+                <span class="mention-name">{highlightMatch(file.name, query)}</span>
+                {fileDir(file.path) && <span class="mention-dir">{fileDir(file.path)}</span>}
+              </>
+            )}
           </button>
         ))
       )}
@@ -876,6 +900,12 @@ export function UserMessage({
     <article class="bubble user">
       <div class="user-body">
         {items.map((part, index) => {
+          if (part.type === "context")
+            return (
+              <span class="mention-chip in-bubble" key={`context-${index}`}>
+                @{part.name}
+              </span>
+            );
           if (part.type === "file") {
             return (
               <button
@@ -976,6 +1006,10 @@ function readDraft(root: HTMLElement, store: Map<string, DraftImage | DraftFile>
       chunks.push(`@${node.dataset.path}`);
       return;
     }
+    if (node.dataset.chip === "context") {
+      chunks.push(node.textContent ?? "");
+      return;
+    }
     if (node.dataset.chip === "image" && node.dataset.id) {
       const image = store.get(node.dataset.id);
       if (image && "type" in image && image.type === "image") {
@@ -1034,6 +1068,10 @@ function paintDraft(
       root.append(createFileChip(part.path, handlers));
       continue;
     }
+    if (part.type === "context") {
+      root.append(createContextChip(part.name));
+      continue;
+    }
     if (part.type === "paste") {
       const file =
         takeFile(unusedFiles, (item) => item.kind === "paste" && item.pasteId === part.id) ??
@@ -1075,6 +1113,15 @@ function FileChipFace({ path }: { path: string }) {
       <span class="chip-name">{fileName(path)}</span>
     </>
   );
+}
+
+function createContextChip(name: string): HTMLSpanElement {
+  const chip = document.createElement("span");
+  chip.className = "mention-chip";
+  chip.dataset.chip = "context";
+  chip.contentEditable = "false";
+  chip.textContent = `@${name}`;
+  return chip;
 }
 
 function PasteChipFace({ label }: { label: string }) {

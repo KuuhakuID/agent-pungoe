@@ -1,6 +1,7 @@
 import { Check, LoaderCircle, Trash2, X } from "lucide-preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { AgentController } from "../app/agentController";
+import type { BackgroundJob } from "../tasks/backgroundQueue";
 import { activeTask, isBlocked, openBlockers, summarizeTasks, taskCounts } from "../tasks/taskList";
 import type { Task, TaskStatus } from "../tasks/types";
 import { Collapse } from "./Collapse";
@@ -10,11 +11,13 @@ import { formatWorkDuration } from "./transcript";
 
 export function TaskTray({
   tasks,
+  backgroundJob,
   running,
   onOpen,
   onDismiss,
 }: {
   tasks: Task[];
+  backgroundJob?: BackgroundJob;
   running: boolean;
   onOpen: () => void;
   onDismiss: () => void;
@@ -23,15 +26,23 @@ export function TaskTray({
   const counts = taskCounts(tasks);
   const current = activeTask(tasks);
   const next = tasks.find((task) => task.status === "pending" && !isBlocked(task, tasks));
-  const label = current
-    ? current.activeForm || current.subject
-    : counts.resolved === counts.total
-      ? counts.skipped === counts.total
-        ? "All tasks skipped"
-        : "All tasks done"
-      : (next?.subject ?? summarizeTasks(tasks));
+  const label =
+    !counts.total && backgroundJob
+      ? backgroundJob.label
+      : current
+        ? current.activeForm || current.subject
+        : counts.resolved === counts.total
+          ? counts.skipped === counts.total
+            ? "All tasks skipped"
+            : "All tasks done"
+          : (next?.subject ?? summarizeTasks(tasks));
   const ratio = counts.total === 0 ? 0 : counts.resolved / counts.total;
-  const mark = current ? "in_progress" : counts.resolved === counts.total ? "completed" : "pending";
+  const mark =
+    current || (!counts.total && backgroundJob?.status === "running")
+      ? "in_progress"
+      : counts.total > 0 && counts.resolved === counts.total
+        ? "completed"
+        : "pending";
 
   const dismiss = (event: Event) => {
     event.stopPropagation();
@@ -52,16 +63,25 @@ export function TaskTray({
         type="button"
         class="task-tray-hit"
         onClick={onOpen}
-        aria-label={`Tasks, ${counts.resolved} of ${counts.total} done. ${label}`}
+        aria-label={
+          counts.total ? `Tasks, ${counts.resolved} of ${counts.total} done. ${label}` : label
+        }
       >
         <span class="task-tray-copy">
           <TaskMark status={mark} />
           <strong class={current && running ? "live" : undefined}>{label}</strong>
           {current?.startedAt && running ? <Elapsed since={current.startedAt} /> : null}
+          {backgroundJob && (
+            <small class="background-job" role="status" title={backgroundJob.label}>
+              {backgroundJob.cancelled ? "Cancelled" : backgroundJob.status}
+            </small>
+          )}
         </span>
-        <span class="task-tray-count">
-          {counts.resolved}/{counts.total}
-        </span>
+        {counts.total > 0 && (
+          <span class="task-tray-count">
+            {counts.resolved}/{counts.total}
+          </span>
+        )}
       </button>
       <button type="button" class="task-tray-close" onClick={dismiss} aria-label="Hide tasks">
         <X size={14} strokeWidth={2} />

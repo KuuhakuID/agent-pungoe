@@ -305,9 +305,9 @@ function groupTurns(messages: readonly TranscriptMessage[]): Turn[] {
   for (const message of messages) {
     if (message.role === "user") turns.push({ prompt: message, messages: [], stopped: false });
     else if (message.role === "runNotice") {
-      const turn = turns.at(-1);
+      const turn = turns[turns.length - 1];
       if (turn) turn.stopped = true;
-    } else turns.at(-1)?.messages.push(message);
+    } else turns[turns.length - 1]?.messages.push(message);
   }
   return turns;
 }
@@ -323,7 +323,7 @@ function turnSummary(turn: Turn, number: number, running: boolean) {
     turn: number,
     time: iso(turn.prompt.timestamp),
     prompt: summary(messagePlainText(turn.prompt)),
-    reply: summary(texts.at(-1) ?? ""),
+    reply: summary(texts[texts.length - 1] ?? ""),
     models: [...new Set(replies.map(modelOf))],
     ...(Object.keys(tools).length ? { tools } : {}),
     ...turnStatus(turn, running),
@@ -335,7 +335,8 @@ function turnSummary(turn: Turn, number: number, running: boolean) {
 function turnStatus(turn: Turn, running: boolean): { status?: string; error?: string } {
   if (running) return { status: "running" };
   if (turn.stopped) return { status: "stopped" };
-  const last = assistants(turn).at(-1);
+  const replies = assistants(turn);
+  const last = replies[replies.length - 1];
   if (last?.stopReason === "error")
     return { status: "error", ...(last.errorMessage ? { error: last.errorMessage } : {}) };
   return {};
