@@ -1,5 +1,6 @@
 import { h, render } from "preact";
 import { setSovereignSettingsStore } from "../../core/sovereignSettings";
+import { AbCompareModal } from "../AbCompareModal";
 import { ConflictResolver } from "../ConflictResolver";
 import { SnippetVault, renderSnippetTemplate } from "../SnippetVault";
 import { WhatsNewCard } from "../WhatsNewCard";
@@ -36,6 +37,7 @@ const runtime: SovereignPanelsRuntime = {
 
 window.acodeAiSovereignPanelsRuntime = runtime;
 export {
+  AbCompareModal,
   ConflictResolver,
   SnippetVault,
   WhatsNewCard,
