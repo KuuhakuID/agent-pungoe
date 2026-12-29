@@ -152,7 +152,9 @@ export function OpenCodePanel({
             <div class="oc-target">
               <Terminal size={14} strokeWidth={2} aria-hidden="true" />
               <span>
-                {endpoint ? `${endpoint.name} · ${modelId || "no model"}` : "Butuh endpoint OpenAI-compatible"}
+                {endpoint
+                  ? `${endpoint.name} · ${modelId || "no model"}`
+                  : "Butuh endpoint OpenAI-compatible"}
               </span>
             </div>
 
@@ -219,7 +221,9 @@ export function OpenCodePanel({
                   min={1}
                   max={30}
                   value={maxSteps}
-                  onInput={(event) => setMaxSteps(Math.max(1, Number(event.currentTarget.value) || 10))}
+                  onInput={(event) =>
+                    setMaxSteps(Math.max(1, Number(event.currentTarget.value) || 10))
+                  }
                 />
               </label>
               <label class="oc-check">
@@ -280,7 +284,9 @@ export function OpenCodePanel({
 
             {steps.length > 0 && (
               <details class="oc-steps" open>
-                <summary>{steps.length} tool call{steps.length === 1 ? "" : "s"}</summary>
+                <summary>
+                  {steps.length} tool call{steps.length === 1 ? "" : "s"}
+                </summary>
                 {steps.map((step, index) => (
                   <div class="oc-step" key={`${step.tool}-${index}`}>
                     <div class="oc-step-head">

@@ -270,7 +270,8 @@ export function presentTool(
         label: "ADB device",
         detail: inlinePreview(
           [firstString(args, ["action"]), firstString(args, ["command", "cmd", "ip"])]
-            .filter(Boolean).join(" "),
+            .filter(Boolean)
+            .join(" "),
         ),
       };
     case "thinking":
@@ -618,9 +619,15 @@ export function parseStructuredToolText(text: string): FlatPart[] {
       // Keep the original text if the closed marker contains invalid JSON.
     }
   }
-  plain(text.slice(offset).replace(/\n?(\[\[ACODE[A-Z_]*)$/, (tail, prefix: string) =>
-    ["[[ACODE_TOOL_START:", "[[ACODE_TOOL_END:"].some((marker) => marker.startsWith(prefix)) ? "" : tail,
-  ));
+  plain(
+    text
+      .slice(offset)
+      .replace(/\n?(\[\[ACODE[A-Z_]*)$/, (tail, prefix: string) =>
+        ["[[ACODE_TOOL_START:", "[[ACODE_TOOL_END:"].some((marker) => marker.startsWith(prefix))
+          ? ""
+          : tail,
+      ),
+  );
   return parts;
 }
 

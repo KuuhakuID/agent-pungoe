@@ -11,7 +11,7 @@ Use when a worker/explore role should run on a LAN model to save cost or work of
 
 - **Official**: built-in providers/subscriptions only.
 - **Proxy**: custom OpenAI-compatible gateways (OpenRouter-style, LiteLLM, personal).
-- **Local**: loopback/LAN endpoints. A cloud key must *never* be sent to a local/LAN URL, and an official subscription must never be proxied.
+- **Local**: loopback/LAN endpoints. A cloud key must _never_ be sent to a local/LAN URL, and an official subscription must never be proxied.
 
 ## Wiring a local endpoint
 

@@ -31,7 +31,9 @@ export function createHermesTools(deps: HermesToolDeps): ToolRegistration[] {
     description:
       "Add an entry to MEMORY.md (project facts) or USER.md (operator profile). Budgets: 2200/1375 chars.",
     parameters: obj({
-      kind: oneOf(["memory", "user"], { description: "memory = environment/project, user = operator profile" }),
+      kind: oneOf(["memory", "user"], {
+        description: "memory = environment/project, user = operator profile",
+      }),
       text: str({ description: "One concise fact or preference" }),
     }),
     executionMode: "sequential",
@@ -43,7 +45,8 @@ export function createHermesTools(deps: HermesToolDeps): ToolRegistration[] {
 
   const memoryReplace = defineTool({
     name: "memory_replace",
-    description: "Replace the memory entry matching `old_text` (exact or substring) with `new_text`.",
+    description:
+      "Replace the memory entry matching `old_text` (exact or substring) with `new_text`.",
     parameters: obj({
       kind: oneOf(["memory", "user"]),
       old_text: str({ description: "Text identifying the entry to replace" }),
@@ -72,8 +75,7 @@ export function createHermesTools(deps: HermesToolDeps): ToolRegistration[] {
 
   const sessionSearch = defineTool({
     name: SESSION_SEARCH_TOOL_NAME,
-    description:
-      "Full-text search across past chats, ranked. Use read_session for full turns.",
+    description: "Full-text search across past chats, ranked. Use read_session for full turns.",
     parameters: obj({
       query: str({ description: "Search terms" }),
       limit: opt(num({ description: "Max hits, default 10" })),
@@ -87,14 +89,15 @@ export function createHermesTools(deps: HermesToolDeps): ToolRegistration[] {
         (hit, i) =>
           `${i + 1}. [${hit.chatId}] ${hit.title} (${hit.workspace}) — score ${hit.score}\n   ${hit.snippet}`,
       );
-      return textResult(`Found ${hits.length} chat(s) matching "${args.query}":\n\n${lines.join("\n\n")}`);
+      return textResult(
+        `Found ${hits.length} chat(s) matching "${args.query}":\n\n${lines.join("\n\n")}`,
+      );
     },
   });
 
   const skillCreate = defineTool({
     name: "skill_create",
-    description:
-      "Capture a repeatable workflow as .agents/skills/<name>/SKILL.md (no overwrite).",
+    description: "Capture a repeatable workflow as .agents/skills/<name>/SKILL.md (no overwrite).",
     parameters: obj({
       name: str({ description: "Kebab-case skill name" }),
       description: str({ description: "One line: when to use this skill" }),
@@ -115,7 +118,9 @@ export function createHermesTools(deps: HermesToolDeps): ToolRegistration[] {
     parameters: obj({
       name: str({ description: "Existing kebab-case skill name" }),
       body: str({ description: "New skill body" }),
-      description: opt(str({ description: "New one-line description; keeps the old one when omitted" })),
+      description: opt(
+        str({ description: "New one-line description; keeps the old one when omitted" }),
+      ),
       triggers: opt(arr(str())),
     }),
     executionMode: "sequential",
@@ -128,14 +133,17 @@ export function createHermesTools(deps: HermesToolDeps): ToolRegistration[] {
 
   const skillCurate = defineTool({
     name: "skill_curate",
-    description: "List project skills in .agents/skills. Use to audit coverage before creating or updating.",
+    description:
+      "List project skills in .agents/skills. Use to audit coverage before creating or updating.",
     parameters: obj({}),
     executionMode: "parallel",
     replay: "safe",
     execute: async () => {
       const names = await synthesizer.list();
       return textResult(
-        names.length ? `Project skills (${names.length}): ${names.join(", ")}` : "No project skills yet.",
+        names.length
+          ? `Project skills (${names.length}): ${names.join(", ")}`
+          : "No project skills yet.",
       );
     },
   });
@@ -155,7 +163,16 @@ export function createHermesTools(deps: HermesToolDeps): ToolRegistration[] {
     },
   });
 
-  return [memoryAdd, memoryReplace, memoryRemove, sessionSearch, skillCreate, skillUpdate, skillCurate, syncWorkspace];
+  return [
+    memoryAdd,
+    memoryReplace,
+    memoryRemove,
+    sessionSearch,
+    skillCreate,
+    skillUpdate,
+    skillCurate,
+    syncWorkspace,
+  ];
 }
 
 function textResult(text: string, ok = true) {

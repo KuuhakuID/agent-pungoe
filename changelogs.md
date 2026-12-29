@@ -1,3 +1,10 @@
+# 1.0.13
+
+- Added read-only `adb-reconnect.sh --doctor` diagnostics for non-root Android (fixed Toybox `awk` newline handling on real Android 14 devices).
+- Added automated GitHub Release (`release.yml`) and shared Acode Store publishing (`publish.yml` with `workflow_call`).
+- Added the 100-scenario deterministic resilience suite (`tests/resilience100.test.ts`, **100/100 passing** across 10 engineering categories).
+- Updated README, banner, bundled workspace docs, and visible plugin titles (`Agent Pungoe`) to English with real device screenshots captured on Android 14 (non-root).
+
 # 1.0.12
 
 - Replaced the plugin icon with the official **Agent Pungoe** logo (256×256 PNG, under 50 KB for Acode Store).
@@ -70,7 +77,7 @@
 
 # 0.9.5
 
-- Fixed: the bridge is now launched by a detached Node process (`start-bridge.mjs` with `spawn({detached:true}).unref()`), so it survives the Acode shell finishing. This fixes the empty log and the “Bridge OpenCode tidak mengembalikan model free” error.
+- Fixed: the bridge is now launched by a detached Node process (`start-bridge.mjs` with `spawn({detached:true}).unref()`), so it survives the Acode shell finishing. This fixes the empty log and the error where the OpenCode bridge returned no free models.
 
 # 0.9.4
 

@@ -49,7 +49,9 @@ export type TerminalShell = Shell & {
  * one: SAF, local-storage, FTP, and SFTP roots return undefined because Alpine cannot
  * address those files by their Acode paths.
  */
-export function createTerminalShell(rootUri: string): (TerminalShell & { root: string }) | undefined {
+export function createTerminalShell(
+  rootUri: string,
+): (TerminalShell & { root: string }) | undefined {
   const root = resolveTerminalWorkingDirectory(rootUri);
   const executor = terminalExecutor();
   if (!root || !executor) return undefined;
@@ -148,7 +150,8 @@ export function resolveTerminalWorkingDirectory(rootUri: string): string | undef
 function terminalCwd(root: string, cwd: string | undefined): string | undefined {
   if (cwd && cwd !== "/" && sovereignSettings().value.crossFolderAccess) {
     const path = decodeSafe(cwd);
-    if (path.includes("\0") || path.includes("\\") || /^[a-z][a-z\d+.-]*:/i.test(path)) return undefined;
+    if (path.includes("\0") || path.includes("\\") || /^[a-z][a-z\d+.-]*:/i.test(path))
+      return undefined;
     return normalizeTerminalPath(path.startsWith("/") ? path : root + "/" + path);
   }
   const relative = (cwd ?? "/").replace(/^\/+/, "");

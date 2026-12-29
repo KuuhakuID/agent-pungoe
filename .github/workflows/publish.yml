@@ -1,14 +1,21 @@
 name: Publish to Acode
 
-# Bump `version` in plugin.json (and package.json), add the release to changelogs.md,
-# then publish a GitHub release tagged with that version (v1.0.11 or 1.0.11).
 on:
   release:
     types: [published]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release-tag:
+        description: Release whose plugin.zip should be published
+        type: string
+        required: true
+    secrets:
+      ACODE_API_KEY:
+        required: false
 
 concurrency:
-  group: ${{ github.workflow }}
+  group: acode-store-publish
   cancel-in-progress: false
 
 permissions:
@@ -18,14 +25,26 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
+      - name: Check for the Acode Store key
+        id: key
+        env:
+          ACODE_API_KEY: ${{ secrets.ACODE_API_KEY }}
+        run: |
+          if [ -n "$ACODE_API_KEY" ]; then
+            echo 'configured=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Skipped Acode Store publishing. Configure the ACODE_API_KEY Actions secret, then run Publish to Acode from the release ref.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - uses: actions/checkout@v7
+        if: steps.key.outputs.configured == 'true'
         with:
           persist-credentials: false
 
       - name: Check the release tag matches plugin.json
-        if: github.event_name == 'release'
+        if: steps.key.outputs.configured == 'true' && (inputs.release-tag != '' || github.event_name == 'release')
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ inputs.release-tag || github.event.release.tag_name }}
         run: |
           version=$(jq -r .version plugin.json)
           if [ "${TAG#v}" != "$version" ]; then
@@ -33,11 +52,21 @@ jobs:
             exit 1
           fi
 
-      - uses: oven-sh/setup-bun@v2
+      - name: Download the verified release plugin
+        if: steps.key.outputs.configured == 'true' && inputs.release-tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release-tag }}
+        run: gh release download "$TAG" --pattern plugin.zip
 
-      - run: bun install --frozen-lockfile
-      - run: bun run test
+      - uses: oven-sh/setup-bun@v2
+        if: steps.key.outputs.configured == 'true' && inputs.release-tag == ''
+      - if: steps.key.outputs.configured == 'true' && inputs.release-tag == ''
+        run: |
+          bun install --frozen-lockfile
+          bun run test
       - name: Build the release plugin
+        if: steps.key.outputs.configured == 'true' && inputs.release-tag == ''
         env:
           ELO_PUBLISHER_ID: ${{ vars.ELO_PUBLISHER_ID }}
           ELO_AD_UNIT_ID: ${{ vars.ELO_AD_UNIT_ID }}
@@ -45,12 +74,14 @@ jobs:
         run: bun run build
 
       - id: publish
+        if: steps.key.outputs.configured == 'true'
         uses: Acode-Foundation/publish-plugin@v1
         with:
           api-key: ${{ secrets.ACODE_API_KEY }}
           create-if-missing: true
 
       - name: Summary
+        if: steps.publish.outcome == 'success'
         env:
           VERSION: ${{ steps.publish.outputs.version }}
           RESULT: ${{ steps.publish.outputs.result }}

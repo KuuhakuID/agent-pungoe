@@ -126,10 +126,19 @@ export class MutationGate {
   ): Promise<string> {
     if (toolName === "bash") return truncate(String(args.command ?? ""), 2_800);
     if (toolName === "device_adb") {
-      if (args.action === "reconnect") return "ADB (auto) · reconnect may restart adbd on TCP port 5555";
+      if (args.action === "reconnect")
+        return "ADB (auto) · reconnect may restart adbd on TCP port 5555";
       const target = args.ip && args.port ? `${args.ip}:${args.port}` : "auto";
-      const details = [args.command, args.intentAction, args.intentData, args.x, args.y,
-        args.x2, args.y2, args.durationMs].filter((value) => value !== undefined);
+      const details = [
+        args.command,
+        args.intentAction,
+        args.intentData,
+        args.x,
+        args.y,
+        args.x2,
+        args.y2,
+        args.durationMs,
+      ].filter((value) => value !== undefined);
       return truncate(`ADB (${target}) · ${args.action} ${details.join(" ")}`.trim(), 2_800);
     }
     if (categoryOf(toolName) === "acode")
@@ -215,7 +224,9 @@ const NOUNS: Record<Category, string> = {
 /** Edits pass in Allow edits mode; deletes, shell commands and Acode changes still ask. */
 function categoryOf(toolName: string, action?: unknown): Category | undefined {
   if (toolName === "device_adb")
-    return ["status", "auto_connect", "logcat", "battery"].includes(String(action)) ? undefined : "shell";
+    return ["status", "auto_connect", "logcat", "battery"].includes(String(action))
+      ? undefined
+      : "shell";
   if (toolName === "bash") return "shell";
   if (toolName === ACODE_SETTINGS_TOOL || toolName === ACODE_RUN_COMMAND_TOOL) return "acode";
   if (toolName === "delete_path") return "delete";

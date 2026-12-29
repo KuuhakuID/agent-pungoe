@@ -1,18 +1,22 @@
-# TASTE — Profil Gaya Coding & Arsitektur (evolusi)
+# TASTE — Evolving Coding Style and Architecture
 
-Ditulis Hermes Memory (`memory_add` ke USER.md untuk preferensi operator; file ini untuk gaya kode/arsitektur proyek). Di-inject sebagai prefix statis yang dibekukan per sesi.
+Hermes Memory maintains this file for project coding style and architecture. Use `memory_add` in USER.md for operator preferences. This file is injected as a static prompt prefix and frozen per session.
 
-## Bahasa & Runtime
-- TypeScript strict, ESM. Hindari `any` tanpa alasan; hormati tipe Pi (`JsonObject` pi-durable ≠ pi-ai — cast lewat `unknown` bila perlu).
+## Language and Runtime
 
-## Arsitektur
-- Extend/wrap primitif yang ada (Pi harness, MutationGate, EditsDoc) — jangan bangun mesin paralel.
-- Fitur Sovereign = settings terpisah + hooks Pi; default behaviour upstream tidak berubah tanpa toggle.
-- Bundled size dijaga (budget sovereign 3.10MB); aset bootstrap besar dimuat saat diperlukan.
+- Use strict TypeScript and ESM. Use `any` only when justified. Respect Pi types. The `JsonObject` types in pi-durable and pi-ai differ, so cast through `unknown` when needed.
+
+## Architecture
+
+- Extend or wrap existing primitives (Pi harness, MutationGate, EditsDoc) to avoid parallel implementations.
+- Keep Sovereign features in separate settings and Pi hooks. Preserve upstream defaults until the corresponding toggle is enabled.
+- Keep the bundle within the 3.10 MB Sovereign budget. Load large bootstrap assets on demand.
 
 ## Testing
-- Setiap perubahan perilaku: unit test baru + jalankan suite terkait; `npm run build` wajib hijau.
-- Smoke test HP dilakukan di gate milestone, bukan di tengah step.
 
-## Komunikasi
-- Laporan ringkas per step; deviasi dari blueprint dicatat eksplisit dengan alasannya.
+- For each behavior change, add a unit test and run the relevant suites. `npm run build` must pass.
+- Run phone smoke tests only at milestone gates.
+
+## Communication
+
+- Report each step concisely. Explicitly record any deviations from the blueprint and why.

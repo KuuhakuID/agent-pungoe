@@ -138,7 +138,9 @@ export async function prepareOpenCode(input: OpenCodeSetupInput): Promise<string
   const run = (command: string, timeoutSec = 120) =>
     input.shellExec!(command, undefined, timeoutSec);
 
-  let nodeInfo = (await run("command -v node >/dev/null 2>&1 && node --version || echo NO_NODE", 30)).trim();
+  let nodeInfo = (
+    await run("command -v node >/dev/null 2>&1 && node --version || echo NO_NODE", 30)
+  ).trim();
   if (nodeInfo.includes("NO_NODE")) {
     if (!input.installNode) {
       return (

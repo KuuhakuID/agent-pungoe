@@ -28,7 +28,11 @@ export type OpenCodeToolDeps = {
   workspace: AcodeWorkspace;
   loadAsset?: PluginAssetLoader;
   hasShell: boolean;
-  shellExec?: (command: string, signal: AbortSignal | undefined, timeoutSec: number) => Promise<string>;
+  shellExec?: (
+    command: string,
+    signal: AbortSignal | undefined,
+    timeoutSec: number,
+  ) => Promise<string>;
   providers: ProviderRegistry;
   settings: () => AgentSettings;
   model: () => ModelSelection;
@@ -44,8 +48,12 @@ export function createOpenCodeTools(deps: OpenCodeToolDeps): ToolRegistration[] 
     description:
       "Prepare the bundled OpenCode CLI in this workspace: writes the CLI, optionally installs Node, and stores the active custom endpoint credentials in ~/.config/opencode (never in the project).",
     parameters: obj({
-      installNode: opt(bool({ description: "Install Node in Alpine when missing (apk add nodejs)" })),
-      writeConfig: opt(bool({ description: "Write the active custom endpoint config (default true)" })),
+      installNode: opt(
+        bool({ description: "Install Node in Alpine when missing (apk add nodejs)" }),
+      ),
+      writeConfig: opt(
+        bool({ description: "Write the active custom endpoint config (default true)" }),
+      ),
     }),
     executionMode: "sequential",
     execute: async (args, _api, context) => {
@@ -125,7 +133,9 @@ export function createOpenCodeTools(deps: OpenCodeToolDeps): ToolRegistration[] 
       const timeoutSec = Math.min(Math.max(Number(args.timeoutSec) || 300, 10), 900);
       const command = `node ${parts.join(" ")} --timeout ${timeoutSec * 1000} 2>&1`;
       const output = await deps.shellExec(command, context.abortSignal, timeoutSec + 30);
-      return textResult(output.trim() ? output.slice(0, 24_000) : "(opencode_cli produced no output)");
+      return textResult(
+        output.trim() ? output.slice(0, 24_000) : "(opencode_cli produced no output)",
+      );
     },
   });
 

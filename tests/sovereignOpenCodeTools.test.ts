@@ -11,7 +11,8 @@ const settings = {
   ],
 };
 const loadAsset = async (file: string) =>
-  Uint8Array.from(await readFile(new URL(`../src/bundled/bootstrap/${file}`, import.meta.url))).buffer;
+  Uint8Array.from(await readFile(new URL(`../src/bundled/bootstrap/${file}`, import.meta.url)))
+    .buffer;
 
 function fakeWorkspace() {
   const files = new Map<string, string>();
@@ -30,8 +31,9 @@ function fakeWorkspace() {
 }
 
 async function runTool(tool: unknown, args: Record<string, unknown>) {
-  const execute = (tool as { execute: (...values: unknown[]) => Promise<{ output: Array<{ text: string }> }> })
-    .execute;
+  const execute = (
+    tool as { execute: (...values: unknown[]) => Promise<{ output: Array<{ text: string }> }> }
+  ).execute;
   return await execute(args, {}, { abortSignal: undefined });
 }
 
@@ -77,7 +79,9 @@ describe("OpenCode GUI runtime", () => {
     async (source) => {
       const workspace = fakeWorkspace();
       const load = vi.fn(async () => Uint8Array.from(new TextEncoder().encode(source)).buffer);
-      await expect(ensureOpenCodeCli(workspace as never, load)).rejects.toThrow("CLI asset is invalid");
+      await expect(ensureOpenCodeCli(workspace as never, load)).rejects.toThrow(
+        "CLI asset is invalid",
+      );
       expect(load).toHaveBeenCalledWith("opencode-cli.mjs");
       expect(workspace.files.size).toBe(0);
     },
@@ -164,7 +168,9 @@ describe("OpenCode setup tool", () => {
     const result = await runTool(setup, {});
     expect(result.output[0]!.text).toContain("OpenCode CLI written");
     expect(result.output[0]!.text).toContain("no Terminal shell");
-    expect(workspace.files.get(".acode/opencode/opencode-cli.mjs")).toContain("OpenCode CLI for Acode");
+    expect(workspace.files.get(".acode/opencode/opencode-cli.mjs")).toContain(
+      "OpenCode CLI for Acode",
+    );
     expect(workspace.files.has(".acode/opencode/config.json")).toBe(false);
   });
 
@@ -180,7 +186,9 @@ describe("OpenCode setup tool", () => {
     const setup = tools.find((tool) => tool.name === "opencode_setup")!;
     const result = await runTool(setup, {});
     const text = result.output[0]!.text;
-    expect(text).toContain("Config written to $HOME/.config/opencode/opencode.json (mode 600, verified)");
+    expect(text).toContain(
+      "Config written to $HOME/.config/opencode/opencode.json (mode 600, verified)",
+    );
     expect(text).not.toContain("sk-test");
     const configCommand = commands.find((command) => command.includes("opencode.json"))!;
     expect(configCommand).toContain("base64 -d");

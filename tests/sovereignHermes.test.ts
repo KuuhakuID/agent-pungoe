@@ -62,18 +62,33 @@ describe("HookEngine config", () => {
   });
   it("treats invalid regex matchers as literal alternatives", async () => {
     const runShell = vi.fn(async () => ({ exitCode: 0, output: "" }));
-    const engine = new HookEngine({ PostToolUse: [{ name: "literal", matcher: "edit[ | write", command: "format" }] }, { runShell });
+    const engine = new HookEngine(
+      { PostToolUse: [{ name: "literal", matcher: "edit[ | write", command: "format" }] },
+      { runShell },
+    );
     await engine.fire("PostToolUse", { toolName: "read" });
     expect(runShell).not.toHaveBeenCalled();
     await engine.fire("PostToolUse", { toolName: "write" });
     expect(runShell).toHaveBeenCalledExactlyOnceWith("format");
   });
 
-  it.each([[3, 3], [0, 0], [undefined, 6]])("uses OnFinish threshold %s", async (threshold, expected) => {
+  it.each([
+    [3, 3],
+    [0, 0],
+    [undefined, 6],
+  ])("uses OnFinish threshold %s", async (threshold, expected) => {
     const seen: string[] = [];
     const onHint = vi.fn();
     const engine = new HookEngine(
-      { OnFinish: [{ name: "skill", action: "internal:evaluate_skill_extraction", threshold_tool_calls: threshold }] },
+      {
+        OnFinish: [
+          {
+            name: "skill",
+            action: "internal:evaluate_skill_extraction",
+            threshold_tool_calls: threshold,
+          },
+        ],
+      },
       { internal: async (a) => void seen.push(a), onHint },
     );
     await engine.fire("OnFinish", { toolCalls: expected - 1 });
@@ -119,7 +134,12 @@ describe("HookEngine config", () => {
 
 describe("SkillSynthesizer rendering", () => {
   it("renders frontmatter + triggers and sanitizes path", () => {
-    const out = renderSkillFile({ name: "my-skill", description: "Use  when\nneeded", body: "steps", triggers: ["do x"] });
+    const out = renderSkillFile({
+      name: "my-skill",
+      description: "Use  when\nneeded",
+      body: "steps",
+      triggers: ["do x"],
+    });
     expect(out).toContain("name: my-skill");
     expect(out).toContain("description: Use when needed");
     expect(out).toContain("- do x");

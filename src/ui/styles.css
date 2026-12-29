@@ -4988,121 +4988,476 @@ label.project-select:hover {
 
 /* Sovereign bar + panels */
 .acode-agent-root .sovereign-bar {
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-  padding: 6px 10px 2px; font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 10px 2px;
+  font-size: 12px;
 }
-.acode-agent-root .sovereign-modes { display: flex; gap: 2px; background: var(--bg-soft, rgba(127,127,127,.12)); border-radius: 999px; padding: 2px; }
+.acode-agent-root .sovereign-modes {
+  display: flex;
+  gap: 2px;
+  background: var(--bg-soft, rgba(127, 127, 127, 0.12));
+  border-radius: 999px;
+  padding: 2px;
+}
 .acode-agent-root .sovereign-modes button {
-  border: 0; background: transparent; color: inherit; padding: 3px 9px;
-  border-radius: 999px; font-size: 12px; cursor: pointer; opacity: .75;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0.75;
 }
-.acode-agent-root .sovereign-modes button.selected { background: var(--acc, #6d5cff); color: #fff; opacity: 1; font-weight: 600; }
-.acode-agent-root .sovereign-god, .acode-agent-root .sovereign-chip {
-  display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line, rgba(127,127,127,.35));
-  background: transparent; color: inherit; padding: 3px 9px; border-radius: 999px; font-size: 12px; cursor: pointer;
+.acode-agent-root .sovereign-modes button.selected {
+  background: var(--acc, #6d5cff);
+  color: #fff;
+  opacity: 1;
+  font-weight: 600;
 }
-.acode-agent-root .sovereign-god.on { background: #b45309; border-color: #b45309; color: #fff; font-weight: 700; }
-.acode-agent-root .sovereign-model { opacity: .6; margin-left: auto; max-width: 38vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acode-agent-root .sovereign-sync .spinning { animation: sovereign-spin 1s linear infinite; }
-@keyframes sovereign-spin { to { transform: rotate(360deg); } }
+.acode-agent-root .sovereign-god,
+.acode-agent-root .sovereign-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.35));
+  background: transparent;
+  color: inherit;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.acode-agent-root .sovereign-god.on {
+  background: #b45309;
+  border-color: #b45309;
+  color: #fff;
+  font-weight: 700;
+}
+.acode-agent-root .sovereign-model {
+  opacity: 0.6;
+  margin-left: auto;
+  max-width: 38vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acode-agent-root .sovereign-sync .spinning {
+  animation: sovereign-spin 1s linear infinite;
+}
+@keyframes sovereign-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 
 /* OpenCode GUI panel */
 .acode-agent-root .sovereign-opencode .oc-body {
-  display: flex; flex-direction: column; gap: 10px; padding: 0 16px 22px; overflow-y: auto; max-height: 72vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 16px 22px;
+  overflow-y: auto;
+  max-height: 72vh;
 }
 .acode-agent-root .oc-target {
-  display: flex; align-items: center; gap: 6px; font-size: 12px; opacity: .75;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  opacity: 0.75;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.acode-agent-root .oc-official { display: flex; flex-direction: column; gap: 5px; }
+.acode-agent-root .oc-official {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
 .acode-agent-root .oc-official-btn {
-  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%;
-  padding: 11px 14px; border-radius: 10px; border: 1px solid transparent;
-  background: linear-gradient(135deg, #2563eb, #7c3aed); color: #fff;
-  font-size: 13px; font-weight: 700; cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: linear-gradient(135deg, #2563eb, #7c3aed);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
 }
-.acode-agent-root .oc-official-btn:disabled { opacity: .55; cursor: default; }
-.acode-agent-root .oc-official > span { font-size: 11px; opacity: .6; text-align: center; }
-.acode-agent-root .oc-zen { display: flex; align-items: center; gap: 8px; font-size: 11px; flex-wrap: wrap; }
-.acode-agent-root .oc-zen > span { opacity: .65; }
+.acode-agent-root .oc-official-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.acode-agent-root .oc-official > span {
+  font-size: 11px;
+  opacity: 0.6;
+  text-align: center;
+}
+.acode-agent-root .oc-zen {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  flex-wrap: wrap;
+}
+.acode-agent-root .oc-zen > span {
+  opacity: 0.65;
+}
 .acode-agent-root .oc-zen-btn {
-  display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; border-radius: 999px;
-  border: 1px solid var(--line, rgba(127,127,127,.35)); background: rgba(127,127,127,.12);
-  color: inherit; font-size: 11px; font-weight: 700; cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.35));
+  background: rgba(127, 127, 127, 0.12);
+  color: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
 }
-.acode-agent-root .oc-zen-btn:disabled { opacity: .5; cursor: default; }
-.acode-agent-root .oc-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
-.acode-agent-root .oc-field > span { opacity: .7; }
-.acode-agent-root .oc-input, .acode-agent-root .oc-textarea, .acode-agent-root .oc-number {
-  width: 100%; box-sizing: border-box; background: var(--bg, rgba(127,127,127,.08)); color: inherit;
-  border: 1px solid var(--line, rgba(127,127,127,.35)); border-radius: 8px; padding: 8px 10px;
-  font-size: 13px; font-family: inherit;
+.acode-agent-root .oc-zen-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
-.acode-agent-root .oc-textarea { resize: vertical; min-height: 96px; line-height: 1.4; }
-.acode-agent-root .oc-number { width: 64px; }
-.acode-agent-root .oc-options { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12px; }
-.acode-agent-root .oc-options label { display: flex; align-items: center; gap: 5px; }
-.acode-agent-root .oc-options label > span { opacity: .75; }
-.acode-agent-root .oc-actions { display: flex; gap: 8px; }
-.acode-agent-root .oc-run, .acode-agent-root .oc-stop {
-  display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px;
-  font-size: 13px; font-weight: 600; cursor: pointer;
+.acode-agent-root .oc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
 }
-.acode-agent-root .oc-run { background: var(--accent, #2563eb); color: #fff; border: 1px solid transparent; }
-.acode-agent-root .oc-run:disabled { opacity: .5; cursor: default; }
-.acode-agent-root .oc-stop { background: transparent; color: inherit; border: 1px solid var(--line, rgba(127,127,127,.35)); }
-.acode-agent-root .oc-stop:disabled { opacity: .4; cursor: default; }
-.acode-agent-root .oc-status { font-size: 12px; opacity: .8; white-space: pre-wrap; }
-.acode-agent-root .oc-error { font-size: 12px; color: #f87171; white-space: pre-wrap; }
+.acode-agent-root .oc-field > span {
+  opacity: 0.7;
+}
+.acode-agent-root .oc-input,
+.acode-agent-root .oc-textarea,
+.acode-agent-root .oc-number {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--bg, rgba(127, 127, 127, 0.08));
+  color: inherit;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.35));
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-family: inherit;
+}
+.acode-agent-root .oc-textarea {
+  resize: vertical;
+  min-height: 96px;
+  line-height: 1.4;
+}
+.acode-agent-root .oc-number {
+  width: 64px;
+}
+.acode-agent-root .oc-options {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.acode-agent-root .oc-options label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.acode-agent-root .oc-options label > span {
+  opacity: 0.75;
+}
+.acode-agent-root .oc-actions {
+  display: flex;
+  gap: 8px;
+}
+.acode-agent-root .oc-run,
+.acode-agent-root .oc-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.acode-agent-root .oc-run {
+  background: var(--accent, #2563eb);
+  color: #fff;
+  border: 1px solid transparent;
+}
+.acode-agent-root .oc-run:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.acode-agent-root .oc-stop {
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.35));
+}
+.acode-agent-root .oc-stop:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.acode-agent-root .oc-status {
+  font-size: 12px;
+  opacity: 0.8;
+  white-space: pre-wrap;
+}
+.acode-agent-root .oc-error {
+  font-size: 12px;
+  color: #f87171;
+  white-space: pre-wrap;
+}
 .acode-agent-root .oc-result-head {
-  display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
 }
 .acode-agent-root .oc-output {
-  margin: 4px 0 0; padding: 10px; max-height: 240px; overflow: auto; white-space: pre-wrap;
-  background: var(--bg, rgba(127,127,127,.08)); border: 1px solid var(--line, rgba(127,127,127,.25));
-  border-radius: 8px; font-size: 12px; line-height: 1.45;
+  margin: 4px 0 0;
+  padding: 10px;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--bg, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
 }
 .acode-agent-root .oc-steps {
-  border: 1px solid var(--line, rgba(127,127,127,.25)); border-radius: 8px; padding: 8px 10px; font-size: 12px;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
 }
-.acode-agent-root .oc-steps summary { cursor: pointer; font-weight: 600; }
-.acode-agent-root .oc-step { margin-top: 8px; }
-.acode-agent-root .oc-step-head { display: flex; justify-content: space-between; opacity: .85; }
+.acode-agent-root .oc-steps summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.acode-agent-root .oc-step {
+  margin-top: 8px;
+}
+.acode-agent-root .oc-step-head {
+  display: flex;
+  justify-content: space-between;
+  opacity: 0.85;
+}
 .acode-agent-root .oc-step pre {
-  margin: 3px 0 0; padding: 6px 8px; max-height: 120px; overflow: auto; white-space: pre-wrap;
-  background: var(--bg, rgba(127,127,127,.08)); border-radius: 6px; font-size: 11px;
+  margin: 3px 0 0;
+  padding: 6px 8px;
+  max-height: 120px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--bg, rgba(127, 127, 127, 0.08));
+  border-radius: 6px;
+  font-size: 11px;
 }
-.acode-agent-root .oc-hint { font-size: 11px; opacity: .65; margin: 2px 0 0; }
-.acode-agent-root .artifact-tabs { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 16px 4px; }
+.acode-agent-root .oc-hint {
+  font-size: 11px;
+  opacity: 0.65;
+  margin: 2px 0 0;
+}
+.acode-agent-root .artifact-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 16px 4px;
+}
 .acode-agent-root .artifact-tabs button {
-  display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line, rgba(127,127,127,.35));
-  background: transparent; color: inherit; border-radius: 8px; padding: 5px 10px; font-size: 12px; cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.35));
+  background: transparent;
+  color: inherit;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
 }
-.acode-agent-root .artifact-tabs button.selected { border-color: var(--acc, #6d5cff); font-weight: 600; }
-.acode-agent-root .artifact-body { padding: 8px 16px 20px; overflow-y: auto; }
-.acode-agent-root .artifact-text { white-space: pre-wrap; word-break: break-word; font-size: 12.5px; line-height: 1.55; margin: 0; }
-.acode-agent-root .artifact-empty, .acode-agent-root .checkpoint-empty { opacity: .7; font-size: 13px; line-height: 1.5; }
-.acode-agent-root .checkpoint-body { padding: 8px 16px 20px; overflow-y: auto; }
-.acode-agent-root .checkpoint-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.acode-agent-root .checkpoint-row { display: flex; gap: 10px; align-items: center; border: 1px solid var(--line, rgba(127,127,127,.3)); border-radius: 10px; padding: 10px 12px; }
-.acode-agent-root .checkpoint-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.acode-agent-root .checkpoint-copy strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acode-agent-root .checkpoint-copy small { opacity: .6; font-size: 11.5px; }
-.acode-agent-root .checkpoint-summary { opacity: .75; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acode-agent-root .checkpoint-restore { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line, rgba(127,127,127,.4)); background: transparent; color: inherit; border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
-.acode-agent-root .checkpoint-restore.confirm { background: #b91c1c; border-color: #b91c1c; color: #fff; font-weight: 600; }
-.acode-agent-root .sovereign-rollback-hint { display: inline-flex; align-items: center; gap: 5px; margin: 6px 10px 0; background: transparent; border: 1px dashed var(--line, rgba(127,127,127,.4)); color: inherit; border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; opacity: .85; }
+.acode-agent-root .artifact-tabs button.selected {
+  border-color: var(--acc, #6d5cff);
+  font-weight: 600;
+}
+.acode-agent-root .artifact-body {
+  padding: 8px 16px 20px;
+  overflow-y: auto;
+}
+.acode-agent-root .artifact-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12.5px;
+  line-height: 1.55;
+  margin: 0;
+}
+.acode-agent-root .artifact-empty,
+.acode-agent-root .checkpoint-empty {
+  opacity: 0.7;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.acode-agent-root .checkpoint-body {
+  padding: 8px 16px 20px;
+  overflow-y: auto;
+}
+.acode-agent-root .checkpoint-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.acode-agent-root .checkpoint-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.3));
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.acode-agent-root .checkpoint-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.acode-agent-root .checkpoint-copy strong {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acode-agent-root .checkpoint-copy small {
+  opacity: 0.6;
+  font-size: 11.5px;
+}
+.acode-agent-root .checkpoint-summary {
+  opacity: 0.75;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acode-agent-root .checkpoint-restore {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.4));
+  background: transparent;
+  color: inherit;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.acode-agent-root .checkpoint-restore.confirm {
+  background: #b91c1c;
+  border-color: #b91c1c;
+  color: #fff;
+  font-weight: 600;
+}
+.acode-agent-root .sovereign-rollback-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 6px 10px 0;
+  background: transparent;
+  border: 1px dashed var(--line, rgba(127, 127, 127, 0.4));
+  color: inherit;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0.85;
+}
 
-.acode-agent-root .sovereign-settings { display: flex; flex-direction: column; max-height: 80vh; max-height: 80dvh; min-height: 0; }
-.acode-agent-root .sovereign-settings .sheet-header { gap: 8px; }
-.acode-agent-root .sovereign-settings button { width: auto; padding: 0 10px; min-height: 40px; border-radius: 8px; background: var(--surface); }
-.acode-agent-root .sovereign-settings button.primary { background: var(--accent); color: var(--accent-ink); }
-.acode-agent-root .sovereign-settings h2 { margin-right: auto; }
-.acode-agent-root .sovereign-settings [role=alert] { padding: 8px 16px; color: var(--danger, #e85555); }
-.acode-agent-root .sovereign-fields { display: grid; flex: 1 1 auto; min-height: 0; gap: 8px; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 24px; }
-.acode-agent-root .sovereign-fields label { display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
-.acode-agent-root .sovereign-fields fieldset { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 8px 10px 10px; border: 1px solid var(--line); border-radius: 10px; }
-.acode-agent-root .sovereign-fields legend { text-transform: capitalize; padding: 0 6px; font-size: 12px; font-weight: 600; opacity: 0.85; line-height: 1.2; }
-.acode-agent-root .sovereign-fields input:not([type=checkbox]) { min-width: 0; width: 100%; padding: 9px; background: var(--bg-soft, #8882); color: inherit; border: 1px solid var(--line); border-radius: 8px; }
-.acode-agent-root .sovereign-fields input[type=number] { max-width: 6em; }
-.acode-agent-root .sovereign-fields button { color: var(--accent); }
+.acode-agent-root .sovereign-settings {
+  display: flex;
+  flex-direction: column;
+  max-height: 80vh;
+  max-height: 80dvh;
+  min-height: 0;
+}
+.acode-agent-root .sovereign-settings .sheet-header {
+  gap: 8px;
+}
+.acode-agent-root .sovereign-settings button {
+  width: auto;
+  padding: 0 10px;
+  min-height: 40px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+.acode-agent-root .sovereign-settings button.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.acode-agent-root .sovereign-settings h2 {
+  margin-right: auto;
+}
+.acode-agent-root .sovereign-settings [role="alert"] {
+  padding: 8px 16px;
+  color: var(--danger, #e85555);
+}
+.acode-agent-root .sovereign-fields {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px 24px;
+}
+.acode-agent-root .sovereign-fields label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+}
+.acode-agent-root .sovereign-fields fieldset {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.acode-agent-root .sovereign-fields legend {
+  text-transform: capitalize;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.85;
+  line-height: 1.2;
+}
+.acode-agent-root .sovereign-fields input:not([type="checkbox"]) {
+  min-width: 0;
+  width: 100%;
+  padding: 9px;
+  background: var(--bg-soft, #8882);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.acode-agent-root .sovereign-fields input[type="number"] {
+  max-width: 6em;
+}
+.acode-agent-root .sovereign-fields button {
+  color: var(--accent);
+}

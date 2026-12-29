@@ -51,7 +51,9 @@ export function createDeviceBridgeTools(deps: DeviceBridgeDeps): ToolRegistratio
     parameters: obj({
       action: oneOf(["start", "stop", "logs", "health", "list"]),
       name: opt(str({ description: "Daemon name (for start/stop/logs)" })),
-      command: opt(str({ description: "Command to run detached (for start), e.g. node server.mjs" })),
+      command: opt(
+        str({ description: "Command to run detached (for start), e.g. node server.mjs" }),
+      ),
       port: opt(num({ description: "Optional port for health check via curl" })),
     }),
     executionMode: "sequential",
@@ -99,7 +101,9 @@ export function createDeviceBridgeTools(deps: DeviceBridgeDeps): ToolRegistratio
         }
         case "logs": {
           needName();
-          const out = await run(`tail -n 80 ${DAEMON_DIR}/${name}.log 2>/dev/null || echo "(no logs yet)"`);
+          const out = await run(
+            `tail -n 80 ${DAEMON_DIR}/${name}.log 2>/dev/null || echo "(no logs yet)"`,
+          );
           return textResult(`Logs "${name}":\n${out ?? ""}`);
         }
         default:
@@ -114,7 +118,9 @@ export function createDeviceBridgeTools(deps: DeviceBridgeDeps): ToolRegistratio
       "Fire a local HTTP webhook (localhost/LAN) to trigger automations. Alpine relay fallback included.",
     parameters: obj({
       url: str({ description: "http(s) webhook URL, e.g. http://127.0.0.1:8780/trigger" }),
-      method: opt(str({ description: "GET (default), POST, PUT, PATCH, DELETE, HEAD, or OPTIONS" })),
+      method: opt(
+        str({ description: "GET (default), POST, PUT, PATCH, DELETE, HEAD, or OPTIONS" }),
+      ),
       body: opt(str({ description: "JSON body for POST" })),
     }),
     executionMode: "sequential",
@@ -171,7 +177,8 @@ const TLS_SERIAL = /^[a-zA-Z0-9_.-]+\._adb-tls-connect\._tcp\.?$/;
 const MDNS_SERVICES = "adb mdns services 2>/dev/null";
 const RISH = '"$HOME/.sovereign/shizuku/rish"';
 const RISH_DEX = '"$HOME/.sovereign/shizuku/rish_shizuku.dex"';
-const RISH_ENV = 'RISH_APPLICATION_ID="${RISH_APPLICATION_ID:-com.foxdebug.acode}"\nexport RISH_APPLICATION_ID\n';
+const RISH_ENV =
+  'RISH_APPLICATION_ID="${RISH_APPLICATION_ID:-com.foxdebug.acode}"\nexport RISH_APPLICATION_ID\n';
 const RISH_MISSING = "rish is missing";
 const RISH_PROBE_FAILED = "rish probe failed";
 const RISH_PROBE = `rish=${RISH}
@@ -197,7 +204,9 @@ function isIpEndpoint(endpoint: string): boolean {
   if (!match || Number(match[2]) < 1 || Number(match[2]) > 65_535) return false;
   const address = match[1]!;
   if (!address.startsWith("[")) {
-    return address.split(".").every((octet) => /^(0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255);
+    return address
+      .split(".")
+      .every((octet) => /^(0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255);
   }
   try {
     // The address grammar above excludes hostnames, IPv6 zone IDs and URL syntax.
@@ -214,7 +223,10 @@ export function parseMdnsTlsEndpoints(output: string): string[] {
   const loopback = new Set<string>();
   const others = new Set<string>();
   for (const line of output.split(/\r?\n/)) {
-    const match = /^[\t ]*[a-zA-Z0-9][a-zA-Z0-9_.-]*[\t ]+_adb-tls-connect\._tcp\.?[\t ]+(\S+)[\t ]*$/.exec(line);
+    const match =
+      /^[\t ]*[a-zA-Z0-9][a-zA-Z0-9_.-]*[\t ]+_adb-tls-connect\._tcp\.?[\t ]+(\S+)[\t ]*$/.exec(
+        line,
+      );
     const endpoint = match?.[1];
     if (!endpoint || !isIpEndpoint(endpoint)) continue;
     (LOOPBACK_HOST.test(endpointHost(endpoint)) ? loopback : others).add(endpoint);
@@ -288,7 +300,10 @@ async function resolveAdbTarget(
   if (action !== "auto_connect" || !devices.unauthorized.includes(LOCAL_ADB)) {
     const endpoints = parseMdnsTlsEndpoints(await run(MDNS_SERVICES, 8));
     if (reconnect) {
-      const addresses = await run(`timeout 2 hostname -i 2>/dev/null; timeout 2 ip -o addr show 2>/dev/null | awk '$3 ~ /^inet6?$/ {split($4, a, "/"); print a[1]}' || true`, 5).catch(() => "");
+      const addresses = await run(
+        `timeout 2 hostname -i 2>/dev/null; timeout 2 ip -o addr show 2>/dev/null | awk '$3 ~ /^inet6?$/ {split($4, a, "/"); print a[1]}' || true`,
+        5,
+      ).catch(() => "");
       if (signal?.aborted) throw signal.reason;
       for (const address of addresses.trim().split(/\s+/)) {
         const endpoint = address.includes(":") ? `[${address}]:1` : `${address}:1`;
@@ -300,7 +315,8 @@ async function resolveAdbTarget(
       await connectAdb(run, endpoint);
       devices = await adbDevices(run);
       const local = devices.online.includes(LOCAL_ADB) ? await verify(LOCAL_ADB) : undefined;
-      device = local ?? (devices.online.includes(endpoint) ? await verify(endpoint, endpoint) : undefined);
+      device =
+        local ?? (devices.online.includes(endpoint) ? await verify(endpoint, endpoint) : undefined);
       if (device) return device;
     }
   }
@@ -309,7 +325,9 @@ async function resolveAdbTarget(
   const other = reconnect ? devices.online.find((s) => s !== LOCAL_ADB && isLocal(s)) : undefined;
   device = await verify(tls ?? other, tls);
   if (device) return device;
-  const unauthorized = devices.unauthorized.includes(LOCAL_ADB) ? LOCAL_ADB : devices.unauthorized[0];
+  const unauthorized = devices.unauthorized.includes(LOCAL_ADB)
+    ? LOCAL_ADB
+    : devices.unauthorized[0];
   return { error: failure + adbOffline(unauthorized) };
 }
 
@@ -318,24 +336,32 @@ async function promoteAdbTarget(run: AdbRun, tls: string): Promise<AdbTarget | {
   await run("sleep 2", 5);
   await connectAdb(run, LOCAL_ADB);
   let devices = await adbDevices(run);
-  if (devices.online.includes(LOCAL_ADB) && await adbHasShellUid(run, LOCAL_ADB)) {
+  if (devices.online.includes(LOCAL_ADB) && (await adbHasShellUid(run, LOCAL_ADB))) {
     return { serial: LOCAL_ADB };
   }
-  if (devices.online.includes(tls) && await adbHasShellUid(run, tls)) return { serial: tls };
+  if (devices.online.includes(tls) && (await adbHasShellUid(run, tls))) return { serial: tls };
   await connectAdb(run, tls);
   devices = await adbDevices(run);
-  if (devices.online.includes(tls) && await adbHasShellUid(run, tls)) return { serial: tls };
-  return { error: `TCP port 5555 promotion did not stick and the TLS connection was lost. ${adbOffline(devices.unauthorized[0])}` };
+  if (devices.online.includes(tls) && (await adbHasShellUid(run, tls))) return { serial: tls };
+  return {
+    error: `TCP port 5555 promotion did not stick and the TLS connection was lost. ${adbOffline(devices.unauthorized[0])}`,
+  };
 }
 
 function rishLaunchError(output: string): string | undefined {
-  if (/API_V23|SecurityException|shizuku.*(?:permission|denied)|permission.*shizuku/i.test(output)) {
+  if (
+    /API_V23|SecurityException|shizuku.*(?:permission|denied)|permission.*shizuku/i.test(output)
+  ) {
     return "Shizuku denied rish access. Check authorization and Acode's Shizuku API_V23 support.";
   }
   if (/\/system\/bin\/(?:app_process|sh)\b/.test(output)) {
     return "rish needs Android app_process and its shell, unavailable in this PRoot.";
   }
-  if (/\brish['"]?:\s*(?:not found|no such file|permission denied)|(?:not found|no such file|permission denied).*\/rish\b/i.test(output)) {
+  if (
+    /\brish['"]?:\s*(?:not found|no such file|permission denied)|(?:not found|no such file|permission denied).*\/rish\b/i.test(
+      output,
+    )
+  ) {
     return "rish is unavailable or cannot be executed in this PRoot.";
   }
 }
@@ -349,13 +375,13 @@ async function probeRish(run: AdbRun, signal?: AbortSignal): Promise<{ error?: s
     return { error: "rish probe could not run in this PRoot" };
   }
   if (!output.startsWith(RISH_PROBE_FAILED) && SHELL_UID.test(output)) return {};
-  const error = rishLaunchError(output) ?? (
-    /permission (?:denied|not granted)|not authorized/i.test(output)
+  const error =
+    rishLaunchError(output) ??
+    (/permission (?:denied|not granted)|not authorized/i.test(output)
       ? "rish permission denied. Check Shizuku authorization and Acode API_V23 support."
       : output.startsWith("rish") && !output.startsWith(RISH_PROBE_FAILED)
         ? output.split("\n")[0]!.slice(0, 160)
-        : "rish did not verify uid=2000(shell) within the probe"
-  );
+        : "rish did not verify uid=2000(shell) within the probe");
   return { error };
 }
 
@@ -366,9 +392,27 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
     description:
       "Non-root Android ADB: auto_connect, reconnect (may enable TCP 5555), shell, pair/connect, tap/swipe, intent, logcat, battery.",
     parameters: obj({
-      action: oneOf(["status", "auto_connect", "reconnect", "shell", "pair", "connect", "tap", "swipe", "intent", "logcat", "battery"]),
-      command: opt(str({ description: "Android shell command for action=shell (uid=2000), e.g. pm list packages" })),
-      timeoutSec: opt(num({ description: "Timeout in seconds for action=shell (default 20, max 90)" })),
+      action: oneOf([
+        "status",
+        "auto_connect",
+        "reconnect",
+        "shell",
+        "pair",
+        "connect",
+        "tap",
+        "swipe",
+        "intent",
+        "logcat",
+        "battery",
+      ]),
+      command: opt(
+        str({
+          description: "Android shell command for action=shell (uid=2000), e.g. pm list packages",
+        }),
+      ),
+      timeoutSec: opt(
+        num({ description: "Timeout in seconds for action=shell (default 20, max 90)" }),
+      ),
       ip: opt(str({ description: "Device IP for pair/connect, e.g. 127.0.0.1 or a LAN IP" })),
       port: opt(num({ description: "Wireless debugging port (changes after reconnect/reboot)" })),
       code: opt(str({ description: "6-digit pairing code for pair" })),
@@ -377,7 +421,9 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
       x2: opt(num()),
       y2: opt(num()),
       durationMs: opt(num()),
-      intentAction: opt(str({ description: "Android intent action, e.g. android.intent.action.VIEW" })),
+      intentAction: opt(
+        str({ description: "Android intent action, e.g. android.intent.action.VIEW" }),
+      ),
       intentData: opt(str({ description: "Intent data URI" })),
       lines: opt(num({ description: "Lines of logcat, default 100" })),
     }),
@@ -389,8 +435,10 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
       const t = args.ip && args.port ? `${args.ip}:${args.port}` : "";
       const status = args.action === "auto_connect" || args.action === "reconnect";
       const canUseRish = status || (args.action === "shell" && !t);
-      if (args.action === "shell" && !args.command?.trim()) throw new Error("shell needs a command.");
-      const available = (await run("command -v adb >/dev/null 2>&1 && echo yes || echo no")).trim() === "yes";
+      if (args.action === "shell" && !args.command?.trim())
+        throw new Error("shell needs a command.");
+      const available =
+        (await run("command -v adb >/dev/null 2>&1 && echo yes || echo no")).trim() === "yes";
       if (!available && !canUseRish) return textResult(ADB_MISSING);
       const ri = Math.round;
       switch (args.action) {
@@ -398,7 +446,9 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
           return textResult(`adb devices:\n${(await run("adb devices 2>&1 | head -10")) ?? ""}`);
         case "pair": {
           if (!t || !args.code) throw new Error("pair needs ip, port, code.");
-          return textResult((await run(`adb pair ${shellQuote(t)} ${shellQuote(args.code)} 2>&1 | head -5`)) ?? "");
+          return textResult(
+            (await run(`adb pair ${shellQuote(t)} ${shellQuote(args.code)} 2>&1 | head -5`)) ?? "",
+          );
         }
         case "connect": {
           if (!t) throw new Error("connect needs ip and port.");
@@ -412,15 +462,27 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
       if (args.action === "reconnect" && "serial" in device && device.tls) {
         device = await promoteAdbTarget(run, device.tls);
         if ("serial" in device) {
-          promotion = device.serial === LOCAL_ADB ? " Promoted to TCP port 5555." : " TCP port 5555 promotion did not stick.";
+          promotion =
+            device.serial === LOCAL_ADB
+              ? " Promoted to TCP port 5555."
+              : " TCP port 5555 promotion did not stick.";
         }
       }
       if (status && "serial" in device) {
         const { serial } = device;
-        const backend = serial === LOCAL_ADB ? "adb-local" :
-          device.tls || TLS_SERIAL.test(serial) || isIpEndpoint(serial) ? "adb-tls" : "adb";
-        const shizuku = await run(`${adbCommand(serial)} shell ps -ef | grep -i shizuku | grep -v grep`, 8);
-        return textResult(`${backend} connected to ${serial} as uid=2000(shell). Shizuku: ${/shizuku/i.test(shizuku) ? "running" : "not detected"}.${promotion}`);
+        const backend =
+          serial === LOCAL_ADB
+            ? "adb-local"
+            : device.tls || TLS_SERIAL.test(serial) || isIpEndpoint(serial)
+              ? "adb-tls"
+              : "adb";
+        const shizuku = await run(
+          `${adbCommand(serial)} shell ps -ef | grep -i shizuku | grep -v grep`,
+          8,
+        );
+        return textResult(
+          `${backend} connected to ${serial} as uid=2000(shell). Shizuku: ${/shizuku/i.test(shizuku) ? "running" : "not detected"}.${promotion}`,
+        );
       }
 
       const offline = "error" in device ? device.error : undefined;
@@ -454,11 +516,16 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
             const reason = rishLaunchError(output);
             if (reason) return textResult(`${offline} ${reason}`);
           }
-          const note = !match ? `\n[${adb ? "ADB" : "rish"} exit code unavailable]` :
-            match[1] === "0" ? "" : `\n[exit code ${match[1]}]`;
+          const note = !match
+            ? `\n[${adb ? "ADB" : "rish"} exit code unavailable]`
+            : match[1] === "0"
+              ? ""
+              : `\n[exit code ${match[1]}]`;
           const limit = 16_000 - note.length;
           const cut = "\n… truncated …";
-          return textResult((output.length > limit ? output.slice(0, limit - cut.length) + cut : output) + note);
+          return textResult(
+            (output.length > limit ? output.slice(0, limit - cut.length) + cut : output) + note,
+          );
         }
         case "tap": {
           if (args.x === undefined || args.y === undefined) throw new Error("tap needs x and y.");
@@ -466,18 +533,27 @@ export function createWirelessAdbTools(deps: DeviceBridgeDeps): ToolRegistration
           return textResult("tap sent.");
         }
         case "swipe": {
-          if ([args.x, args.y, args.x2, args.y2].some((v) => v === undefined)) throw new Error("swipe needs x, y, x2, y2.");
-          await run(`${adb} shell input swipe ${ri(args.x!)} ${ri(args.y!)} ${ri(args.x2!)} ${ri(args.y2!)} ${ri(args.durationMs ?? 300)}`);
+          if ([args.x, args.y, args.x2, args.y2].some((v) => v === undefined))
+            throw new Error("swipe needs x, y, x2, y2.");
+          await run(
+            `${adb} shell input swipe ${ri(args.x!)} ${ri(args.y!)} ${ri(args.x2!)} ${ri(args.y2!)} ${ri(args.durationMs ?? 300)}`,
+          );
           return textResult("swipe sent.");
         }
         case "intent": {
           if (!args.intentAction) throw new Error("intent needs intentAction.");
           const data = args.intentData ? ` -d ${shellQuote(args.intentData)}` : "";
-          return textResult((await run(`${adb} shell am start -a ${shellQuote(args.intentAction)}${data} 2>&1 | head -5`)) ?? "intent sent.");
+          return textResult(
+            (await run(
+              `${adb} shell am start -a ${shellQuote(args.intentAction)}${data} 2>&1 | head -5`,
+            )) ?? "intent sent.",
+          );
         }
         case "logcat": {
           const lines = Math.min(1000, Math.max(10, ri(args.lines ?? 100)));
-          return textResult(`logcat:\n${((await run(`timeout 8 ${adb} logcat -d -t ${lines} 2>&1 | tail -n ${lines}`)) ?? "").slice(-12_000)}`);
+          return textResult(
+            `logcat:\n${((await run(`timeout 8 ${adb} logcat -d -t ${lines} 2>&1 | tail -n ${lines}`)) ?? "").slice(-12_000)}`,
+          );
         }
         case "battery": {
           const out = await run(

@@ -109,9 +109,13 @@ describe("OpenCode CLI workspace tools", () => {
   });
 
   it("does not expose the bash tool by default", () => {
-    expect(cli.toolDefinitions().map((tool: { function: { name: string } }) => tool.function.name)).not.toContain("bash");
     expect(
-      cli.toolDefinitions({ allowBash: true }).map((tool: { function: { name: string } }) => tool.function.name),
+      cli.toolDefinitions().map((tool: { function: { name: string } }) => tool.function.name),
+    ).not.toContain("bash");
+    expect(
+      cli
+        .toolDefinitions({ allowBash: true })
+        .map((tool: { function: { name: string } }) => tool.function.name),
     ).toContain("bash");
   });
 });
@@ -191,7 +195,10 @@ describe("OpenCode CLI agent loop", () => {
                     {
                       id: "call_1",
                       type: "function",
-                      function: { name: "read", arguments: JSON.stringify({ path: "missing.txt" }) },
+                      function: {
+                        name: "read",
+                        arguments: JSON.stringify({ path: "missing.txt" }),
+                      },
                     },
                   ],
                 },
@@ -202,7 +209,9 @@ describe("OpenCode CLI agent loop", () => {
         );
       }
       return new Response(
-        JSON.stringify({ choices: [{ message: { role: "assistant", content: "file is missing" } }] }),
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "file is missing" } }],
+        }),
         { status: 200 },
       );
     };

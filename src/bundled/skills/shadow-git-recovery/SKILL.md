@@ -16,7 +16,7 @@ Use when a turn went wrong and the operator (or you, on request) wants the works
 ## SAF/FTP/SFTP folders (no shell)
 
 - No git available: the per-turn edit snapshots (EditsDoc) are the safety net. Rollback reverts that turn's file changes (conflicts are reported, nothing is forced silently).
-- Moves/deletes/terminal effects are *not* covered by per-turn snapshots — say so plainly.
+- Moves/deletes/terminal effects are _not_ covered by per-turn snapshots — say so plainly.
 
 ## Rules
 

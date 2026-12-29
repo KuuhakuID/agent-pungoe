@@ -26,9 +26,7 @@ import { join } from "node:path";
 
 const PORT = Number(process.env.MCP_BRIDGE_PORT || process.argv[2] || 8780);
 const CONFIG_PATH =
-  process.env.MCP_PRESETS ||
-  process.argv[3] ||
-  join(homedir(), ".sovereign", "mcp.presets.json");
+  process.env.MCP_PRESETS || process.argv[3] || join(homedir(), ".sovereign", "mcp.presets.json");
 
 function loadServers() {
   try {
@@ -39,7 +37,8 @@ function loadServers() {
     const out = {};
     for (const [name, cfg] of Object.entries(servers)) {
       if (!cfg || cfg.enabled === false) continue;
-      if (cfg.transport && cfg.transport !== "stdio-via-alpine-bridge" && cfg.transport !== "stdio") continue;
+      if (cfg.transport && cfg.transport !== "stdio-via-alpine-bridge" && cfg.transport !== "stdio")
+        continue;
       if (typeof cfg.command !== "string" || !cfg.command) continue;
       out[name] = {
         command: cfg.command,
@@ -135,11 +134,19 @@ class StdioMcpServer {
         reject(new Error(`MCP "${this.name}" request ${method} timed out`));
       }, timeoutMs);
       this.pending.set(String(id), {
-        resolve: (v) => { clearTimeout(timer); resolve(v); },
-        reject: (e) => { clearTimeout(timer); reject(e); },
+        resolve: (v) => {
+          clearTimeout(timer);
+          resolve(v);
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
       });
       try {
-        this.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params: params ?? {} }) + "\n");
+        this.proc.stdin.write(
+          JSON.stringify({ jsonrpc: "2.0", id, method, params: params ?? {} }) + "\n",
+        );
       } catch (err) {
         this.pending.delete(String(id));
         clearTimeout(timer);
@@ -151,13 +158,21 @@ class StdioMcpServer {
   notify(method, params) {
     if (!this.start()) return;
     try {
-      this.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params: params ?? {} }) + "\n");
-    } catch { /* server died between start and write; next request restarts it */ }
+      this.proc.stdin.write(
+        JSON.stringify({ jsonrpc: "2.0", method, params: params ?? {} }) + "\n",
+      );
+    } catch {
+      /* server died between start and write; next request restarts it */
+    }
   }
 
   stop() {
     if (this.proc && !this.proc.killed) {
-      try { this.proc.kill("SIGTERM"); } catch { /* already gone */ }
+      try {
+        this.proc.kill("SIGTERM");
+      } catch {
+        /* already gone */
+      }
     }
     this.proc = null;
   }
@@ -237,7 +252,9 @@ const server = createServer(async (req, res) => {
   const serverId = decodeURIComponent(match[1]);
   const mcpServer = servers.get(serverId);
   if (!mcpServer) {
-    jsonResponse(res, 404, { error: `Unknown MCP server "${serverId}". Configured: ${[...servers.keys()].join(", ") || "(none)"}` });
+    jsonResponse(res, 404, {
+      error: `Unknown MCP server "${serverId}". Configured: ${[...servers.keys()].join(", ") || "(none)"}`,
+    });
     return;
   }
   const raw = await readBody(req);
@@ -249,8 +266,7 @@ const server = createServer(async (req, res) => {
     return;
   }
   const { id, method, params } = rpc;
-  const reply = (result) =>
-    jsonResponse(res, 200, { jsonrpc: "2.0", id: id ?? null, result });
+  const reply = (result) => jsonResponse(res, 200, { jsonrpc: "2.0", id: id ?? null, result });
   const replyError = (message, code = -32000) =>
     jsonResponse(res, 200, { jsonrpc: "2.0", id: id ?? null, error: { code, message } });
 
@@ -272,7 +288,10 @@ const server = createServer(async (req, res) => {
         return;
       }
     }
-    if (method === "notifications/initialized" || (typeof method === "string" && method.startsWith("notifications/"))) {
+    if (
+      method === "notifications/initialized" ||
+      (typeof method === "string" && method.startsWith("notifications/"))
+    ) {
       mcpServer.notify(method, params);
       res.writeHead(202);
       res.end();
@@ -290,7 +309,9 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`[mcp-bridge] listening on http://127.0.0.1:${PORT}/mcp/<server> (${servers.size} server(s))`);
+  console.log(
+    `[mcp-bridge] listening on http://127.0.0.1:${PORT}/mcp/<server> (${servers.size} server(s))`,
+  );
 });
 
 for (const signal of ["SIGINT", "SIGTERM"]) {

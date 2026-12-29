@@ -559,7 +559,10 @@ function portableProviders(
   ];
 }
 
-function withNativeFetch(models: MutableModels, credentials: PortableCredentialStore): MutableModels {
+function withNativeFetch(
+  models: MutableModels,
+  credentials: PortableCredentialStore,
+): MutableModels {
   const stream = models.stream.bind(models);
   const streamSimple = models.streamSimple.bind(models);
   const streamDeferred = models.streamDeferred.bind(models);
@@ -591,22 +594,26 @@ function requestOptions(
 ): { fetch: typeof fetch; onPayload?: PayloadHook } {
   const baseFetch = providerFetch(model, options?.fetch);
   const pool = sovereignSettings().value.keyPools[model.provider];
-  const fetch: typeof globalThis.fetch = !Array.isArray(pool) || !pool.length || isGoogleApi(model)
-    ? baseFetch
-    : async (input, init) => {
-        const request = input instanceof Request ? input : undefined;
-        const url = new URL(request?.url ?? String(input));
-        if (url.origin !== new URL(model.baseUrl).origin ||
-            (await credentials.read(model.provider))?.type !== "api_key")
-          return baseFetch(input, init);
-        const key = nextKeyFor(model.provider);
-        if (!key) return baseFetch(input, init);
-        const headers = new Headers(init?.headers ?? request?.headers);
-        const hasApiKeyHeader = headers.has("x-api-key");
-        if (hasApiKeyHeader) headers.set("x-api-key", key);
-        if (!hasApiKeyHeader || headers.has("authorization")) headers.set("Authorization", "Bearer " + key);
-        return baseFetch(input, { ...init, headers });
-      };
+  const fetch: typeof globalThis.fetch =
+    !Array.isArray(pool) || !pool.length || isGoogleApi(model)
+      ? baseFetch
+      : async (input, init) => {
+          const request = input instanceof Request ? input : undefined;
+          const url = new URL(request?.url ?? String(input));
+          if (
+            url.origin !== new URL(model.baseUrl).origin ||
+            (await credentials.read(model.provider))?.type !== "api_key"
+          )
+            return baseFetch(input, init);
+          const key = nextKeyFor(model.provider);
+          if (!key) return baseFetch(input, init);
+          const headers = new Headers(init?.headers ?? request?.headers);
+          const hasApiKeyHeader = headers.has("x-api-key");
+          if (hasApiKeyHeader) headers.set("x-api-key", key);
+          if (!hasApiKeyHeader || headers.has("authorization"))
+            headers.set("Authorization", "Bearer " + key);
+          return baseFetch(input, { ...init, headers });
+        };
   if (!acceptsSignaturePlaceholder(model)) return { fetch };
   const onPayload = options?.onPayload;
   return {

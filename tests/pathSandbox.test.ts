@@ -389,9 +389,13 @@ test("cross-folder access is live, preserves absolute paths through Pi, and stil
   enabled = true;
   expect(sandbox.resolve("../other/file").uri).toBe("file:///projects/other/file");
   expect(sandbox.resolve("/tmp/output").uri).toBe("file:///tmp/output");
-  expect(await env.absolutePath("src/a", BACKGROUND_CONTEXT)).toMatchObject({ value: "/projects/app/src/a" });
+  expect(await env.absolutePath("src/a", BACKGROUND_CONTEXT)).toMatchObject({
+    value: "/projects/app/src/a",
+  });
   expect(await env.absolutePath("/tmp/a", BACKGROUND_CONTEXT)).toMatchObject({ value: "/tmp/a" });
-  expect(await env.absolutePath("../a", BACKGROUND_CONTEXT)).toMatchObject({ value: "/projects/a" });
+  expect(await env.absolutePath("../a", BACKGROUND_CONTEXT)).toMatchObject({
+    value: "/projects/a",
+  });
   expect(() => sandbox.resolve("https://example.test/x")).toThrow();
   expect(() => sandbox.resolve("/tmp/%00")).toThrow();
   enabled = false;

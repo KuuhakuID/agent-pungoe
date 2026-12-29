@@ -65,9 +65,7 @@ export type SubagentToolOptions = {
    * (explore -> worker role, general -> coder role). When it returns a ref, the child
    * conversation is configured onto that model; otherwise it inherits the parent's.
    */
-  roleModelFor?: (
-    profile: SubagentProfile,
-  ) => { providerId: string; modelId: string } | undefined;
+  roleModelFor?: (profile: SubagentProfile) => { providerId: string; modelId: string } | undefined;
 };
 
 /**
@@ -130,8 +128,7 @@ export function createSubagentTool(
   options: SubagentToolOptions = {},
 ): ToolRegistration {
   const nestedAllowed = () =>
-    Boolean(options.allowNested?.()) &&
-    (options.depth?.() ?? 0) < (options.maxDepth?.() ?? 1);
+    Boolean(options.allowNested?.()) && (options.depth?.() ?? 0) < (options.maxDepth?.() ?? 1);
   return defineTool({
     name: SUBAGENT_TOOL_NAME,
     description:

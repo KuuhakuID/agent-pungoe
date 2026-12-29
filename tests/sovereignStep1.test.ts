@@ -80,10 +80,7 @@ describe("Sovereign settings", () => {
       },
       keyPools: { openrouter: ["k1", "k2", 42, ""], anthropic: "not-an-array" },
       fallbackChains: {
-        coder: [
-          { providerId: "groq", modelId: "llama-3.3-70b-versatile" },
-          { providerId: "x" },
-        ],
+        coder: [{ providerId: "groq", modelId: "llama-3.3-70b-versatile" }, { providerId: "x" }],
       },
     });
     expect(parsed.roleModels.architect).toEqual({
@@ -102,17 +99,15 @@ describe("Sovereign settings", () => {
 
 describe("SSRF LAN unlock", () => {
   it("blocks private hosts by default", () => {
-    expect(() => assertPublicHttpUrl("http://192.168.1.10:1234/v1")).toThrow(
-      /Private network/,
-    );
+    expect(() => assertPublicHttpUrl("http://192.168.1.10:1234/v1")).toThrow(/Private network/);
     expect(() => assertPublicHttpUrl("http://localhost:8080/v1")).toThrow(/Local and internal/);
     expect(() => assertPublicHttpUrl("https://example.com/page")).not.toThrow();
   });
 
   it("allows private/LAN hosts when allowPrivate is set", () => {
-    expect(assertPublicHttpUrl("http://192.168.1.10:1234/v1", { allowPrivate: true }).hostname).toBe(
-      "192.168.1.10",
-    );
+    expect(
+      assertPublicHttpUrl("http://192.168.1.10:1234/v1", { allowPrivate: true }).hostname,
+    ).toBe("192.168.1.10");
     expect(assertPublicHttpUrl("http://127.0.0.1:8080/v1", { allowPrivate: true }).hostname).toBe(
       "127.0.0.1",
     );

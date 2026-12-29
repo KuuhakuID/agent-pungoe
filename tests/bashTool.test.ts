@@ -3,7 +3,10 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { sovereignSettings, setSovereignSettingsStore } from "../src/core/sovereignSettings";
 import { MutationGate } from "../src/permissions/mutationGate.ts";
 import { createWorkspaceTools, DEFAULT_BASH_TIMEOUT_SECONDS } from "../src/tools/createTools.ts";
-import { createTerminalShell, resolveTerminalWorkingDirectory } from "../src/tools/terminalShell.ts";
+import {
+  createTerminalShell,
+  resolveTerminalWorkingDirectory,
+} from "../src/tools/terminalShell.ts";
 import { WorkspaceExecutionEnv } from "../src/tools/workspaceEnv.ts";
 import type { AcodeWorkspace } from "../src/workspace/acodeWorkspace.ts";
 import { runTool } from "./toolHarness.ts";
@@ -183,7 +186,9 @@ test("keeps the daemon and its service alive across exec and stops it only once"
   const onData = vi.fn();
   const onExit = vi.fn();
   const daemon = await shell.startDaemon!("exec node server.mjs", {
-    env: { OPENCODE_CLIENT: "desktop" }, onData, onExit,
+    env: { OPENCODE_CLIENT: "desktop" },
+    onData,
+    onExit,
   });
   expect(executor.stopped).toEqual([]);
   send("stdout", "ready");
@@ -216,7 +221,9 @@ test("releases the daemon once on exit even before start resolves", async () => 
 
 test("releases the service when daemon launch rejects", async () => {
   const executor = fakeExecutor();
-  executor.start = async () => { throw new Error("start failed"); };
+  executor.start = async () => {
+    throw new Error("start failed");
+  };
   vi.stubGlobal("Executor", executor);
   const shell = createTerminalShell("alpine://localhost/")!;
   await expect(shell.startDaemon!("exec false")).rejects.toThrow("start failed");
@@ -334,10 +341,13 @@ test("queues approvals instead of denying a second request, and a session grant 
 test("terminal cwd uses absolute and sibling paths only with explicit cross-folder access", async () => {
   const commands: string[] = [];
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
-  vi.stubGlobal("Executor", fakeExecutor((command, onData) => {
-    commands.push(command);
-    onData("exit", "0");
-  }));
+  vi.stubGlobal(
+    "Executor",
+    fakeExecutor((command, onData) => {
+      commands.push(command);
+      onData("exit", "0");
+    }),
+  );
   const env = new WorkspaceExecutionEnv(workspace("alpine://localhost/projects/demo"));
   const run = (cwd: string) => env.exec("pwd", { cwd }, BACKGROUND_CONTEXT);
   expect((await run("../other")).ok).toBe(false);

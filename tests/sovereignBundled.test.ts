@@ -44,57 +44,71 @@ describe("bundled assets registry", () => {
 describe("first-boot seed planning is idempotent and non-destructive", () => {
   const setupPath = "bootstrap/setup-sovereign-env.sh";
   const bundledSetup = BUNDLED_GLOBAL_FILES.find((file) => file.path === setupPath)!;
-  const shadowIgnore = BUNDLED_WORKSPACE_FILES.find((file) => file.path === ".acode-shadow-ignore")!;
+  const shadowIgnore = BUNDLED_WORKSPACE_FILES.find(
+    (file) => file.path === ".acode-shadow-ignore",
+  )!;
 
   it.each([
     { name: "missing", content: undefined, expected: "seeded" },
-    { name: "corrupted with shadow-ignore content", content: shadowIgnore.content, expected: "seeded" },
+    {
+      name: "corrupted with shadow-ignore content",
+      content: shadowIgnore.content,
+      expected: "seeded",
+    },
     { name: "empty", content: "", expected: "seeded" },
-    { name: "customized", content: "#!/bin/sh\n# .acode-shadow-git/\necho custom\n", expected: "skipped" },
-  ] as const)("handles a $name setup script on upgrade from 1.0.5", async ({ content, expected }) => {
-    const base = "/data/acode-sovereign";
-    const marker = `${base}/.sovereign-version`;
-    const setup = `${base}/${setupPath}`;
-    const skillPath = "skills/antigravity-architect/SKILL.md";
-    const promptPath = "prompts/plan.md";
-    const files = new Map([
-      [marker, "1.0.5\n"],
-      [`${base}/${skillPath}`, "custom skill"],
-      [`${base}/${promptPath}`, "custom prompt"],
-    ]);
-    if (content !== undefined) files.set(setup, content);
-    const dirs = new Set(["/data"]);
-    vi.stubGlobal("DATA_STORAGE", "/data");
-    vi.stubGlobal("acode", {
-      joinUrl: (parent: string, name: string) => `${parent}/${name}`,
-      fsOperation: (path: string) => ({
-        exists: async () => files.has(path) || dirs.has(path),
-        readFile: async () => files.get(path),
-        writeFile: async (content: string) => files.set(path, content),
-        createDirectory: async (name: string) => dirs.add(`${path}/${name}`),
-        createFile: async (name: string, content: string) => files.set(`${path}/${name}`, content),
-      }),
-    });
-    try {
-      const upgraded = await seedGlobalAssets();
-      expect(upgraded[expected]).toContain(setupPath);
-      expect(upgraded.skipped).toEqual(
-        expected === "skipped" ? [skillPath, promptPath, setupPath] : [skillPath, promptPath],
-      );
-      expect(upgraded.seeded).toHaveLength(BUNDLED_GLOBAL_FILES.length - upgraded.skipped.length);
-      expect(files.get(setup)).toBe(expected === "skipped" ? content : bundledSetup.content);
-      expect(files.get(`${base}/${skillPath}`)).toBe("custom skill");
-      expect(files.get(`${base}/${promptPath}`)).toBe("custom prompt");
-      expect(files.get(marker)).toBe(`${plugin.version}\n`);
-      expect(await seedGlobalAssets()).toEqual({
-        seeded: [],
-        skipped: [],
-        globalRoots: upgraded.globalRoots,
+    {
+      name: "customized",
+      content: "#!/bin/sh\n# .acode-shadow-git/\necho custom\n",
+      expected: "skipped",
+    },
+  ] as const)(
+    "handles a $name setup script on upgrade from 1.0.5",
+    async ({ content, expected }) => {
+      const base = "/data/acode-sovereign";
+      const marker = `${base}/.sovereign-version`;
+      const setup = `${base}/${setupPath}`;
+      const skillPath = "skills/antigravity-architect/SKILL.md";
+      const promptPath = "prompts/plan.md";
+      const files = new Map([
+        [marker, "1.0.5\n"],
+        [`${base}/${skillPath}`, "custom skill"],
+        [`${base}/${promptPath}`, "custom prompt"],
+      ]);
+      if (content !== undefined) files.set(setup, content);
+      const dirs = new Set(["/data"]);
+      vi.stubGlobal("DATA_STORAGE", "/data");
+      vi.stubGlobal("acode", {
+        joinUrl: (parent: string, name: string) => `${parent}/${name}`,
+        fsOperation: (path: string) => ({
+          exists: async () => files.has(path) || dirs.has(path),
+          readFile: async () => files.get(path),
+          writeFile: async (content: string) => files.set(path, content),
+          createDirectory: async (name: string) => dirs.add(`${path}/${name}`),
+          createFile: async (name: string, content: string) =>
+            files.set(`${path}/${name}`, content),
+        }),
       });
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
+      try {
+        const upgraded = await seedGlobalAssets();
+        expect(upgraded[expected]).toContain(setupPath);
+        expect(upgraded.skipped).toEqual(
+          expected === "skipped" ? [skillPath, promptPath, setupPath] : [skillPath, promptPath],
+        );
+        expect(upgraded.seeded).toHaveLength(BUNDLED_GLOBAL_FILES.length - upgraded.skipped.length);
+        expect(files.get(setup)).toBe(expected === "skipped" ? content : bundledSetup.content);
+        expect(files.get(`${base}/${skillPath}`)).toBe("custom skill");
+        expect(files.get(`${base}/${promptPath}`)).toBe("custom prompt");
+        expect(files.get(marker)).toBe(`${plugin.version}\n`);
+        expect(await seedGlobalAssets()).toEqual({
+          seeded: [],
+          skipped: [],
+          globalRoots: upgraded.globalRoots,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 
   it("seeds everything when nothing exists", () => {
     const plan = planSeed(BUNDLED_WORKSPACE_FILES, () => false);

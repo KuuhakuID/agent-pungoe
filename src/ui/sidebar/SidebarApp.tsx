@@ -123,7 +123,7 @@ export function SidebarApp({
           <AgentIcon size={18} />
         </div>
         <div>
-          <b>AI Agent</b>
+          <b>Agent Pungoe</b>
           <small>
             {runningCount
               ? `${runningCount} running`

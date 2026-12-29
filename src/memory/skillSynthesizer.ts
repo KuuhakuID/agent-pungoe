@@ -69,10 +69,17 @@ export class SkillSynthesizer {
   }): Promise<SkillWriteResult> {
     const name = input.name.trim().toLowerCase();
     if (!NAME_PATTERN.test(name) || name.length > 64) {
-      return { ok: false, message: `Invalid skill name "${input.name}": use kebab-case (a-z, 0-9, -), max 64 chars.` };
+      return {
+        ok: false,
+        message: `Invalid skill name "${input.name}": use kebab-case (a-z, 0-9, -), max 64 chars.`,
+      };
     }
     if (!input.description.trim()) {
-      return { ok: false, message: "A one-line description is required (the skill loader ignores skills without one)." };
+      return {
+        ok: false,
+        message:
+          "A one-line description is required (the skill loader ignores skills without one).",
+      };
     }
     if (!input.body.trim()) {
       return { ok: false, message: "Skill body is empty." };
@@ -86,14 +93,24 @@ export class SkillSynthesizer {
     const path = skillPath(name);
     await this.#workspace.createDirectory(`${SKILLS_ROOT}/${name}`);
     await this.#workspace.writeText(path, renderSkillFile({ ...input, name }));
-    return { ok: true, message: `Created skill "${name}" at ${path}. It loads on the next /reload.`, path };
+    return {
+      ok: true,
+      message: `Created skill "${name}" at ${path}. It loads on the next /reload.`,
+      path,
+    };
   }
 
-  async update(name: string, input: { description?: string; body: string; triggers?: string[] }): Promise<SkillWriteResult> {
+  async update(
+    name: string,
+    input: { description?: string; body: string; triggers?: string[] },
+  ): Promise<SkillWriteResult> {
     const clean = name.trim().toLowerCase();
     const path = skillPath(clean);
     if (!(await this.exists(clean))) {
-      return { ok: false, message: `Skill "${clean}" does not exist at ${path}. Use skill_create first.` };
+      return {
+        ok: false,
+        message: `Skill "${clean}" does not exist at ${path}. Use skill_create first.`,
+      };
     }
     if (!input.body.trim()) return { ok: false, message: "Skill body is empty." };
     let description = input.description?.trim();
@@ -110,7 +127,10 @@ export class SkillSynthesizer {
     if (!description) {
       return { ok: false, message: "No description given and none found in the existing skill." };
     }
-    await this.#workspace.writeText(path, renderSkillFile({ name: clean, description, body: input.body, triggers: input.triggers }));
+    await this.#workspace.writeText(
+      path,
+      renderSkillFile({ name: clean, description, body: input.body, triggers: input.triggers }),
+    );
     return { ok: true, message: `Updated skill "${clean}" at ${path}. Reload to apply.`, path };
   }
 

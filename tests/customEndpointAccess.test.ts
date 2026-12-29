@@ -7,7 +7,10 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AgentController } from "../src/app/agentController";
 import { finalizeCustomEndpoint } from "../src/providers/customEndpoints";
 import { sovereignSettings, setSovereignSettingsStore } from "../src/core/sovereignSettings";
-import { OPENCODE_BRIDGE_BASE_URL, OPENCODE_BRIDGE_PROVIDER_ID } from "../src/opencode/bridgeSource";
+import {
+  OPENCODE_BRIDGE_BASE_URL,
+  OPENCODE_BRIDGE_PROVIDER_ID,
+} from "../src/opencode/bridgeSource";
 import { App } from "../src/ui/App";
 import { showToast } from "../src/platform/toast";
 
@@ -257,13 +260,17 @@ test("an explicitly supplied key named none is used by probes and stored unchang
 test("Sovereign settings avoid post-Chrome 90 helpers and retain a viewport fallback", () => {
   const source = readFileSync("src/ui/SovereignSettingsSheet.tsx", "utf8");
   expect(source).not.toMatch(/Object\.hasOwn\(|\.at\(-1\)/);
-  expect(readFileSync("src/ui/styles.css", "utf8")).toMatch(/max-height: 80vh;\s*max-height: 80dvh;/);
+  expect(readFileSync("src/ui/styles.css", "utf8")).toMatch(
+    /max-height: 80vh;\s*max-height: 80dvh;/,
+  );
 });
 
 test("settings reject blank, fractional and out-of-range limits and clear errors on edit", async () => {
   sovereignSettings().update({ subagentMaxTurns: 8, keyPools: { "Legacy_ID.v2": ["mock"] } });
   await act(() => render(h(App, { controller, isTabActive: () => true }), root));
-  await act(() => root.querySelector<HTMLButtonElement>('[aria-label="Sovereign settings"]')!.click());
+  await act(() =>
+    root.querySelector<HTMLButtonElement>('[aria-label="Sovereign settings"]')!.click(),
+  );
   const form = root.querySelector<HTMLFormElement>("form.sovereign-settings")!;
   const input = (name: string) => form.querySelector<HTMLInputElement>('[name="' + name + '"]')!;
   expect(input("provider0").readOnly).toBe(true);
@@ -276,7 +283,9 @@ test("settings reject blank, fractional and out-of-range limits and clear errors
     expect(form.querySelector('[role="alert"]')?.textContent).toContain("Subagent turns");
     expect(sovereignSettings().value.subagentMaxTurns).toBe(8);
     input("subagentMaxTurns").value = "5";
-    await act(() => { input("subagentMaxTurns").dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(() => {
+      input("subagentMaxTurns").dispatchEvent(new Event("input", { bubbles: true }));
+    });
     expect(form.querySelector('[role="alert"]')).toBeNull();
   }
   await act(() => form.requestSubmit());
@@ -287,7 +296,9 @@ test("settings reject blank, fractional and out-of-range limits and clear errors
 test("gear edits role chains, numeric limits and toggles while saved pool keys stay out of the DOM", async () => {
   sovereignSettings().update({ keyPools: { worker: ["mock"] } });
   await act(() => render(h(App, { controller, isTabActive: () => true }), root));
-  await act(() => root.querySelector<HTMLButtonElement>('[aria-label="Sovereign settings"]')!.click());
+  await act(() =>
+    root.querySelector<HTMLButtonElement>('[aria-label="Sovereign settings"]')!.click(),
+  );
   const form = root.querySelector<HTMLFormElement>("form.sovereign-settings")!;
   const input = (name: string) => form.querySelector<HTMLInputElement>('[name="' + name + '"]')!;
   expect(form.querySelectorAll('input[type="checkbox"]')).toHaveLength(6);
@@ -310,12 +321,16 @@ test("gear edits role chains, numeric limits and toggles while saved pool keys s
 
 test("automatic bridge refresh adds free models to the normal picker under the official profile", async () => {
   const id = OPENCODE_BRIDGE_PROVIDER_ID;
-  controller.settings.update({ customEndpoints: [{ ...endpoint, id, baseUrl: OPENCODE_BRIDGE_BASE_URL, fetchModels: true }] });
+  controller.settings.update({
+    customEndpoints: [{ ...endpoint, id, baseUrl: OPENCODE_BRIDGE_BASE_URL, fetchModels: true }],
+  });
   controller.providers.syncCustomEndpoints();
   vi.stubGlobal("fetch", async () => Response.json({ data: [{ id: "opencode/new-free" }] }));
   const result = await controller.syncModelCatalogs({ providerId: id });
   expect(result.providers[0]?.added).toEqual(["opencode/new-free"]);
-  expect(controller.providers.models.getModels(id).some((model) => model.id === "opencode/new-free")).toBe(true);
+  expect(
+    controller.providers.models.getModels(id).some((model) => model.id === "opencode/new-free"),
+  ).toBe(true);
   await controller.selectProvider(id);
   controller.selectModel("opencode/new-free");
   expect(controller.settings.value.modelId).toBe("opencode/new-free");

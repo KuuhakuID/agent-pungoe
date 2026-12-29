@@ -7,7 +7,11 @@ let initialized = 0;
 for await (const line of rl) {
   if (!line.trim()) continue;
   let msg;
-  try { msg = JSON.parse(line); } catch { continue; }
+  try {
+    msg = JSON.parse(line);
+  } catch {
+    continue;
+  }
   if (msg.id === undefined || msg.id === null) {
     if (initializing && msg.method === "notifications/initialized") initialized++;
     continue;

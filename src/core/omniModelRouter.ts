@@ -13,11 +13,7 @@
  */
 import type { CustomEndpoint } from "../providers/customEndpoints";
 import { filterRefsForProfile, profileOfRef } from "./profileManager";
-import {
-  sovereignSettings,
-  type ModelRole,
-  type RoleModelRef,
-} from "./sovereignSettings";
+import { sovereignSettings, type ModelRole, type RoleModelRef } from "./sovereignSettings";
 
 export type RouterContext = {
   customEndpoints: readonly CustomEndpoint[];
@@ -52,9 +48,9 @@ export function resolveRole(role: ModelRole, ctx: RouterContext): ResolvedRole {
 /** Freeze one ordered, deduplicated chain for the lifetime of a submission. */
 export function fallbackChain({ current, customEndpoints }: RouterContext): RoleModelRef[] {
   const { roleModels, fallbackChains, profileId } = sovereignSettings().value;
-  const role = (Object.keys(roleModels) as ModelRole[]).find((key) =>
-    sameRef(roleModels[key]!, current),
-  ) ?? "coder";
+  const role =
+    (Object.keys(roleModels) as ModelRole[]).find((key) => sameRef(roleModels[key]!, current)) ??
+    "coder";
   const chain = [current];
   for (const ref of filterRefsForProfile(profileId, fallbackChains[role] ?? [], customEndpoints)) {
     if (!chain.some((item) => sameRef(item, ref))) chain.push(ref);
@@ -67,7 +63,10 @@ export function sameRef(a: RoleModelRef, b: RoleModelRef): boolean {
 }
 
 /** Next ref in a chain after `current` fails transiently; undefined when exhausted. */
-export function nextInChain(chain: readonly RoleModelRef[], current: RoleModelRef): RoleModelRef | undefined {
+export function nextInChain(
+  chain: readonly RoleModelRef[],
+  current: RoleModelRef,
+): RoleModelRef | undefined {
   const index = chain.findIndex((ref) => sameRef(ref, current));
   if (index < 0) return chain[0];
   return chain[index + 1];

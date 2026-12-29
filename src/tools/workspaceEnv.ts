@@ -109,7 +109,10 @@ export class WorkspaceExecutionEnv implements ExecutionEnv {
       const relative = this.#relative(path);
       if (!relative) throw new FileError("invalid", "A file path is required.", path);
       assertTextFile(relative, content);
-      this.#writeTargets.set(this.#absolute(relative), await this.workspace.writeText(relative, content));
+      this.#writeTargets.set(
+        this.#absolute(relative),
+        await this.workspace.writeText(relative, content),
+      );
     });
   }
 
@@ -131,7 +134,13 @@ export class WorkspaceExecutionEnv implements ExecutionEnv {
         const text = await this.workspace.readText(relative).catch(() => {
           throw error;
         });
-        return { name, path: this.#absolute(relative), kind: "file", size: text.length, mtimeMs: 0 };
+        return {
+          name,
+          path: this.#absolute(relative),
+          kind: "file",
+          size: text.length,
+          mtimeMs: 0,
+        };
       }
     });
   }
@@ -215,7 +224,9 @@ export class WorkspaceExecutionEnv implements ExecutionEnv {
   }
 
   #absolute(path: string): string {
-    return this.workspace.sandbox.allowCrossFolder?.() ? this.workspace.sandbox.absolute(path) : "/" + path;
+    return this.workspace.sandbox.allowCrossFolder?.()
+      ? this.workspace.sandbox.absolute(path)
+      : "/" + path;
   }
 
   #relative(path: string): string {

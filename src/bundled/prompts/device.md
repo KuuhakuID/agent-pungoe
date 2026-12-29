@@ -8,4 +8,4 @@ Operate the device for: $ARGUMENTS
 2. Background services (Terminal folders): `device_daemon` for the MCP bridge and user daemons — start/health/logs as needed.
 3. Local automations: `device_webhook` for localhost/LAN triggers.
 4. Wireless ADB (`device_adb`, experimental): only if pairing is already set up; re-read the current port, never assume an old one. Degrade gracefully if `adb` is missing.
-Purchases/ads/sponsorship UI stay manual — tell the operator instead.
+   Purchases/ads/sponsorship UI stay manual — tell the operator instead.

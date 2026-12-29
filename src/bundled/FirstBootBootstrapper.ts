@@ -27,7 +27,11 @@ export type SeedReport = {
 
 type FileTarget = {
   exists(path: string): Promise<boolean>;
-  write(path: string, content: string, overwrite?: boolean | ((existing: string) => boolean)): Promise<boolean>;
+  write(
+    path: string,
+    content: string,
+    overwrite?: boolean | ((existing: string) => boolean),
+  ): Promise<boolean>;
 };
 
 function dataStorageRoot(): string | undefined {
@@ -53,7 +57,8 @@ function uriTarget(): FileTarget | undefined {
     async write(path, content, overwrite = false) {
       const fs = acode.fsOperation(path);
       if (await fs.exists()) {
-        const allowed = typeof overwrite === "function" ? overwrite(await fs.readFile("utf-8")) : overwrite;
+        const allowed =
+          typeof overwrite === "function" ? overwrite(await fs.readFile("utf-8")) : overwrite;
         if (!allowed) return false;
         await fs.writeFile(content);
       } else {
@@ -150,17 +155,19 @@ export async function ensureAlpineMcpDaemon(
   const source = await readPluginTextAsset(MCP_DAEMON_ASSET, loadAsset);
   if (!source.trim()) throw new Error("Bundled MCP bridge daemon asset is empty.");
   const quoted = `'${source.replace(/'/g, `'"'"'`)}'`;
-  const output = await exec([
-    "set -e",
-    "umask 077",
-    `[ ! -L ${dir} ]`,
-    `mkdir -p ${dir}`,
-    `tmp=$(mktemp -d ${dir}/.mcp-bridge.XXXXXX)`,
-    `trap 'rm -f "$tmp/${MCP_DAEMON_ASSET}"; rmdir "$tmp"' EXIT`,
-    `printf '%s' ${quoted} > "$tmp/${MCP_DAEMON_ASSET}"`,
-    `ln "$tmp/${MCP_DAEMON_ASSET}" ${dir}/ 2>/dev/null || { ${installed}; }`,
-    `echo ${ready}`,
-  ].join("\n"));
+  const output = await exec(
+    [
+      "set -e",
+      "umask 077",
+      `[ ! -L ${dir} ]`,
+      `mkdir -p ${dir}`,
+      `tmp=$(mktemp -d ${dir}/.mcp-bridge.XXXXXX)`,
+      `trap 'rm -f "$tmp/${MCP_DAEMON_ASSET}"; rmdir "$tmp"' EXIT`,
+      `printf '%s' ${quoted} > "$tmp/${MCP_DAEMON_ASSET}"`,
+      `ln "$tmp/${MCP_DAEMON_ASSET}" ${dir}/ 2>/dev/null || { ${installed}; }`,
+      `echo ${ready}`,
+    ].join("\n"),
+  );
   if (output.trim() !== ready) throw new Error("Could not install the Alpine MCP bridge daemon.");
 }
 

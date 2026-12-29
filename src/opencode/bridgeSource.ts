@@ -28,11 +28,13 @@ export const OPENCODE_BRIDGE_PROVIDER_ID = "opencode-acode";
 export const OPENCODE_BRIDGE_NAME = "OpenCode Free (Acode)";
 export const OPENCODE_BRIDGE_BASE_URL = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/v1`;
 
-export function parseOpenCodeBridgeResponse(raw: string): {
-  ok?: boolean;
-  version?: string;
-  data?: Array<{ id?: string }>;
-} | undefined {
+export function parseOpenCodeBridgeResponse(raw: string):
+  | {
+      ok?: boolean;
+      version?: string;
+      data?: Array<{ id?: string }>;
+    }
+  | undefined {
   const start = raw.indexOf("{");
   const end = raw.lastIndexOf("}");
   if (start < 0 || end < start) return undefined;

@@ -62,7 +62,11 @@ vi.mock("node:fs/promises", () => ({
     if (file.includes("missing-fixture")) throw new Error("not executable");
   },
   stat: async (file: string) => {
-    return { isFile: () => true, isDirectory: () => ["/workspace", "/workspace/one", "/workspace/two", "/workspace-other"].includes(file) };
+    return {
+      isFile: () => true,
+      isDirectory: () =>
+        ["/workspace", "/workspace/one", "/workspace/two", "/workspace-other"].includes(file),
+    };
   },
   realpath: async (file: string) => {
     if (file === "/missing") throw new Error("missing");
@@ -76,11 +80,15 @@ vi.mock("node:fs/promises", () => ({
       onServiceRead?.();
       if (malformedFirst && serviceReads === 1)
         return JSON.stringify({ url: "http://[bad", password: "fixture" });
-      return JSON.stringify({ url: "http://localhost:9999", password: `fixture-${serviceGeneration}` });
+      return JSON.stringify({
+        url: "http://localhost:9999",
+        password: `fixture-${serviceGeneration}`,
+      });
     }
-    if (seed && file.endsWith("seed-session.json")) return JSON.stringify({
-      info: { id: "seed", permissions: [{ action: "*", resource: "*", effect: "allow" }] },
-    });
+    if (seed && file.endsWith("seed-session.json"))
+      return JSON.stringify({
+        info: { id: "seed", permissions: [{ action: "*", resource: "*", effect: "allow" }] },
+      });
     throw new Error("absent");
   },
   mkdir: async () => {},
@@ -139,11 +147,13 @@ beforeEach(async () => {
       expect(options.redirect).toBe("error");
       return probe?.(url) ?? Response.json({ ip });
     }
-    const expected = "Basic " + Buffer.from(`opencode:fixture-${serviceGeneration}`).toString("base64");
+    const expected =
+      "Basic " + Buffer.from(`opencode:fixture-${serviceGeneration}`).toString("base64");
     if (new Headers(options.headers).get("authorization") !== expected) {
       return Response.json({ error: { message: "Unauthorized" } }, { status: 401 });
     }
-    if (options.method === "POST") posts.push({ path, body: JSON.parse(String(options.body || "{}")) });
+    if (options.method === "POST")
+      posts.push({ path, body: JSON.parse(String(options.body || "{}")) });
     const response = respond?.(path, options);
     if (response) return response;
     if (path.includes("/session?") || path.endsWith("/form") || path.endsWith("/permission"))
@@ -169,7 +179,10 @@ afterEach(() => {
 });
 
 async function request(
-  messages = [system, user], stream = false, abort: boolean | "refresh" = false, route: boolean | "health" | "options" = false,
+  messages = [system, user],
+  stream = false,
+  abort: boolean | "refresh" = false,
+  route: boolean | "health" | "options" = false,
   headers: Record<string, string> = {},
   acode_bridge?: Record<string, unknown>,
 ) {
@@ -188,7 +201,9 @@ async function request(
     status: 0,
     headers: {} as Record<string, string>,
     chunks: [] as string[],
-    setHeader(key: string, value: string) { this.headers[key] = value; },
+    setHeader(key: string, value: string) {
+      this.headers[key] = value;
+    },
     writeHead(status: number, headers: Record<string, string>) {
       this.headersSent = true;
       this.status = status;
@@ -225,31 +240,41 @@ const permission = { id: "p/1", action: "shell", resources: ["echo test", "file.
 it.each([
   [{ godMode: true }, 400],
   [{ permissionMode: "full-access" }, 422],
-] as const)("creates with %j and retries once without unsupported permissions on %i", async (opts, status) => {
-  seed = false;
-  vi.useFakeTimers();
-  tick = () => vi.advanceTimersByTime(95_000);
-  respond = (path, options) => {
-    if (path === "/api/session" && JSON.parse(String(options.body)).permissions)
-      return new Response("", { status });
-    if (path.endsWith("/permission")) return Response.json({ data: [permission] });
-  };
-  polls = [[], [done]];
-  const res = await request(undefined, false, false, false, {}, { ...opts, token: bridgeToken, cwd: "/workspace/one" });
-  expect(res.status).toBe(200);
-  const creates = posts.filter(({ path }) => path === "/api/session").map(({ body }) => body);
-  expect(creates).toHaveLength(2);
-  expect(creates[0]).toMatchObject({
-    location: { directory: "/workspace/one" },
-    permissions: [{ action: "*", resource: "*", effect: "allow" }],
-  });
-  expect(creates[1]).not.toHaveProperty("permissions");
-  expect(creates[1]?.id).toEqual(creates[0]?.id);
-  expect(posts.filter(({ path }) => path.endsWith("/reply"))).toEqual([
-    { path: `/api/session/${creates[0]?.id}/permission/p%2F1/reply`, body: { decision: "once" } },
-  ]);
-  expect(restarts).toBe(0);
-});
+] as const)(
+  "creates with %j and retries once without unsupported permissions on %i",
+  async (opts, status) => {
+    seed = false;
+    vi.useFakeTimers();
+    tick = () => vi.advanceTimersByTime(95_000);
+    respond = (path, options) => {
+      if (path === "/api/session" && JSON.parse(String(options.body)).permissions)
+        return new Response("", { status });
+      if (path.endsWith("/permission")) return Response.json({ data: [permission] });
+    };
+    polls = [[], [done]];
+    const res = await request(
+      undefined,
+      false,
+      false,
+      false,
+      {},
+      { ...opts, token: bridgeToken, cwd: "/workspace/one" },
+    );
+    expect(res.status).toBe(200);
+    const creates = posts.filter(({ path }) => path === "/api/session").map(({ body }) => body);
+    expect(creates).toHaveLength(2);
+    expect(creates[0]).toMatchObject({
+      location: { directory: "/workspace/one" },
+      permissions: [{ action: "*", resource: "*", effect: "allow" }],
+    });
+    expect(creates[1]).not.toHaveProperty("permissions");
+    expect(creates[1]?.id).toEqual(creates[0]?.id);
+    expect(posts.filter(({ path }) => path.endsWith("/reply"))).toEqual([
+      { path: `/api/session/${creates[0]?.id}/permission/p%2F1/reply`, body: { decision: "once" } },
+    ]);
+    expect(restarts).toBe(0);
+  },
+);
 
 it("never resumes a wildcard session after switching back to Ask", async () => {
   seed = false;
@@ -262,54 +287,71 @@ it("never resumes a wildcard session after switching back to Ask", async () => {
 });
 
 it("rejects in Ask immediately and appends a bounded notice to the stream", async () => {
-  respond = (path) => path.endsWith("/permission")
-    ? Response.json([{ ...permission, resources: [...permission.resources, "a".repeat(5000)] }])
-    : undefined;
+  respond = (path) =>
+    path.endsWith("/permission")
+      ? Response.json([{ ...permission, resources: [...permission.resources, "a".repeat(5000)] }])
+      : undefined;
   polls = [[{ type: "assistant", content: "Starting" }], [done]];
   const res = await request(undefined, true, false, false, {}, { permissionMode: "ask" });
   const replies = posts.filter(({ path }) => path.endsWith("/reply"));
   expect(replies).toHaveLength(1);
-  expect(replies[0]?.body).toEqual({ decision: "reject", message: expect.stringContaining("mode Ask") });
+  expect(replies[0]?.body).toEqual({
+    decision: "reject",
+    message: expect.stringContaining("mode Ask"),
+  });
   const deltas = streamDeltas(res);
-  expect(deltas).toEqual(["Starting", expect.stringMatching(/shell.*echo test.*file\.txt.*God Mode/)]);
+  expect(deltas).toEqual([
+    "Starting",
+    expect.stringMatching(/shell.*echo test.*file\.txt.*God Mode/),
+  ]);
   expect(deltas[1]!.length).toBeLessThan(600);
   expect(polls).toHaveLength(1);
 });
 
-it.each([{}, { "x-acode-bridge-token": "wrong-token!!" }])("forces Ask and the workspace root for untrusted requests (%j)", async (headers) => {
-  seed = false;
-  respond = (path) => path.endsWith("/permission") ? Response.json([permission]) : undefined;
-  const res = await request(undefined, true, false, false, headers as Record<string, string>, {
-    godMode: true, permissionMode: "full-access", cwd: "/workspace/one",
-  });
-  const created = posts.find(({ path }) => path === "/api/session")?.body;
-  expect(created?.location).toEqual({ directory: "/workspace" });
-  expect(created).not.toHaveProperty("permissions");
-  expect(posts.find(({ path }) => path.endsWith("/reply"))?.body.decision).toBe("reject");
-  expect(streamDeltas(res).join("")).toContain("mode Ask");
-});
+it.each([{}, { "x-acode-bridge-token": "wrong-token!!" }])(
+  "forces Ask and the workspace root for untrusted requests (%j)",
+  async (headers) => {
+    seed = false;
+    respond = (path) => (path.endsWith("/permission") ? Response.json([permission]) : undefined);
+    const res = await request(undefined, true, false, false, headers as Record<string, string>, {
+      godMode: true,
+      permissionMode: "full-access",
+      cwd: "/workspace/one",
+    });
+    const created = posts.find(({ path }) => path === "/api/session")?.body;
+    expect(created?.location).toEqual({ directory: "/workspace" });
+    expect(created).not.toHaveProperty("permissions");
+    expect(posts.find(({ path }) => path.endsWith("/reply"))?.body.decision).toBe("reject");
+    expect(streamDeltas(res).join("")).toContain("mode Ask");
+  },
+);
 
-it.each([404, 409])("continues notices and cleanup when an Ask reply has settled (%i)", async (status) => {
-  await request();
-  expect(Object.keys(persisted.sessions)).toHaveLength(1);
-  respond = (path) => {
-    if (path.endsWith("/permission")) return Response.json([permission, { id: "sibling", action: "write" }]);
-    if (path.endsWith("/reply")) return new Response(null, { status });
-  };
-  const res = await request(undefined, true);
-  expect(posts.filter(({ path }) => path.endsWith("/reply"))).toHaveLength(1);
-  expect(streamDeltas(res).join("")).toMatch(/shell echo test, file\.txt.*mode Ask/s);
-  expect(res.chunks.at(-1)).toContain("[DONE]");
-  expect(posts.at(-1)?.path).toMatch(/\/api\/session\/fork\d+\/interrupt/);
-  expect(Object.keys(persisted.sessions)).toHaveLength(0);
-});
+it.each([404, 409])(
+  "continues notices and cleanup when an Ask reply has settled (%i)",
+  async (status) => {
+    await request();
+    expect(Object.keys(persisted.sessions)).toHaveLength(1);
+    respond = (path) => {
+      if (path.endsWith("/permission"))
+        return Response.json([permission, { id: "sibling", action: "write" }]);
+      if (path.endsWith("/reply")) return new Response(null, { status });
+    };
+    const res = await request(undefined, true);
+    expect(posts.filter(({ path }) => path.endsWith("/reply"))).toHaveLength(1);
+    expect(streamDeltas(res).join("")).toMatch(/shell echo test, file\.txt.*mode Ask/s);
+    expect(res.chunks.at(-1)).toContain("[DONE]");
+    expect(posts.at(-1)?.path).toMatch(/\/api\/session\/fork\d+\/interrupt/);
+    expect(Object.keys(persisted.sessions)).toHaveLength(0);
+  },
+);
 
 it("does not fork an existing seed with legacy permissions when import conflicts", async () => {
   respond = (path) => {
     if (path.endsWith("/import")) return new Response(null, { status: 409 });
-    if (path === "/api/session/seed") return Response.json({
-      data: { permissions: [{ action: "*", resource: "*", effect: "allow" }] },
-    });
+    if (path === "/api/session/seed")
+      return Response.json({
+        data: { permissions: [{ action: "*", resource: "*", effect: "allow" }] },
+      });
   };
   expect((await request()).status).toBe(200);
   expect(posts.some(({ path }) => path.endsWith("/fork"))).toBe(false);
@@ -317,31 +359,42 @@ it("does not fork an existing seed with legacy permissions when import conflicts
 });
 
 it("approves edits and explicitly rejects shell actions in Allow edits", async () => {
-  respond = (path) => path.endsWith("/permission")
-    ? Response.json([{ id: "edit", action: "file_edit", resources: ["file.txt"] }, permission])
-    : undefined;
-  const res = await request(undefined, true, false, false, tokenHeader, { permissionMode: "allow-edits" });
+  respond = (path) =>
+    path.endsWith("/permission")
+      ? Response.json([{ id: "edit", action: "file_edit", resources: ["file.txt"] }, permission])
+      : undefined;
+  const res = await request(undefined, true, false, false, tokenHeader, {
+    permissionMode: "allow-edits",
+  });
   expect(posts.filter(({ path }) => path.endsWith("/reply"))).toMatchObject([
     { path: expect.stringContaining("/edit/"), body: { decision: "once" } },
-    { path: expect.stringContaining("/p%2F1/"), body: { decision: "reject", message: expect.stringContaining("mode Allow edits") } },
+    {
+      path: expect.stringContaining("/p%2F1/"),
+      body: { decision: "reject", message: expect.stringContaining("mode Allow edits") },
+    },
   ]);
   expect(streamDeltas(res).join("")).toMatch(/shell echo test, file\.txt.*mode Allow edits/);
 });
 
-it.each([true, false])("reports a pending form once and stops without guessing answers, godMode=%s", async (godMode) => {
-  const form = { id: "f", title: "Choose a folder" };
-  respond = (path) => path.endsWith("/form") ? Response.json({ data: [form, form] }) : undefined;
-  polls = [[], [done]];
-  const res = await request(undefined, false, false, false, {}, { godMode });
-  const text = JSON.parse(res.chunks[0]!).choices[0].message.content;
-  expect(text).toMatch(/formulir.*Choose a folder/);
-  expect(text.match(/Choose a folder/g)).toHaveLength(1);
-  expect(polls).toHaveLength(1);
-  expect(posts.at(-1)?.path).toBe("/api/session/fork1/interrupt");
-});
+it.each([true, false])(
+  "reports a pending form once and stops without guessing answers, godMode=%s",
+  async (godMode) => {
+    const form = { id: "f", title: "Choose a folder" };
+    respond = (path) =>
+      path.endsWith("/form") ? Response.json({ data: [form, form] }) : undefined;
+    polls = [[], [done]];
+    const res = await request(undefined, false, false, false, {}, { godMode });
+    const text = JSON.parse(res.chunks[0]!).choices[0].message.content;
+    expect(text).toMatch(/formulir.*Choose a folder/);
+    expect(text.match(/Choose a folder/g)).toHaveLength(1);
+    expect(polls).toHaveLength(1);
+    expect(posts.at(-1)?.path).toBe("/api/session/fork1/interrupt");
+  },
+);
 
 it("tolerates missing optional routes on older services", async () => {
-  respond = (path) => /\/(permission|form)$/.test(path) ? new Response(null, { status: 404 }) : undefined;
+  respond = (path) =>
+    /\/(permission|form)$/.test(path) ? new Response(null, { status: 404 }) : undefined;
   expect((await request()).status).toBe(200);
   expect(restarts).toBe(0);
 });
@@ -354,55 +407,97 @@ it("isolates workspace and chat, preferring payload options and falling back for
   await ask({ sessionId: "chat" });
   await ask({ cwd: "/workspace/one" });
   await ask({ sessionId: "chat", cwd: "/workspace/one" }, [user, { ...user, content: "second" }]);
-  const imports = () => posts.filter(({ path }) => path.endsWith("/import")).map(({ body }) => body);
-  expect(imports().map(({ location }) => location))
-    .toEqual([{ directory: "/workspace/one" }, { directory: "/workspace/two" }, { directory: "/workspace/one" }]);
+  const imports = () =>
+    posts.filter(({ path }) => path.endsWith("/import")).map(({ body }) => body);
+  expect(imports().map(({ location }) => location)).toEqual([
+    { directory: "/workspace/one" },
+    { directory: "/workspace/two" },
+    { directory: "/workspace/one" },
+  ]);
   expect(imports()[0]?.info).toEqual({ id: "seed" });
   expect(prompts[3]).toBe("user: second");
-  const invalid = ["/missing", "/workspace/file", "relative", "/workspace/escape", "/workspace-other"];
+  const invalid = [
+    "/missing",
+    "/workspace/file",
+    "relative",
+    "/workspace/escape",
+    "/workspace-other",
+  ];
   for (const [index, cwd] of invalid.entries()) await ask({ sessionId: `invalid-${index}`, cwd });
   await ask({ sessionId: "blank", cwd: "  " });
   await ask({ sessionId: "non-string", cwd: 123 });
-  expect(imports().slice(3).map(({ location }) => location)).toEqual([
+  expect(
+    imports()
+      .slice(3)
+      .map(({ location }) => location),
+  ).toEqual([
     ...Array(invalid.length).fill({ directory: "/workspace" }),
-    { directory: "/workspace/two" }, { directory: "/workspace/two" },
+    { directory: "/workspace/two" },
+    { directory: "/workspace/two" },
   ]);
 });
 
-it.each([true, false])("restricts extra allowed roots to trusted calls (token configured: %s)", async (configured) => {
-  vi.stubEnv("OPENCODE_BRIDGE_TOKEN", configured ? bridgeToken : "");
-  vi.stubEnv("OPENCODE_ALLOWED_CWDS", "/workspace-other");
-  vi.resetModules();
-  await import("../src/bundled/bootstrap/opencode-bridge.mjs");
-  const ask = (sessionId: string, cwd: string) => request(undefined, false, false, false, tokenHeader, { sessionId, cwd });
-  await ask("external", "/workspace-other");
-  await ask("child", "/workspace/one");
-  expect(posts.filter(({ path }) => path.endsWith("/import")).map(({ body }) => body.location)).toEqual([
-    { directory: configured ? "/workspace-other" : "/workspace" }, { directory: "/workspace/one" },
-  ]);
-  expect((await request(undefined, false, false, false, { origin: "https://evil.example" })).status).toBe(403);
-});
+it.each([true, false])(
+  "restricts extra allowed roots to trusted calls (token configured: %s)",
+  async (configured) => {
+    vi.stubEnv("OPENCODE_BRIDGE_TOKEN", configured ? bridgeToken : "");
+    vi.stubEnv("OPENCODE_ALLOWED_CWDS", "/workspace-other");
+    vi.resetModules();
+    await import("../src/bundled/bootstrap/opencode-bridge.mjs");
+    const ask = (sessionId: string, cwd: string) =>
+      request(undefined, false, false, false, tokenHeader, { sessionId, cwd });
+    await ask("external", "/workspace-other");
+    await ask("child", "/workspace/one");
+    expect(
+      posts.filter(({ path }) => path.endsWith("/import")).map(({ body }) => body.location),
+    ).toEqual([
+      { directory: configured ? "/workspace-other" : "/workspace" },
+      { directory: "/workspace/one" },
+    ]);
+    expect(
+      (await request(undefined, false, false, false, { origin: "https://evil.example" })).status,
+    ).toBe(403);
+  },
+);
 
 it("keeps the emitted prefix across rewritten, shortened, and reordered text parts", async () => {
   const snapshot = (text: string, reorder: boolean, finish?: string) => {
-    const parts = [{ id: "first", type: "text", text }, { id: "second", type: "text", text: " World" }];
+    const parts = [
+      { id: "first", type: "text", text },
+      { id: "second", type: "text", text: " World" },
+    ];
     return [{ type: "assistant", id: "m", parts: reorder ? parts.reverse() : parts, finish }];
   };
-  polls = [snapshot("Hello", false), snapshot("Rewritten text", true), snapshot("He", true), snapshot("Hello!", true, "stop")];
+  polls = [
+    snapshot("Hello", false),
+    snapshot("Rewritten text", true),
+    snapshot("He", true),
+    snapshot("Hello!", true, "stop"),
+  ];
   expect(streamDeltas(await request(undefined, true))).toEqual(["Hello World", "!"]);
 });
 
 it.each(["completed", "error"])("streams append-only tool snapshots through %s", async (status) => {
   const long = "head" + "x".repeat(7000) + "tail";
-  const input = { command: "echo ]]\n" + "a".repeat(3000), other: "b".repeat(3000), nested: { x: 2 } };
+  const input = {
+    command: "echo ]]\n" + "a".repeat(3000),
+    other: "b".repeat(3000),
+    nested: { x: 2 },
+  };
   const snapshot = (phase: string, text: string) => ({
-    type: "assistant", id: "m1", content: "ignore",
+    type: "assistant",
+    id: "m1",
+    content: "ignore",
     parts: [
       { type: "text", text },
       {
-        type: "tool", name: "shell", id: "t1", time: { created: 2, ran: 10, completed: 45 },
+        type: "tool",
+        name: "shell",
+        id: "t1",
+        time: { created: 2, ran: 10, completed: 45 },
         state: {
-          status: phase, input: phase === "streaming" ? "{" : input,
+          status: phase,
+          input: phase === "streaming" ? "{" : input,
           content: [{ type: "text", text: long }],
           error: status === "error" ? { data: { message: long } } : undefined,
         },
@@ -411,38 +506,60 @@ it.each(["completed", "error"])("streams append-only tool snapshots through %s",
     ],
   });
   polls = [
-    [snapshot("streaming", "A")], [snapshot("running", "A")], [snapshot("running", "A")],
-    [snapshot(status, "A+")], [{ type: "idle" }, snapshot(status, "A++")],
+    [snapshot("streaming", "A")],
+    [snapshot("running", "A")],
+    [snapshot("running", "A")],
+    [snapshot(status, "A+")],
+    [{ type: "idle" }, snapshot(status, "A++")],
   ];
   const res = await request(undefined, true, false, false, {}, { structuredTools: true });
   const deltas = streamDeltas(res);
-  expect(deltas).toEqual(["AB", expect.stringMatching(/^\n\[\[ACODE_TOOL_START:.*\]\]\n$/),
-    expect.stringMatching(/^\+\n\[\[ACODE_TOOL_END:.*\]\]\n$/), "+"]);
-  const [start, end] = deltas.slice(1, 3).map((delta) => JSON.parse(delta.match(/:(\{.*\})\]\]/)![1]!));
+  expect(deltas).toEqual([
+    "AB",
+    expect.stringMatching(/^\n\[\[ACODE_TOOL_START:.*\]\]\n$/),
+    expect.stringMatching(/^\+\n\[\[ACODE_TOOL_END:.*\]\]\n$/),
+    "+",
+  ]);
+  const [start, end] = deltas
+    .slice(1, 3)
+    .map((delta) => JSON.parse(delta.match(/:(\{.*\})\]\]/)![1]!));
   expect(start).toMatchObject({ id: "t1", name: "shell", args: { nested: { x: 2 } } });
   expect(start.args.command).toBe(input.command.slice(0, 1500));
   expect(JSON.stringify(start.args).length).toBeLessThanOrEqual(2000);
   const capped = long.slice(0, 1000) + "\n… truncated …\n" + long.slice(-4800);
   expect(end).toEqual({
-    id: "t1", name: "shell", durationMs: 35, status: status === "error" ? "error" : "done",
-    output: capped, error: status === "error" ? capped : "",
+    id: "t1",
+    name: "shell",
+    durationMs: 35,
+    status: status === "error" ? "error" : "done",
+    output: capped,
+    error: status === "error" ? capped : "",
   });
 });
 
 it("honors header options and sends both events on first sight of a completed tool", async () => {
-  const tool = { type: "tool_call", toolName: "shell", arguments: { cmd: "id" },
-    state: { status: "completed", input: "{", output: "uid=2000" }, time: { created: 1, completed: 3 } };
+  const tool = {
+    type: "tool_call",
+    toolName: "shell",
+    arguments: { cmd: "id" },
+    state: { status: "completed", input: "{", output: "uid=2000" },
+    time: { created: 1, completed: 3 },
+  };
   polls = [[{ ...done, content: [tool] }], [{ ...done, content: [tool] }]];
   seed = false;
   const res = await request(undefined, true, false, false, {
-    ...tokenHeader, "x-acode-structured-tools": "1", "x-acode-permission-mode": "full-access",
+    ...tokenHeader,
+    "x-acode-structured-tools": "1",
+    "x-acode-permission-mode": "full-access",
   });
   expect(posts.find(({ path }) => path === "/api/session")?.body).toHaveProperty("permissions");
   const text = streamDeltas(res).join("");
   expect(text).toContain('ACODE_TOOL_START:{"id":"m_0","name":"shell","args":{"cmd":"id"}}');
   expect(text).toMatch(/ACODE_TOOL_END:.*uid=2000.*"durationMs":2/);
   const plain = await request();
-  expect(JSON.parse(plain.chunks[0]!).choices[0].message.content).toBe("\n> **shell** — id\n\n> uid=2000\n");
+  expect(JSON.parse(plain.chunks[0]!).choices[0].message.content).toBe(
+    "\n> **shell** — id\n\n> uid=2000\n",
+  );
 });
 
 it("combines abort signals without native any and removes listeners on abort and success", async () => {
@@ -466,7 +583,8 @@ it("combines abort signals without native any and removes listeners on abort and
 });
 
 it.each(["127.0.0.1:8781", "localhost:8781", "[::1]:8781", "127.0.0.1", "localhost", "[::1]"])(
-  "accepts loopback Host %s with WebView CORS", async (host) => {
+  "accepts loopback Host %s with WebView CORS",
+  async (host) => {
     const res = await request([], false, false, true, { host, origin: "https://localhost" });
     expect(res.status).toBe(200);
     expect(res.headers["access-control-allow-origin"]).toBe("https://localhost");
@@ -478,15 +596,22 @@ it.each(["127.0.0.1:8781", "localhost:8781", "[::1]:8781", "127.0.0.1", "localho
 
 it("reports bridge version without cwd and checks a supplied health token", async () => {
   const health = await request([], false, false, "health");
-  expect(JSON.parse(health.chunks[0]!)).toEqual({ ok: true, version: "1.0.9", models: expect.any(Number) });
+  expect(JSON.parse(health.chunks[0]!)).toEqual({
+    ok: true,
+    version: "1.0.9",
+    models: expect.any(Number),
+  });
   expect(health.headers.vary).toBe("Origin");
   expect(health.headers["access-control-allow-origin"]).toBeUndefined();
   expect((await request([], false, false, "health", tokenHeader)).status).toBe(200);
-  expect((await request([], false, false, "health", { "x-acode-bridge-token": "wrong" })).status).toBe(403);
+  expect(
+    (await request([], false, false, "health", { "x-acode-bridge-token": "wrong" })).status,
+  ).toBe(403);
 });
 
 it.each(["https://evil.example", "https://localhost.evil.example", "https://localhost/", "null"])(
-  "rejects disallowed Origin %s on requests and preflights", async (origin) => {
+  "rejects disallowed Origin %s on requests and preflights",
+  async (origin) => {
     for (const route of [false, "options"] as const) {
       const res = await request(undefined, true, false, route, { origin });
       expect(res.status).toBe(403);
@@ -498,18 +623,24 @@ it.each(["https://evil.example", "https://localhost.evil.example", "https://loca
   },
 );
 
-it.each(["https://localhost", "http://localhost", "capacitor://localhost", "http://127.0.0.1:8781", "https://[::1]:8781"])(
-  "allows Origin %s on preflight and streaming responses", async (origin) => {
-    const preflight = await request(undefined, false, false, "options", { origin });
-    expect(preflight.status).toBe(204);
-    expect(preflight.headers["access-control-allow-origin"]).toBe(origin);
-    const stream = await request(undefined, true, false, false, { origin });
-    expect(stream.headers["access-control-allow-origin"]).toBe(origin);
-  },
-);
+it.each([
+  "https://localhost",
+  "http://localhost",
+  "capacitor://localhost",
+  "http://127.0.0.1:8781",
+  "https://[::1]:8781",
+])("allows Origin %s on preflight and streaming responses", async (origin) => {
+  const preflight = await request(undefined, false, false, "options", { origin });
+  expect(preflight.status).toBe(204);
+  expect(preflight.headers["access-control-allow-origin"]).toBe(origin);
+  const stream = await request(undefined, true, false, false, { origin });
+  expect(stream.headers["access-control-allow-origin"]).toBe(origin);
+});
 
 it("rejects non-loopback Hosts before contacting any service", async () => {
-  expect((await request(undefined, false, false, false, { host: "evil.example" })).status).toBe(403);
+  expect((await request(undefined, false, false, false, { host: "evil.example" })).status).toBe(
+    403,
+  );
   expect(calls).toHaveLength(0);
 });
 
@@ -527,7 +658,9 @@ it("falls through inaccessible binaries to the home install and caches it", asyn
   await request([], false, false, true);
   await request([], false, false, true);
   expect(accessed.map((file) => file.replaceAll("\\", "/").replace(/^[A-Z]:/i, ""))).toEqual([
-    "/missing-fixture/custom", "/missing-fixture/bin/opencode", "/fixture/.opencode/bin/opencode",
+    "/missing-fixture/custom",
+    "/missing-fixture/bin/opencode",
+    "/fixture/.opencode/bin/opencode",
   ]);
   expect(executed).toEqual([accessed[2], accessed[2]]);
 });
@@ -535,7 +668,9 @@ it("falls through inaccessible binaries to the home install and caches it", asyn
 it("aborts through the prompt's service while a 401 refresh has cleared the cache", async () => {
   const res = await request(undefined, true, "refresh");
   expect(res.writableEnded).toBe(false);
-  expect(calls.filter((path) => path.endsWith("/interrupt"))).toEqual(["/api/session/fork1/interrupt"]);
+  expect(calls.filter((path) => path.endsWith("/interrupt"))).toEqual([
+    "/api/session/fork1/interrupt",
+  ]);
   expect(restarts).toBe(0);
 });
 
@@ -558,7 +693,8 @@ it("serializes parallel cache updates through unique same-directory files and cl
 });
 
 it("shares the service lookup and one restart across simultaneous stale 401s", async () => {
-  promptReply = () => restarts ? Response.json({ data: { id: "p" } }) : new Response("", { status: 401 });
+  promptReply = () =>
+    restarts ? Response.json({ data: { id: "p" } }) : new Response("", { status: 401 });
   const results = await Promise.all([request(), request([{ ...user, content: "second" }])]);
   expect(results.map((r) => r.status)).toEqual([200, 200]);
   expect(restarts).toBe(1);
@@ -569,7 +705,8 @@ it("keeps separate egress baselines for each probe and IP family", async () => {
   await request();
   ip = "2001:db8::1";
   await request();
-  probe = (url) => url.includes("ipify") ? new Response("offline") : new Response("ip=192.0.2.99\n");
+  probe = (url) =>
+    url.includes("ipify") ? new Response("offline") : new Response("ip=192.0.2.99\n");
   await request();
   probe = undefined;
   ip = "192.0.2.1";
@@ -580,32 +717,40 @@ it("keeps separate egress baselines for each probe and IP family", async () => {
   expect(restarts).toBe(1);
 });
 
-it.each([true, false])("does not replay after partial text or tool activity, stream=%s", async (stream) => {
-  const content = stream ? "partial" : [{ type: "tool-call", tool: "write" }];
-  polls = [
-    [{ type: "assistant", content }],
-    [{ type: "assistant", error: { status: 503, message: "provider offline" } }],
-  ];
-  const res = await request(undefined, stream);
-  expect(res.chunks.at(-1)).toContain("provider offline");
-  expect(res.status).toBe(stream ? 200 : 503);
-  expect(prompts).toHaveLength(1);
-  expect(restarts).toBe(0);
-});
+it.each([true, false])(
+  "does not replay after partial text or tool activity, stream=%s",
+  async (stream) => {
+    const content = stream ? "partial" : [{ type: "tool-call", tool: "write" }];
+    polls = [
+      [{ type: "assistant", content }],
+      [{ type: "assistant", error: { status: 503, message: "provider offline" } }],
+    ];
+    const res = await request(undefined, stream);
+    expect(res.chunks.at(-1)).toContain("provider offline");
+    expect(res.status).toBe(stream ? 200 : 503);
+    expect(prompts).toHaveLength(1);
+    expect(restarts).toBe(0);
+  },
+);
 
-it.each([false, true])("refreshes a configured idle deadline up to a hard cap, stuck=%s", async (stuck) => {
-  vi.useFakeTimers();
-  vi.stubEnv("OPENCODE_RUN_TIMEOUT_MS", "10000");
-  vi.resetModules();
-  await import("../src/bundled/bootstrap/opencode-bridge.mjs");
-  tick = () => vi.advanceTimersByTime(8000);
-  polls = Array.from({ length: 13 }, (_, i) => [{ type: "assistant", content: "a".repeat(i + 1) }]);
-  if (!stuck) polls[11] = [done];
-  const res = await request();
-  expect(res.status).toBe(stuck ? 504 : 200);
-  expect(restarts).toBe(0);
-  expect(prompts).toHaveLength(1);
-});
+it.each([false, true])(
+  "refreshes a configured idle deadline up to a hard cap, stuck=%s",
+  async (stuck) => {
+    vi.useFakeTimers();
+    vi.stubEnv("OPENCODE_RUN_TIMEOUT_MS", "10000");
+    vi.resetModules();
+    await import("../src/bundled/bootstrap/opencode-bridge.mjs");
+    tick = () => vi.advanceTimersByTime(8000);
+    polls = Array.from({ length: 13 }, (_, i) => [
+      { type: "assistant", content: "a".repeat(i + 1) },
+    ]);
+    if (!stuck) polls[11] = [done];
+    const res = await request();
+    expect(res.status).toBe(stuck ? 504 : 200);
+    expect(restarts).toBe(0);
+    expect(prompts).toHaveLength(1);
+  },
+);
 
 it("does not extend the idle deadline for unchanged tool progress", async () => {
   vi.useFakeTimers();
@@ -676,13 +821,19 @@ it("separates identical greetings by client session header and resumes the match
   const b = { "x-opencode-session": "chat-b" };
   await request([greeting], false, false, false, a);
   await request([greeting], false, false, false, b);
-  await request([
-    greeting, { role: "assistant", content: "ok" }, { role: "user", content: "follow-up" },
-  ], false, false, false, a);
+  await request(
+    [greeting, { role: "assistant", content: "ok" }, { role: "user", content: "follow-up" }],
+    false,
+    false,
+    false,
+    a,
+  );
   expect(forks).toBe(2);
   expect(prompts[2]).toBe("user: follow-up");
   expect(calls.filter((path) => path.endsWith("/prompt"))).toEqual([
-    "/api/session/fork1/prompt", "/api/session/fork2/prompt", "/api/session/fork1/prompt",
+    "/api/session/fork1/prompt",
+    "/api/session/fork2/prompt",
+    "/api/session/fork1/prompt",
   ]);
   expect(Object.keys(persisted.sessions)).toHaveLength(2);
 });
@@ -757,22 +908,26 @@ it("bounds fetch failures to one restart and one new fork", async () => {
   expect(forks).toBe(2);
 });
 
-it.each([404, 405, 501, "network"])("falls back to abort after interrupt %s without writing after disconnect", async (status) => {
-  respond = (path) => {
-    if (!path.endsWith("/interrupt")) return;
-    if (status === "network") throw new TypeError("fetch failed");
-    return new Response(null, { status });
-  };
-  const res = await request(undefined, true, true);
-  expect(posts.slice(-2).map(({ path }) => path)).toEqual([
-    "/api/session/fork1/interrupt", "/api/session/fork1/abort",
-  ]);
-  expect(calls.some((p) => p.includes("fork1/message"))).toBe(false);
-  expect(res.writableEnded).toBe(false);
-  expect(res.chunks).toHaveLength(1);
-  expect(restarts).toBe(0);
-  expect(forks).toBe(1);
-});
+it.each([404, 405, 501, "network"])(
+  "falls back to abort after interrupt %s without writing after disconnect",
+  async (status) => {
+    respond = (path) => {
+      if (!path.endsWith("/interrupt")) return;
+      if (status === "network") throw new TypeError("fetch failed");
+      return new Response(null, { status });
+    };
+    const res = await request(undefined, true, true);
+    expect(posts.slice(-2).map(({ path }) => path)).toEqual([
+      "/api/session/fork1/interrupt",
+      "/api/session/fork1/abort",
+    ]);
+    expect(calls.some((p) => p.includes("fork1/message"))).toBe(false);
+    expect(res.writableEnded).toBe(false);
+    expect(res.chunks).toHaveLength(1);
+    expect(restarts).toBe(0);
+    expect(forks).toBe(1);
+  },
+);
 
 it.each([
   [{ "retry-after-ms": "1201" }, {}, 1201],
@@ -796,7 +951,9 @@ it.each([
 });
 
 it.each([true, false])("surfaces assistant free quota without retry, stream=%s", async (stream) => {
-  polls = [[{ type: "assistant", error: { name: "FreeUsageLimitError", data: { retryAfterMs: 4100 } } }]];
+  polls = [
+    [{ type: "assistant", error: { name: "FreeUsageLimitError", data: { retryAfterMs: 4100 } } }],
+  ];
   const res = await request(undefined, stream);
   expect(res.status).toBe(stream ? 200 : 429);
   expect(res.chunks.at(-1)).toContain('"retryAfterMs":4100');
@@ -806,12 +963,15 @@ it.each([true, false])("surfaces assistant free quota without retry, stream=%s",
   expect(restarts).toBe(0);
 });
 
-it.each([{ retryAfter: 1.25 }, { retry_after: 1.25 }])("reads assistant retry seconds from %j", async (data) => {
-  polls = [[{ type: "assistant", error: { name: "FreeUsageLimitError", data } }]];
-  const res = await request();
-  expect(res.status).toBe(429);
-  expect(res.headers).toMatchObject({ "retry-after-ms": "1250", "retry-after": "2" });
-});
+it.each([{ retryAfter: 1.25 }, { retry_after: 1.25 }])(
+  "reads assistant retry seconds from %j",
+  async (data) => {
+    polls = [[{ type: "assistant", error: { name: "FreeUsageLimitError", data } }]];
+    const res = await request();
+    expect(res.status).toBe(429);
+    expect(res.headers).toMatchObject({ "retry-after-ms": "1250", "retry-after": "2" });
+  },
+);
 
 it.each([
   [{ data: { message: "nested" }, message: "outer" }, "nested"],

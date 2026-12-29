@@ -17,12 +17,7 @@
  */
 import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
 
-export type HookEvent =
-  | "OnSessionStart"
-  | "PreToolUse"
-  | "PostToolUse"
-  | "OnError"
-  | "OnFinish";
+export type HookEvent = "OnSessionStart" | "PreToolUse" | "PostToolUse" | "OnError" | "OnFinish";
 
 export type HookEntry = {
   name: string;
@@ -59,7 +54,13 @@ export const DEFAULT_HOOKS: HooksConfig = {
 export function parseHooksConfig(raw: unknown): HooksConfig {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const out: HooksConfig = {};
-  const events: HookEvent[] = ["OnSessionStart", "PreToolUse", "PostToolUse", "OnError", "OnFinish"];
+  const events: HookEvent[] = [
+    "OnSessionStart",
+    "PreToolUse",
+    "PostToolUse",
+    "OnError",
+    "OnFinish",
+  ];
   for (const event of events) {
     const list = (raw as Record<string, unknown>)[event];
     if (!Array.isArray(list)) continue;
@@ -110,7 +111,8 @@ export type ShellRunner = (command: string) => Promise<{ exitCode: number; outpu
 export type InternalActionHandler = (action: string, ctx: HookContext) => Promise<void>;
 
 const ERROR_TRACE_LIMIT = 32;
-const SKILL_EXTRACTION_HINT = "This run may contain a reusable workflow. Use skill_create to save it.";
+const SKILL_EXTRACTION_HINT =
+  "This run may contain a reusable workflow. Use skill_create to save it.";
 type ErrorTrace = { toolName?: string; filePath?: string; error?: string; timestamp: number };
 
 /** Keep the outer shell alive even when a hook calls exit or enables errexit. */
@@ -145,7 +147,11 @@ export class HookEngine {
 
   constructor(
     config: HooksConfig,
-    deps: { runShell?: ShellRunner; internal?: InternalActionHandler; onHint?: (message: string) => void } = {},
+    deps: {
+      runShell?: ShellRunner;
+      internal?: InternalActionHandler;
+      onHint?: (message: string) => void;
+    } = {},
   ) {
     this.#config = config;
     this.#runShell = deps.runShell;
@@ -166,8 +172,10 @@ export class HookEngine {
   }
 
   errorTraces(): ErrorTrace[] {
-    return [...this.#errorTraces.slice(this.#nextTrace), ...this.#errorTraces.slice(0, this.#nextTrace)]
-      .map((trace) => ({ ...trace }));
+    return [
+      ...this.#errorTraces.slice(this.#nextTrace),
+      ...this.#errorTraces.slice(0, this.#nextTrace),
+    ].map((trace) => ({ ...trace }));
   }
 
   async fire(event: HookEvent, ctx: HookContext = {}): Promise<void> {
@@ -199,9 +207,11 @@ export class HookEngine {
   async #runEntry(entry: HookEntry, ctx: HookContext): Promise<void> {
     if (
       entry.condition === "project_has_prettier" &&
-      (ctx.failed || !ctx.filePath ||
+      (ctx.failed ||
+        !ctx.filePath ||
         (await this.#runShell?.("test -x ./node_modules/.bin/prettier"))?.exitCode !== 0)
-    ) return;
+    )
+      return;
     if (entry.action) {
       if (entry.action === "internal:record_error_trace") {
         this.#errorTraces[this.#nextTrace] = {
@@ -225,7 +235,9 @@ export class HookEngine {
         .replaceAll("{{tool}}", () => quoteArgument(ctx.toolName ?? ""));
       const result = await this.#runShell(command);
       if (result.exitCode !== 0 && !entry.silent) {
-        console.warn(`Hook ${entry.name} exited ${result.exitCode}: ${result.output.slice(0, 300)}`);
+        console.warn(
+          `Hook ${entry.name} exited ${result.exitCode}: ${result.output.slice(0, 300)}`,
+        );
       }
     }
   }

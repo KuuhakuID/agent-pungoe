@@ -125,11 +125,9 @@ const sovereignBridge = {
       if (result.errors.length) return;
       await fs.mkdir("dist", { recursive: true });
       await Promise.all(
-        [
-          "mcp-bridge-daemon.mjs",
-          "opencode-cli.mjs",
-          "opencode-bridge.mjs",
-        ].map((file) => fs.copyFile(`src/bundled/bootstrap/${file}`, `dist/${file}`)),
+        ["mcp-bridge-daemon.mjs", "opencode-cli.mjs", "opencode-bridge.mjs"].map((file) =>
+          fs.copyFile(`src/bundled/bootstrap/${file}`, `dist/${file}`),
+        ),
       );
     });
   },
@@ -166,7 +164,14 @@ const buildConfig = {
     ".md": "text",
     ".sh": "text",
   },
-  plugins: [portableNodeGuard, minifiedCssText, quickJsWasm, sovereignBridge, sovereignRawText, zipPlugin],
+  plugins: [
+    portableNodeGuard,
+    minifiedCssText,
+    quickJsWasm,
+    sovereignBridge,
+    sovereignRawText,
+    zipPlugin,
+  ],
 };
 
 (async function () {

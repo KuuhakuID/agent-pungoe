@@ -1,10 +1,4 @@
-const BLOCKED_HOSTS = new Set([
-  "localhost",
-  "localhost.localdomain",
-  "0.0.0.0",
-  "::1",
-  "::",
-]);
+const BLOCKED_HOSTS = new Set(["localhost", "localhost.localdomain", "0.0.0.0", "::1", "::"]);
 
 const METADATA_HOSTS = new Set([
   "metadata.google.internal",

@@ -740,8 +740,7 @@ function ToolBody({
   webSearch: ReturnType<typeof parseWebSearchOutput>;
   workspace?: WorkspaceInfo;
 }) {
-  if (entry.kind === "terminal")
-    return <TerminalBody entry={entry} />;
+  if (entry.kind === "terminal") return <TerminalBody entry={entry} />;
   if (entry.status === "error") return <ToolError output={entry.output} />;
   if (entry.kind === "change") return <ChangeBody entry={entry} workspace={workspace} />;
   if (listing)
@@ -922,9 +921,12 @@ function TerminalBody({ entry }: { entry: WorkEntry }) {
   return (
     <div class="terminal-body">
       {command && <div class="terminal-cmd">$ {command}</div>}
-      {status === "error" ? <ToolError output={output} /> : (
+      {status === "error" ? (
+        <ToolError output={output} />
+      ) : (
         <pre class={`terminal-output${output ? "" : " empty"}`}>
-          {output || (status === "running" ? "Running command…" : "Command finished with no output.")}
+          {output ||
+            (status === "running" ? "Running command…" : "Command finished with no output.")}
         </pre>
       )}
     </div>

@@ -233,7 +233,9 @@ export class AgentController {
     const { providerId, modelId } = this.#model();
     void this.#refreshProviderModel(providerId, modelId);
     if (providerId === OPENCODE_BRIDGE_PROVIDER_ID) {
-      void this.#activeSession()?.openCodeBridgeSetup(true).catch(() => undefined);
+      void this.#activeSession()
+        ?.openCodeBridgeSetup(true)
+        .catch(() => undefined);
     }
     // Sovereign: pull newly published models from the active providers right after boot,
     // in the background so startup is never blocked by a slow catalog endpoint.
@@ -689,7 +691,10 @@ export class AgentController {
     if (endpoint.fetchModels) {
       try {
         const discovered = await probeOpenAIModels(endpoint.baseUrl, key);
-        models = [...new Set([...models, ...discovered])].slice(0, sovereignSettings().value.catalogMaxModels);
+        models = [...new Set([...models, ...discovered])].slice(
+          0,
+          sovereignSettings().value.catalogMaxModels,
+        );
       } catch (error) {
         if (!models.length) throw error;
       }
@@ -775,7 +780,10 @@ export class AgentController {
       undefined,
       providerId,
     );
-    const models = [...new Set([...endpoint.models, ...discovered])].slice(0, sovereignSettings().value.catalogMaxModels);
+    const models = [...new Set([...endpoint.models, ...discovered])].slice(
+      0,
+      sovereignSettings().value.catalogMaxModels,
+    );
     this.settings.update({
       customEndpoints: upsertCustomEndpoint(this.settings.value.customEndpoints, {
         ...endpoint,
@@ -796,9 +804,7 @@ export class AgentController {
    * - `providerId`: sync only that provider (provider selection).
    * Automatic runs honor `SovereignSettings.autoRefreshCatalogs` and `catalogRefreshHours`.
    */
-  async syncModelCatalogs(
-    options: { force?: boolean; providerId?: ProviderId } = {},
-  ): Promise<{
+  async syncModelCatalogs(options: { force?: boolean; providerId?: ProviderId } = {}): Promise<{
     ran: boolean;
     reason?: string;
     syncedAt?: number;
@@ -847,7 +853,8 @@ export class AgentController {
         continue;
       }
       try {
-        const bridge = endpoint.id === OPENCODE_BRIDGE_PROVIDER_ID &&
+        const bridge =
+          endpoint.id === OPENCODE_BRIDGE_PROVIDER_ID &&
           endpoint.baseUrl === OPENCODE_BRIDGE_BASE_URL;
         const credential = bridge ? undefined : await this.credentials.read(endpoint.id);
         const key = credential?.type === "api_key" ? credential.key : undefined;
@@ -858,8 +865,7 @@ export class AgentController {
         });
         const merged = mergeDiscoveredModels(endpoint.models, discovered);
         writeProviderCatalogSync(endpoint.id);
-        if (merged.added.length)
-          updatedEndpoints.push({ ...endpoint, models: merged.models });
+        if (merged.added.length) updatedEndpoints.push({ ...endpoint, models: merged.models });
         providers.push({
           providerId: endpoint.id,
           name: endpoint.name,
@@ -890,8 +896,7 @@ export class AgentController {
     if (!this.providers.customEndpoint(activeId)) {
       try {
         const credential = await this.credentials.read(activeId);
-        if (credential)
-          await this.providers.refreshCatalog(activeId, options.force === true);
+        if (credential) await this.providers.refreshCatalog(activeId, options.force === true);
         writeProviderCatalogSync(activeId);
       } catch (error) {
         console.warn(`${activeId} model catalog could not be refreshed`, error);
@@ -908,7 +913,9 @@ export class AgentController {
 
   async selectProvider(providerId: ProviderId): Promise<void> {
     if (providerId === OPENCODE_BRIDGE_PROVIDER_ID) {
-      await this.#activeSession()?.openCodeBridgeSetup(true).catch(() => undefined);
+      await this.#activeSession()
+        ?.openCodeBridgeSetup(true)
+        .catch(() => undefined);
     }
     // Sovereign: a provider being selected is the moment its catalog should be current.
     void this.syncModelCatalogs({ providerId }).catch((error) =>
@@ -940,7 +947,9 @@ export class AgentController {
   selectModel(modelId: string): void {
     const { providerId, thinkingLevel } = this.#model();
     if (providerId === OPENCODE_BRIDGE_PROVIDER_ID) {
-      void this.#activeSession()?.openCodeBridgeSetup(true).catch(() => undefined);
+      void this.#activeSession()
+        ?.openCodeBridgeSetup(true)
+        .catch(() => undefined);
     }
     const model = this.providers.resolveModel(providerId, modelId);
     this.#state.model = model;

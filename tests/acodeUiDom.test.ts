@@ -253,7 +253,7 @@ test("the working pill shows when the sidebar covers the agent tab, and answers 
   phoneSidebar();
   await new Promise((resolve) => setTimeout(resolve));
   expect(pill.hidden).toBe(false);
-  expect(pill.textContent).toContain("AI Agent is working");
+  expect(pill.textContent).toContain("Agent Pungoe is working");
 
   state.approval = {
     id: "1",
@@ -265,7 +265,7 @@ test("the working pill shows when the sidebar covers the agent tab, and answers 
     resolve: () => {},
   };
   for (const listener of listeners) listener();
-  expect(pill.textContent).toContain("AI Agent needs approval: Tap in Acode: OK");
+  expect(pill.textContent).toContain("Agent Pungoe needs approval: Tap in Acode: OK");
   expect(pill.textContent).not.toContain("Allow this session");
   [...pill.querySelectorAll("button")]
     .find((button) => button.textContent === "Allow once")!

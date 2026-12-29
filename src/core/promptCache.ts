@@ -96,9 +96,13 @@ export class SovereignPrefixReader {
                 : "Antigravity mode: plan visibly (.agents/artifacts), execute modularly, verify, then walkthrough."),
     ];
     if (taste.trim())
-      parts.push(`## TASTE.md (coding style & architecture preferences)\n${clip(taste, TASTE_PREFIX_BUDGET_CHARS)}`);
+      parts.push(
+        `## TASTE.md (coding style & architecture preferences)\n${clip(taste, TASTE_PREFIX_BUDGET_CHARS)}`,
+      );
     if (memory.trim())
-      parts.push(`## MEMORY.md (frozen for this session)\n${clip(memory, MEMORY_PREFIX_BUDGET_CHARS)}`);
+      parts.push(
+        `## MEMORY.md (frozen for this session)\n${clip(memory, MEMORY_PREFIX_BUDGET_CHARS)}`,
+      );
     if (user.trim())
       parts.push(`## USER.md (frozen for this session)\n${clip(user, MEMORY_PREFIX_BUDGET_CHARS)}`);
     this.#frozen = parts.join("\n\n");

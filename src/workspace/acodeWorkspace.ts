@@ -170,7 +170,8 @@ export class AcodeWorkspace {
   async move(from: string, to: string, signal?: AbortSignal): Promise<PathChange> {
     const source = this.sandbox.resolve(from);
     const target = this.sandbox.resolve(to);
-    if (!source.relativePath || source.relativePath === "/") throw new Error("Cannot move the workspace root.");
+    if (!source.relativePath || source.relativePath === "/")
+      throw new Error("Cannot move the workspace root.");
     if (!target.relativePath) throw new Error("A destination path is required.");
     if (source.relativePath === target.relativePath)
       throw new Error(`${source.relativePath} is already at that path.`);

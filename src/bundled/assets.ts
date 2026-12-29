@@ -33,7 +33,11 @@ import promptCraft from "./prompts/craft-skill.md?raw";
 import promptDevice from "./prompts/device.md?raw";
 import promptRollback from "./prompts/rollback.md?raw";
 
-export type BundledFile = { path: string; content: string; kind: "workspace" | "skill" | "prompt" | "bootstrap" };
+export type BundledFile = {
+  path: string;
+  content: string;
+  kind: "workspace" | "skill" | "prompt" | "bootstrap";
+};
 
 /** Files mirrored into every project by "Sync Sovereign Workspace" (no overwrite). */
 export const BUNDLED_WORKSPACE_FILES: BundledFile[] = [
@@ -42,7 +46,11 @@ export const BUNDLED_WORKSPACE_FILES: BundledFile[] = [
   { path: "MEMORY.md", content: memoryMd, kind: "workspace" },
   { path: "USER.md", content: userMd, kind: "workspace" },
   { path: "hooks.json", content: JSON.stringify(hooksJson, null, 2) + "\n", kind: "workspace" },
-  { path: "mcp.presets.json", content: JSON.stringify(mcpPresetsJson, null, 2) + "\n", kind: "workspace" },
+  {
+    path: "mcp.presets.json",
+    content: JSON.stringify(mcpPresetsJson, null, 2) + "\n",
+    kind: "workspace",
+  },
   { path: ".acode-shadow-ignore", content: shadowIgnore, kind: "workspace" },
 ];
 

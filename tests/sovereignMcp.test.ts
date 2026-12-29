@@ -3,11 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import {
-  createMcpTools,
-  parseMcpPresets,
-  DEFAULT_MCP_PRESETS,
-} from "../src/tools/mcpClient";
+import { createMcpTools, parseMcpPresets, DEFAULT_MCP_PRESETS } from "../src/tools/mcpClient";
 
 const PORT = 18780;
 let daemon: ReturnType<typeof spawn> | undefined;
@@ -18,7 +14,9 @@ async function waitForHealth(): Promise<void> {
     try {
       const res = await fetch(`http://127.0.0.1:${PORT}/healthz`);
       if (res.ok) return;
-    } catch { /* not up yet */ }
+    } catch {
+      /* not up yet */
+    }
     await new Promise((r) => setTimeout(r, 250));
   }
   throw new Error("bridge daemon did not become healthy");
@@ -42,7 +40,11 @@ beforeAll(async () => {
   );
   daemon = spawn(
     process.execPath,
-    ["src/bundled/bootstrap/mcp-bridge-daemon.mjs", String(PORT), join(configDir, "mcp.presets.json")],
+    [
+      "src/bundled/bootstrap/mcp-bridge-daemon.mjs",
+      String(PORT),
+      join(configDir, "mcp.presets.json"),
+    ],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
   await waitForHealth();
@@ -77,15 +79,16 @@ describe("MCP presets parsing", () => {
 function httpTools(relayExec?: (command: string, signal?: AbortSignal) => Promise<string>) {
   const tools = createMcpTools({
     workspace: {
-      readText: async () => JSON.stringify({
-        mcpServers: {
-          remote: {
-            transport: "http",
-            url: "http://localhost:8123/mcp",
-            useAlpineRelayOnCorsError: Boolean(relayExec),
+      readText: async () =>
+        JSON.stringify({
+          mcpServers: {
+            remote: {
+              transport: "http",
+              url: "http://localhost:8123/mcp",
+              useAlpineRelayOnCorsError: Boolean(relayExec),
+            },
           },
-        },
-      }),
+        }),
     } as never,
     hasShell: Boolean(relayExec),
     relayExec,
@@ -108,10 +111,14 @@ describe("MCP client readiness", () => {
     vi.stubGlobal("fetch", fetchMock);
     const relay = vi.fn(async () => "");
     const { list, call } = httpTools(relay);
-    expect((await list()).output).toMatchObject([{ text: expect.stringContaining("mcp_remote_echo") }]);
+    expect((await list()).output).toMatchObject([
+      { text: expect.stringContaining("mcp_remote_echo") },
+    ]);
     await expect(call()).rejects.toThrow("tool rejected");
-    expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init.body)).method))
-      .toEqual(["tools/list", "tools/call"]);
+    expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init.body)).method)).toEqual([
+      "tools/list",
+      "tools/call",
+    ]);
     expect(relay).not.toHaveBeenCalled();
   });
 
@@ -123,7 +130,10 @@ describe("MCP client readiness", () => {
       const body = JSON.parse(String(init.body));
       const headers = new Headers(init.headers);
       if (body.method === "initialize") {
-        expect(body.params).toMatchObject({ protocolVersion: "2025-06-18", clientInfo: { name: "Acode Sovereign" } });
+        expect(body.params).toMatchObject({
+          protocolVersion: "2025-06-18",
+          clientInfo: { name: "Acode Sovereign" },
+        });
         expect(headers.get("mcp-session-id")).toBeNull();
         session++;
         const reply = JSON.stringify({ id: body.id, result: { protocolVersion: "2025-03-26" } });
@@ -156,19 +166,28 @@ describe("MCP client readiness", () => {
   });
 
   it("uses the Alpine relay for listing on a CORS failure, including the handshake", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("blocked by CORS"); }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("blocked by CORS");
+      }),
+    );
     const relay = vi.fn(async (command: string, signal?: AbortSignal) => {
       expect(command).toContain("curl ");
       expect(signal?.aborted).toBe(false);
       if (command.includes('"method":"initialize"')) {
         return 'HTTP/1.1 200 OK\r\nMcp-Session-Id: relay-id\r\n\r\n{"result":{"protocolVersion":"2025-06-18"}}';
       }
-      if (!command.includes("mcp-session-id: relay-id")) return "HTTP/1.1 400 Bad Request\r\n\r\nMissing session ID";
-      if (command.includes('"method":"notifications/initialized"')) return "HTTP/1.1 202 Accepted\r\n\r\n";
+      if (!command.includes("mcp-session-id: relay-id"))
+        return "HTTP/1.1 400 Bad Request\r\n\r\nMissing session ID";
+      if (command.includes('"method":"notifications/initialized"'))
+        return "HTTP/1.1 202 Accepted\r\n\r\n";
       return 'HTTP/1.1 200 OK\r\n\r\n{"result":{"tools":[{"name":"echo"}]}}';
     });
     const { list } = httpTools(relay);
-    expect((await list()).output).toMatchObject([{ text: expect.stringContaining("mcp_remote_echo") }]);
+    expect((await list()).output).toMatchObject([
+      { text: expect.stringContaining("mcp_remote_echo") },
+    ]);
     expect(relay).toHaveBeenCalledTimes(4);
   });
 
@@ -180,7 +199,9 @@ describe("MCP client readiness", () => {
       const { method } = JSON.parse(String(init.body));
       methods.push(method);
       if (method === "initialize") {
-        init.signal!.addEventListener("abort", () => reply.reject(init.signal!.reason), { once: true });
+        init.signal!.addEventListener("abort", () => reply.reject(init.signal!.reason), {
+          once: true,
+        });
         return reply.promise;
       }
       if (method === "notifications/initialized") {
@@ -199,14 +220,28 @@ describe("MCP client readiness", () => {
     controller.abort();
     await cancelled;
     reply.resolve(Response.json({ result: { protocolVersion: "2025-06-18" } }));
-    expect((await surviving).output).toMatchObject([{ text: expect.stringContaining("mcp_remote_echo") }]);
-    expect(methods).toEqual(["tools/list", "initialize", "notifications/initialized", "tools/list"]);
+    expect((await surviving).output).toMatchObject([
+      { text: expect.stringContaining("mcp_remote_echo") },
+    ]);
+    expect(methods).toEqual([
+      "tools/list",
+      "initialize",
+      "notifications/initialized",
+      "tools/list",
+    ]);
   });
 
   it("propagates cancellation to a live list request and skips the relay", async () => {
-    const fetchMock = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
-      init.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
-    }));
+    const fetchMock = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_, reject) => {
+          init.signal!.addEventListener(
+            "abort",
+            () => reject(new DOMException("aborted", "AbortError")),
+            { once: true },
+          );
+        }),
+    );
     vi.stubGlobal("fetch", fetchMock);
     const relay = vi.fn(async () => "");
     const { list } = httpTools(relay);
@@ -229,17 +264,28 @@ describe("Alpine MCP bridge daemon (live)", () => {
 
   it("initializes strict stdio once before listing and calling tools", async () => {
     const [list, call] = createMcpTools({
-      workspace: { readText: async () => JSON.stringify({
-        bridge: { alpineLocalHttpPort: PORT },
-        mcpServers: { dummy: { transport: "stdio-via-alpine-bridge", command: "fixture" } },
-      }) } as never,
+      workspace: {
+        readText: async () =>
+          JSON.stringify({
+            bridge: { alpineLocalHttpPort: PORT },
+            mcpServers: { dummy: { transport: "stdio-via-alpine-bridge", command: "fixture" } },
+          }),
+      } as never,
       hasShell: true,
     });
     const listed = await list!.execute({ server: "dummy" }, {} as never, {} as never);
-    expect(listed.output).toMatchObject([{ text: expect.stringContaining("mcp_dummy_echo_upper") }]);
-    const called = await call!.execute({
-      server: "dummy", tool: "echo_upper", arguments: JSON.stringify({ text: "hello sovereign" }),
-    }, {} as never, {} as never);
+    expect(listed.output).toMatchObject([
+      { text: expect.stringContaining("mcp_dummy_echo_upper") },
+    ]);
+    const called = await call!.execute(
+      {
+        server: "dummy",
+        tool: "echo_upper",
+        arguments: JSON.stringify({ text: "hello sovereign" }),
+      },
+      {} as never,
+      {} as never,
+    );
     expect(called.output).toEqual([{ type: "text", text: "HELLO SOVEREIGN" }]);
   });
 

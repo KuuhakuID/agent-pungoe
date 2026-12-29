@@ -1,3 +1,3 @@
-Profil operator & preferensi ditulis Hermes di sini (budget 1375 karakter, separator §). Default: mode Antigravity untuk tugas kompleks, Codex untuk perbaikan terarah.
+Hermes records the operator profile and preferences here (1,375 characters, § separator). Default to Antigravity mode for complex work and Codex mode for targeted fixes.
 §
-Komunikasi: bahasa Indonesia kasual, laporan padat per step. Eksekusi otonom step-by-step; pengujian HP & API key dilakukan di gate akhir oleh operator.
+Use casual Indonesian and concise step reports. Execute each step autonomously. The operator tests the phone and API key at the final gate.

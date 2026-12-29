@@ -139,8 +139,8 @@ export function parseModelIdList(value: unknown, max = catalogLimit()): string[]
   const raw = Array.isArray(value)
     ? value.map((item) => String(item ?? ""))
     : typeof value === "string"
-    ? value.split(/[\n,]+/)
-    : [];
+      ? value.split(/[\n,]+/)
+      : [];
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const item of raw) {

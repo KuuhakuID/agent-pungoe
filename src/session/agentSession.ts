@@ -76,7 +76,13 @@ import {
 } from "../core/shadowGit";
 import { repairToolArguments, type ToolSchemaHint } from "../core/toolCallRepair";
 import { assertProfileAllows } from "../core/profileManager";
-import { fallbackChain, looksTransient, nextInChain, resolveRole, sameRef } from "../core/omniModelRouter";
+import {
+  fallbackChain,
+  looksTransient,
+  nextInChain,
+  resolveRole,
+  sameRef,
+} from "../core/omniModelRouter";
 import { sovereignSettings, type RoleModelRef } from "../core/sovereignSettings";
 import { createTaskTools } from "../tasks/createTaskTools";
 import {
@@ -157,10 +163,7 @@ import {
   parseOpenCodeBridgeResponse,
 } from "../opencode/bridgeSource";
 import { showToast } from "../platform/toast";
-import {
-  createDeviceBridgeTools,
-  createWirelessAdbTools,
-} from "../tools/deviceAgentBridge";
+import { createDeviceBridgeTools, createWirelessAdbTools } from "../tools/deviceAgentBridge";
 import { createSessionTools } from "./sessionTools";
 import { loadWorkspaceResources } from "./workspaceResources";
 
@@ -339,9 +342,7 @@ export class AgentSession {
     this.#resources = await loadWorkspaceResources(this.workspace, settings.globalSkillRoots);
     this.#installExtensions();
     // Sovereign lifecycle hooks: load hooks.json (or bundled defaults) and fire OnSessionStart.
-    await this.#loadHooks().catch((error) =>
-      console.warn("Sovereign hook loading failed", error),
-    );
+    await this.#loadHooks().catch((error) => console.warn("Sovereign hook loading failed", error));
     const storage = await this.#store.openStorage(this.id);
     this.#storage = storage;
     this.#harness = await Harness.open(
@@ -1007,7 +1008,11 @@ export class AgentSession {
               current: this.model,
             });
             if (sameRef(resolved.ref, this.model)) return undefined;
-            assertProfileAllows(settings.profileId, resolved.ref, this.#settings().customEndpoints ?? []);
+            assertProfileAllows(
+              settings.profileId,
+              resolved.ref,
+              this.#settings().customEndpoints ?? [],
+            );
             return resolved.ref;
           },
         }),
@@ -1072,7 +1077,8 @@ export class AgentSession {
               }
               void this.#hookEngine.fire("PreToolUse", {
                 toolName: call.name,
-                filePath: typeof call.arguments?.path === "string" ? call.arguments.path : undefined,
+                filePath:
+                  typeof call.arguments?.path === "string" ? call.arguments.path : undefined,
               });
               return repaired && repaired !== call.arguments
                 ? ({ arguments: repaired } as unknown as {
@@ -1126,7 +1132,9 @@ export class AgentSession {
                       permissionMode: this.#settings().permissionMode,
                       godMode: sovereignSettings().value.godMode,
                       cwd: this.#env.shell?.root,
-                      token: openCodeBridges.get(this.#env.shell?.root ?? this.workspace.info.rootUri)?.token,
+                      token: openCodeBridges.get(
+                        this.#env.shell?.root ?? this.workspace.info.rootUri,
+                      )?.token,
                       structuredTools: true,
                     },
                   },
@@ -1286,12 +1294,14 @@ export class AgentSession {
     const label = `${toolName} @ ${new Date().toISOString()}`;
     const script = shadowSnapshotScript(root, label, settings.shadowGitRetention);
     let skip = false;
-    this.#shadowQueue = this.#shadowQueue.then(async () => {
-      if (skip || signal?.aborted) return;
-      const output = await this.#shadowExec(script, signal);
-      if (output.trim()) this.#shadowFallbackReason = undefined;
-      else this.#logShadowFallback("snapshot failed");
-    }).catch(() => this.#logShadowFallback("snapshot failed"));
+    this.#shadowQueue = this.#shadowQueue
+      .then(async () => {
+        if (skip || signal?.aborted) return;
+        const output = await this.#shadowExec(script, signal);
+        if (output.trim()) this.#shadowFallbackReason = undefined;
+        else this.#logShadowFallback("snapshot failed");
+      })
+      .catch(() => this.#logShadowFallback("snapshot failed"));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<void>((resolve) => {
       timer = setTimeout(() => {
@@ -1367,7 +1377,10 @@ export class AgentSession {
         id: `run-${entryId}`,
         label: `Turn edits (${summary.files.length} file${summary.files.length === 1 ? "" : "s"})`,
         timestamp: Date.now(),
-        summary: summary.files.map((f) => `${f.path} +${f.added}/-${f.removed}`).join(", ").slice(0, 160),
+        summary: summary.files
+          .map((f) => `${f.path} +${f.added}/-${f.removed}`)
+          .join(", ")
+          .slice(0, 160),
       }));
     return edits.length ? { mode: "edits", checkpoints: edits } : { mode: "none", checkpoints: [] };
   }
@@ -1377,7 +1390,11 @@ export class AgentSession {
     const shell = this.#env.shell;
     if (shell && !id.startsWith("run-")) {
       const root = (shell as { root?: string }).root ?? "/";
-      const out = await this.#shadowExec(shadowRestoreScript(root, id.toLowerCase()), undefined, true);
+      const out = await this.#shadowExec(
+        shadowRestoreScript(root, id.toLowerCase()),
+        undefined,
+        true,
+      );
       if (out.trim() === "restored") return `Workspace restored to checkpoint ${id}.`;
       throw new Error(`Shadow restore failed (${out.trim() || "no output"}).`);
     }
@@ -1389,9 +1406,7 @@ export class AgentSession {
   /** GUI/controller entry point: prepare the bundled OpenCode CLI for this workspace. */
   async openCodeSetup(installNode = false): Promise<string> {
     const model = this.model;
-    const endpoint = this.#settings().customEndpoints?.find(
-      (item) => item.id === model.providerId,
-    );
+    const endpoint = this.#settings().customEndpoints?.find((item) => item.id === model.providerId);
     let credential;
     try {
       credential = await this.#providers.credentialFor(model.providerId);
@@ -1401,8 +1416,7 @@ export class AgentSession {
     return prepareOpenCode({
       workspace: this.workspace,
       hasShell: Boolean(this.#env.shell),
-      shellExec: (command, signal, timeoutSec) =>
-        this.#openCodeShell(command, signal, timeoutSec),
+      shellExec: (command, signal, timeoutSec) => this.#openCodeShell(command, signal, timeoutSec),
       endpoint,
       modelId: model.modelId,
       apiKey: credential?.type === "api_key" ? credential.key : undefined,
@@ -1433,7 +1447,8 @@ export class AgentSession {
     } finally {
       if (state.pending === pending) {
         state.pending = undefined;
-        if (!ready && !state.daemon && openCodeBridges.get(root) === state) openCodeBridges.delete(root);
+        if (!ready && !state.daemon && openCodeBridges.get(root) === state)
+          openCodeBridges.delete(root);
       }
     }
   }
@@ -1456,9 +1471,10 @@ export class AgentSession {
       const fetch = `node -e ${shellQuote(fetchScript)} ${target} ${timeout}`;
       return openCodeShell(
         shell,
-        token ? fetch :
-          `if body=$(wget -q -T ${timeout} -O- ${target} 2>/dev/null) && [ -n "$body" ]; then ` +
-          `printf '%s\\n' "$body"; else ${fetch}; fi`,
+        token
+          ? fetch
+          : `if body=$(wget -q -T ${timeout} -O- ${target} 2>/dev/null) && [ -n "$body" ]; then ` +
+              `printf '%s\\n' "$body"; else ${fetch}; fi`,
         undefined,
         timeout * 2 + 5,
         token ? { OPENCODE_BRIDGE_TOKEN: token } : undefined,
@@ -1497,7 +1513,8 @@ export class AgentSession {
       if (old) await (await old).stop();
       else await this.#openCodeShell(`node ${OPENCODE_BRIDGE_REL} --stop`, undefined, 10);
       checkActive();
-      state.token ??= globalThis.crypto?.randomUUID?.() ??
+      state.token ??=
+        globalThis.crypto?.randomUUID?.() ??
         Array.from(globalThis.crypto.getRandomValues(new Uint8Array(24)), (byte) =>
           byte.toString(16).padStart(2, "0"),
         ).join("");
@@ -1552,8 +1569,7 @@ export class AgentSession {
       ...options,
       workspace: this.workspace,
       hasShell: Boolean(this.#env.shell),
-      shellExec: (command, signal, timeoutSec) =>
-        this.#openCodeShell(command, signal, timeoutSec),
+      shellExec: (command, signal, timeoutSec) => this.#openCodeShell(command, signal, timeoutSec),
     });
   }
 
@@ -1938,14 +1954,24 @@ async function openCodeShell(
 }
 
 async function bridgeLogDetail(shell: TerminalShell, fallback = ""): Promise<string> {
-  const log = await openCodeShell(shell, `tail -n 1 ${OPENCODE_BRIDGE_LOG_REL} 2>/dev/null`, undefined, 5);
+  const log = await openCodeShell(
+    shell,
+    `tail -n 1 ${OPENCODE_BRIDGE_LOG_REL} 2>/dev/null`,
+    undefined,
+    5,
+  );
   const detail = (log.trim() || fallback.trim()).split(/\r?\n/).pop()?.slice(0, 500);
   return detail ? ` (${detail})` : "";
 }
 
 // Publish the launch before Executor can emit exit or plugin unload can request stop.
 // The callback retains only the shell, never the chat that started the bridge.
-async function launchBridgeDaemon(shell: TerminalShell, root: string, state: BridgeState, token: string) {
+async function launchBridgeDaemon(
+  shell: TerminalShell,
+  root: string,
+  state: BridgeState,
+  token: string,
+) {
   state.exitCode = undefined;
   const onExit = (code: number) => {
     if (openCodeBridges.get(root) !== state || state.daemon !== daemon) return;
@@ -1958,10 +1984,10 @@ async function launchBridgeDaemon(shell: TerminalShell, root: string, state: Bri
       .catch(() => undefined);
   };
   const daemon = Promise.resolve().then(() =>
-    shell.startDaemon!(
-      `exec node ${OPENCODE_BRIDGE_REL} >> ${OPENCODE_BRIDGE_LOG_REL} 2>&1`,
-      { env: { OPENCODE_CLIENT: "desktop", OPENCODE_BRIDGE_TOKEN: token }, onExit },
-    ),
+    shell.startDaemon!(`exec node ${OPENCODE_BRIDGE_REL} >> ${OPENCODE_BRIDGE_LOG_REL} 2>&1`, {
+      env: { OPENCODE_CLIENT: "desktop", OPENCODE_BRIDGE_TOKEN: token },
+      onExit,
+    }),
   );
   state.daemon = daemon;
   try {

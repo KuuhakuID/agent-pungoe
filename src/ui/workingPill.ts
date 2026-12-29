@@ -74,10 +74,10 @@ export function installWorkingPill(host: PillHost): () => void {
     const label = document.createElement("span");
     label.className = "acode-agent-pill-text";
     label.textContent = approval
-      ? `AI Agent needs approval: ${approval.title}`
+      ? `Agent Pungoe needs approval: ${approval.title}`
       : state.questionnaire
-        ? "AI Agent has a question. Tap to answer"
-        : `AI Agent is working${currentTool(state) ? ` · ${currentTool(state)}` : "…"}`;
+        ? "Agent Pungoe has a question. Tap to answer"
+        : `Agent Pungoe is working${currentTool(state) ? ` · ${currentTool(state)}` : "…"}`;
     row.append(dot, label);
     pill.append(row);
     if (!approval) return;

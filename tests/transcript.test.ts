@@ -47,29 +47,50 @@ const bridgeTool = { id: "call-1", name: "shell" };
 const bridgeArgs = { command: 'echo "]]"', nested: { list: [[1]] } };
 const start = `\n[[ACODE_TOOL_START:${JSON.stringify({ ...bridgeTool, args: bridgeArgs })}]]\n`;
 
-test.each(["done", "error"])("projects streaming tool markers into a single %s work row", (status) => {
-  const output = 'first\n}]] "quoted" \\ ]]';
-  const error = status === "error" ? "failure ]]" : "";
-  const result = { ...bridgeTool, status, output, error, durationMs: 543 };
-  const end = `\n[[ACODE_TOOL_END:${JSON.stringify(result)}]]\n`;
-  const text = "Before" + start + end + "After";
-  expect(parseStructuredToolText(text)).toEqual([
-    { kind: "text", text: "Before" },
-    { kind: "tool", ...bridgeTool, args: bridgeArgs },
-    { kind: "result", ...bridgeTool, error: Boolean(error), text: error || output, durationMs: 543 },
-    { kind: "text", text: "After" },
-  ]);
-  const live = assistant([{ type: "text", text: start + end.slice(0, -3) }], 2, "opencode-acode");
-  const turn = buildTurns([user("run")], live, [], true)[0]!;
-  expect(turn.answer).toBeUndefined();
-  expect(turn.work).toMatchObject([{ ...bridgeTool, kind: "terminal", status: "running", args: bridgeArgs }]);
-  const finished = buildTurns([user("run"), assistant([{ type: "text", text }], 2, "opencode-acode")])[0]!;
-  expect(finished.answer).toBe("After");
-  expect(finished.work).toMatchObject([
-    { type: "note", output: "Before" },
-    { ...bridgeTool, type: "tool", kind: "terminal", status, output: error || output, durationMs: 543 },
-  ]);
-});
+test.each(["done", "error"])(
+  "projects streaming tool markers into a single %s work row",
+  (status) => {
+    const output = 'first\n}]] "quoted" \\ ]]';
+    const error = status === "error" ? "failure ]]" : "";
+    const result = { ...bridgeTool, status, output, error, durationMs: 543 };
+    const end = `\n[[ACODE_TOOL_END:${JSON.stringify(result)}]]\n`;
+    const text = "Before" + start + end + "After";
+    expect(parseStructuredToolText(text)).toEqual([
+      { kind: "text", text: "Before" },
+      { kind: "tool", ...bridgeTool, args: bridgeArgs },
+      {
+        kind: "result",
+        ...bridgeTool,
+        error: Boolean(error),
+        text: error || output,
+        durationMs: 543,
+      },
+      { kind: "text", text: "After" },
+    ]);
+    const live = assistant([{ type: "text", text: start + end.slice(0, -3) }], 2, "opencode-acode");
+    const turn = buildTurns([user("run")], live, [], true)[0]!;
+    expect(turn.answer).toBeUndefined();
+    expect(turn.work).toMatchObject([
+      { ...bridgeTool, kind: "terminal", status: "running", args: bridgeArgs },
+    ]);
+    const finished = buildTurns([
+      user("run"),
+      assistant([{ type: "text", text }], 2, "opencode-acode"),
+    ])[0]!;
+    expect(finished.answer).toBe("After");
+    expect(finished.work).toMatchObject([
+      { type: "note", output: "Before" },
+      {
+        ...bridgeTool,
+        type: "tool",
+        kind: "terminal",
+        status,
+        output: error || output,
+        durationMs: 543,
+      },
+    ]);
+  },
+);
 
 test("hides unfinished markers and preserves malformed closed markers as prose", () => {
   for (let n = "\n[[ACODE".length; n < start.length - 1; n++) {
@@ -77,7 +98,8 @@ test("hides unfinished markers and preserves malformed closed markers as prose",
     const live = assistant([{ type: "text", text }], 2, "opencode-acode");
     expect(buildTurns([user("run")], live, [], true)[0]?.answer).toBe("ready");
   }
-  const bad = 'Oops [[ACODE_TOOL_START:{invalid}]] and [[ACODE_TOOL_END:{"id":2}]] [[ACODE_TOOL_END:{bad]]';
+  const bad =
+    'Oops [[ACODE_TOOL_START:{invalid}]] and [[ACODE_TOOL_END:{"id":2}]] [[ACODE_TOOL_END:{bad]]';
   expect(parseStructuredToolText(bad)).toEqual([{ kind: "text", text: bad }]);
 });
 
@@ -91,16 +113,22 @@ test("leaves marker-shaped prose and partial markers visible for other providers
 
 test("presents shell, ADB and file aliases in the work log", () => {
   expect(presentTool("shell", { cmd: "ls\n-a" })).toEqual({
-    kind: "terminal", label: "Ran command", detail: "ls -a",
+    kind: "terminal",
+    label: "Ran command",
+    detail: "ls -a",
   });
   expect(presentTool("shell", { description: "Check version" }).detail).toBe("Check version");
   expect(presentTool("device_adb", { action: "shell", command: "pm list packages" })).toEqual({
-    kind: "terminal", label: "ADB device", detail: "shell pm list packages",
+    kind: "terminal",
+    label: "ADB device",
+    detail: "shell pm list packages",
   });
   const args = { filePath: "src/main.ts", pattern: "main" };
   for (const [name, aliases] of Object.entries({
-    read: ["read_file", "file_read"], write: ["write_file", "file_write"],
-    edit: ["edit_file", "file_edit"], grep: ["grep_search", "search"],
+    read: ["read_file", "file_read"],
+    write: ["write_file", "file_write"],
+    edit: ["edit_file", "file_edit"],
+    grep: ["grep_search", "search"],
   })) {
     for (const alias of aliases) expect(presentTool(alias, args)).toEqual(presentTool(name, args));
   }

@@ -72,13 +72,18 @@ export function SovereignBar({
   };
 
   const setMode = (mode: HarnessMode) => {
-    sovereignSettings().update({ harnessMode: mode, godMode: mode === "god" ? true : settings.godMode });
+    sovereignSettings().update({
+      harnessMode: mode,
+      godMode: mode === "god" ? true : settings.godMode,
+    });
     onToast(`Mode: ${MODES.find((m) => m.id === mode)?.label ?? mode}`);
   };
   const toggleGod = () => {
     const next = !settings.godMode;
     sovereignSettings().update({ godMode: next, harnessMode: next ? "god" : settings.harnessMode });
-    onToast(next ? "Sovereign God Mode ON — no approval prompts" : "God Mode OFF — approvals restored");
+    onToast(
+      next ? "Sovereign God Mode ON — no approval prompts" : "God Mode OFF — approvals restored",
+    );
   };
   const cycleProfile = () => {
     const index = PROFILES.findIndex((p) => p.id === settings.profileId);
@@ -89,7 +94,12 @@ export function SovereignBar({
 
   return (
     <div class="sovereign-bar" role="toolbar" aria-label="Sovereign controls">
-      <button type="button" class="sovereign-chip" onClick={onOpenSettings} aria-label="Sovereign settings">
+      <button
+        type="button"
+        class="sovereign-chip"
+        onClick={onOpenSettings}
+        aria-label="Sovereign settings"
+      >
         <Settings size={16} aria-hidden="true" />
       </button>
       <div class="sovereign-modes">
@@ -124,7 +134,9 @@ export function SovereignBar({
         title="Active profile (tap to switch)"
       >
         <Shield size={13} strokeWidth={2} aria-hidden="true" />
-        <span>{PROFILES.find((p) => p.id === settings.profileId)?.label ?? settings.profileId}</span>
+        <span>
+          {PROFILES.find((p) => p.id === settings.profileId)?.label ?? settings.profileId}
+        </span>
       </button>
       <button
         type="button"

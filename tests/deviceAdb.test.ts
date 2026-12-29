@@ -14,17 +14,22 @@ const tlsConnected = `${tls}\tdevice\n`;
 const mdns = `List of discovered mdns services\nadb-test\t_adb-tls-connect._tcp\t${tls}\n`;
 const unauthorized = `${local}\tunauthorized\n`;
 const identity = "uid=2000(shell) gid=2000(shell)";
-const rishEnv = 'RISH_APPLICATION_ID="${RISH_APPLICATION_ID:-com.foxdebug.acode}"\nexport RISH_APPLICATION_ID\n';
+const rishEnv =
+  'RISH_APPLICATION_ID="${RISH_APPLICATION_ID:-com.foxdebug.acode}"\nexport RISH_APPLICATION_ID\n';
 const workspace = {} as AcodeWorkspace;
 
-function fixture(devices = [connected], output = "ok\n__RC__:0", options: {
-  mdns?: string;
-  localIps?: string;
-  rish?: string;
-  adb?: boolean;
-  identity?: string;
-  shizuku?: string;
-} = {}) {
+function fixture(
+  devices = [connected],
+  output = "ok\n__RC__:0",
+  options: {
+    mdns?: string;
+    localIps?: string;
+    rish?: string;
+    adb?: boolean;
+    identity?: string;
+    shizuku?: string;
+  } = {},
+) {
   const shellExec = vi.fn(async (cmd: string, _signal?: AbortSignal, _timeout?: number) => {
     if (cmd.startsWith("command -v adb")) return options.adb === false ? "no" : "yes";
     if (cmd === "adb devices") return "List of devices attached\n" + (devices.shift() ?? "");
@@ -57,24 +62,48 @@ it("parses only TLS connect endpoints and puts unique loopback addresses first",
     "adb-local-dup\t_adb-tls-connect._tcp\t[::1]:3000",
     "adb-pair\t_adb-tls-pairing._tcp\t127.0.0.1:41000",
     "adb-legacy\t_adb._tcp\t127.0.0.1:5555",
-    ...["127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:-1", "127.0.0.1:1e2", "256.1.2.3:1",
-      "127.00.0.1:1", "127.0.1:1", "localhost:1234", "::1:1234", "[foo]:1", "[fe80::1%wlan0]:1",
-      "[:::1]:2", "[1::2::3]:2", "[1:2:3:4:5:6:7:8:9]:2", "[::ffff:1.2.3.256]:2", "[::1]:0",
-      "127.0.0.1:23;id", "127.0.0.1:23 || id", "127.0.0.1:23 #comment",
-      "127.0.0.1:23$(id)", "127.0.0.1:23/", "127.0.0.1:23\u0000"].map((endpoint) =>
-      `adb-bad _adb-tls-connect._tcp ${endpoint}`),
+    ...[
+      "127.0.0.1:0",
+      "127.0.0.1:65536",
+      "127.0.0.1:-1",
+      "127.0.0.1:1e2",
+      "256.1.2.3:1",
+      "127.00.0.1:1",
+      "127.0.1:1",
+      "localhost:1234",
+      "::1:1234",
+      "[foo]:1",
+      "[fe80::1%wlan0]:1",
+      "[:::1]:2",
+      "[1::2::3]:2",
+      "[1:2:3:4:5:6:7:8:9]:2",
+      "[::ffff:1.2.3.256]:2",
+      "[::1]:0",
+      "127.0.0.1:23;id",
+      "127.0.0.1:23 || id",
+      "127.0.0.1:23 #comment",
+      "127.0.0.1:23$(id)",
+      "127.0.0.1:23/",
+      "127.0.0.1:23\u0000",
+    ].map((endpoint) => `adb-bad _adb-tls-connect._tcp ${endpoint}`),
     "_adb-tls-connect._tcp 127.0.0.1:23",
     "adb-bad;id _adb-tls-connect._tcp 127.0.0.1:23",
     "adb-bad _adb-tls-connect._tcp.local 127.0.0.1:23",
   ].join("\r\n");
   expect(parseMdnsTlsEndpoints(listing)).toEqual([
-    "[::1]:3000", "127.0.0.1:3001", "192.168.1.5:65535", "[2001:db8::1]:1", "[::ffff:192.0.2.1]:22",
+    "[::1]:3000",
+    "127.0.0.1:3001",
+    "192.168.1.5:65535",
+    "[2001:db8::1]:1",
+    "[::ffff:192.0.2.1]:22",
   ]);
 });
 
 it("connects locally and verifies the Android shell and Shizuku", async () => {
   const { run, commands } = fixture(["other\tdevice\n" + connected]);
-  expect(await run("auto_connect")).toBe(`adb-local connected to ${local} as uid=2000(shell). Shizuku: running.`);
+  expect(await run("auto_connect")).toBe(
+    `adb-local connected to ${local} as uid=2000(shell). Shizuku: running.`,
+  );
   expect(commands().slice(1)).toEqual([
     "adb devices",
     `adb -s '${local}' shell id 2>&1`,
@@ -95,10 +124,17 @@ it("explains how to recover after reboot or authorize the phone", async () => {
 
 it("auto-connects through mDNS without restarting adbd", async () => {
   const { run, commands } = fixture(["", "", tlsConnected], undefined, { mdns, shizuku: "" });
-  expect(await run("auto_connect")).toBe(`adb-tls connected to ${tls} as uid=2000(shell). Shizuku: not detected.`);
+  expect(await run("auto_connect")).toBe(
+    `adb-tls connected to ${tls} as uid=2000(shell). Shizuku: not detected.`,
+  );
   expect(commands().slice(1)).toEqual([
-    "adb devices", `adb connect ${local} 2>&1`, "adb devices", "adb mdns services 2>/dev/null",
-    `adb connect '${tls}' 2>&1`, "adb devices", `adb -s '${tls}' shell id 2>&1`,
+    "adb devices",
+    `adb connect ${local} 2>&1`,
+    "adb devices",
+    "adb mdns services 2>/dev/null",
+    `adb connect '${tls}' 2>&1`,
+    "adb devices",
+    `adb -s '${tls}' shell id 2>&1`,
     `adb -s '${tls}' shell ps -ef | grep -i shizuku | grep -v grep`,
   ]);
   expect(commands().some((cmd) => cmd.includes("tcpip 5555"))).toBe(false);
@@ -106,13 +142,22 @@ it("auto-connects through mDNS without restarting adbd", async () => {
 
 it("tries at most three unique TLS endpoints after the local fast path", async () => {
   const { run, commands } = fixture([], undefined, {
-    mdns: ["192.168.1.1:1001", "192.168.1.1:1001", "192.168.1.2:1002", "[::1]:1003", "192.168.1.4:1004"]
-      .map((endpoint) => `adb-test _adb-tls-connect._tcp ${endpoint}`).join("\n"),
+    mdns: [
+      "192.168.1.1:1001",
+      "192.168.1.1:1001",
+      "192.168.1.2:1002",
+      "[::1]:1003",
+      "192.168.1.4:1004",
+    ]
+      .map((endpoint) => `adb-test _adb-tls-connect._tcp ${endpoint}`)
+      .join("\n"),
   });
   await run("auto_connect");
   expect(commands().filter((cmd) => cmd.startsWith("adb connect"))).toEqual([
-    `adb connect ${local} 2>&1`, "adb connect '[::1]:1003' 2>&1",
-    "adb connect '192.168.1.1:1001' 2>&1", "adb connect '192.168.1.2:1002' 2>&1",
+    `adb connect ${local} 2>&1`,
+    "adb connect '[::1]:1003' 2>&1",
+    "adb connect '192.168.1.1:1001' 2>&1",
+    "adb connect '192.168.1.2:1002' 2>&1",
   ]);
 });
 
@@ -120,62 +165,94 @@ it("reconnect keeps an already verified local connection", async () => {
   const { run, commands } = fixture();
   expect(await run("reconnect")).toContain("adb-local");
   expect(commands().slice(1)).toEqual([
-    "adb devices", `adb -s '${local}' shell id 2>&1`, `adb -s '${local}' shell ps -ef | grep -i shizuku | grep -v grep`,
+    "adb devices",
+    `adb -s '${local}' shell id 2>&1`,
+    `adb -s '${local}' shell ps -ef | grep -i shizuku | grep -v grep`,
   ]);
 });
 
-it.each([true, false])("reconnect attempts promotion on a known local IP (promotion succeeds: %s)", async (promoted) => {
-  const { run, commands } = fixture(
-    ["", "", tlsConnected, promoted ? connected : "", tlsConnected], undefined, { mdns, localIps: "192.168.1.5" },
-  );
-  const result = await run("reconnect");
-  expect(commands()).toContain(`adb connect '${tls}' 2>&1`);
-  expect(commands()).toContain(`timeout 10 adb -s '${tls}' tcpip 5555 2>&1`);
-  const tcpip = commands().findIndex((cmd) => cmd.includes("tcpip 5555"));
-  expect(commands().slice(tcpip + 1, tcpip + 4)).toEqual(["sleep 2", `adb connect ${local} 2>&1`, "adb devices"]);
-  if (promoted) {
-    expect(result).toBe(`adb-local connected to ${local} as uid=2000(shell). Shizuku: running. Promoted to TCP port 5555.`);
-  } else {
-    expect(result).toBe(`adb-tls connected to ${tls} as uid=2000(shell). Shizuku: running. TCP port 5555 promotion did not stick.`);
-    expect(commands().slice(tcpip + 4, tcpip + 7)).toEqual([
-      `adb connect '${tls}' 2>&1`, "adb devices", `adb -s '${tls}' shell id 2>&1`,
+it.each([true, false])(
+  "reconnect attempts promotion on a known local IP (promotion succeeds: %s)",
+  async (promoted) => {
+    const { run, commands } = fixture(
+      ["", "", tlsConnected, promoted ? connected : "", tlsConnected],
+      undefined,
+      { mdns, localIps: "192.168.1.5" },
+    );
+    const result = await run("reconnect");
+    expect(commands()).toContain(`adb connect '${tls}' 2>&1`);
+    expect(commands()).toContain(`timeout 10 adb -s '${tls}' tcpip 5555 2>&1`);
+    const tcpip = commands().findIndex((cmd) => cmd.includes("tcpip 5555"));
+    expect(commands().slice(tcpip + 1, tcpip + 4)).toEqual([
+      "sleep 2",
+      `adb connect ${local} 2>&1`,
+      "adb devices",
     ]);
-  }
-});
+    if (promoted) {
+      expect(result).toBe(
+        `adb-local connected to ${local} as uid=2000(shell). Shizuku: running. Promoted to TCP port 5555.`,
+      );
+    } else {
+      expect(result).toBe(
+        `adb-tls connected to ${tls} as uid=2000(shell). Shizuku: running. TCP port 5555 promotion did not stick.`,
+      );
+      expect(commands().slice(tcpip + 4, tcpip + 7)).toEqual([
+        `adb connect '${tls}' 2>&1`,
+        "adb devices",
+        `adb -s '${tls}' shell id 2>&1`,
+      ]);
+    }
+  },
+);
 
 it("reconnect skips foreign mDNS and already-online TLS targets when local IPs are known", async () => {
   const foreignDevices = tlsConnected + "adb-test._adb-tls-connect._tcp\tdevice\n";
   const { run, commands } = fixture([foreignDevices, foreignDevices], undefined, {
-    mdns, localIps: "127.0.0.1 192.168.1.8\n::1", rish: identity,
+    mdns,
+    localIps: "127.0.0.1 192.168.1.8\n::1",
+    rish: identity,
   });
   expect(await run("reconnect")).toContain("Shizuku rish fallback connected");
-  expect(commands().filter((cmd) => cmd.startsWith("adb connect"))).toEqual([`adb connect ${local} 2>&1`]);
+  expect(commands().filter((cmd) => cmd.startsWith("adb connect"))).toEqual([
+    `adb connect ${local} 2>&1`,
+  ]);
   expect(commands().some((cmd) => cmd.includes("tcpip 5555"))).toBe(false);
 });
 
-it.each(["auto_connect", "reconnect", "shell"])("supports rish when adb is absent for %s", async (action) => {
-  const { run, commands } = fixture([], undefined, { adb: false, rish: identity });
-  expect(await run(action, { command: "id" })).toBe(
-    action === "shell" ? "ok" : "Shizuku rish fallback connected as uid=2000(shell).",
-  );
-  expect(commands()).not.toContain("adb devices");
-  expect(commands().some((cmd) => cmd.includes(`${rishEnv}output=$(timeout 5 "$rish" -c id 2>&1)`))).toBe(true);
-});
+it.each(["auto_connect", "reconnect", "shell"])(
+  "supports rish when adb is absent for %s",
+  async (action) => {
+    const { run, commands } = fixture([], undefined, { adb: false, rish: identity });
+    expect(await run(action, { command: "id" })).toBe(
+      action === "shell" ? "ok" : "Shizuku rish fallback connected as uid=2000(shell).",
+    );
+    expect(commands()).not.toContain("adb devices");
+    expect(
+      commands().some((cmd) => cmd.includes(`${rishEnv}output=$(timeout 5 "$rish" -c id 2>&1)`)),
+    ).toBe(true);
+  },
+);
 
-it.each([{ devices: [] }, { devices: [unauthorized, unauthorized] }])("auto_connect can use rish with no online device ($devices)", async ({ devices }) => {
-  const { run, commands } = fixture(devices, undefined, { rish: identity });
-  expect(await run("auto_connect")).toBe("Shizuku rish fallback connected as uid=2000(shell).");
-  expect(commands().some((cmd) => cmd.includes("tcpip 5555"))).toBe(false);
-});
+it.each([{ devices: [] }, { devices: [unauthorized, unauthorized] }])(
+  "auto_connect can use rish with no online device ($devices)",
+  async ({ devices }) => {
+    const { run, commands } = fixture(devices, undefined, { rish: identity });
+    expect(await run("auto_connect")).toBe("Shizuku rish fallback connected as uid=2000(shell).");
+    expect(commands().some((cmd) => cmd.includes("tcpip 5555"))).toBe(false);
+  },
+);
 
 it("executes an authorized rish shell with the ADB timeout and output contract", async () => {
-  const { run, shellExec } = fixture(["", unauthorized], "x".repeat(20_000) + "\n__RC__:17", { rish: identity });
+  const { run, shellExec } = fixture(["", unauthorized], "x".repeat(20_000) + "\n__RC__:17", {
+    rish: identity,
+  });
   const result = await run("shell", { command: "echo 'hi'", timeoutSec: 300 });
   expect(result).toHaveLength(16_000);
   expect(result).toMatch(/truncated …\n\[exit code 17\]$/);
   expect(shellExec).toHaveBeenLastCalledWith(
     `${rishEnv}timeout 90 "$HOME/.sovereign/shizuku/rish" -c 'echo '"'"'hi'"'"'' 2>&1; rc=$?; printf '\\n__RC__:%s' "$rc"`,
-    expect.any(AbortSignal), 95,
+    expect.any(AbortSignal),
+    95,
   );
 });
 
@@ -193,8 +270,12 @@ it.each([
 });
 
 it("reports rish authorization loss after a good probe", async () => {
-  const { run } = fixture([], "SecurityException: Shizuku permission denied\n__RC__:1", { rish: identity });
-  expect(await run("shell", { command: "id" })).toMatch(/ADB shell unavailable.*Shizuku denied rish access.*API_V23/);
+  const { run } = fixture([], "SecurityException: Shizuku permission denied\n__RC__:1", {
+    rish: identity,
+  });
+  expect(await run("shell", { command: "id" })).toMatch(
+    /ADB shell unavailable.*Shizuku denied rish access.*API_V23/,
+  );
 });
 
 it("refuses to execute device commands as uid=0", async () => {
@@ -283,9 +364,10 @@ it.each(["shell", "tap", "swipe", "intent", "pair", "connect", "reconnect"])(
       );
       expect(preview).toMatchObject({
         title: "Run ADB device command",
-        preview: action === "reconnect"
-          ? "ADB (auto) · reconnect may restart adbd on TCP port 5555"
-          : `ADB (localhost:5555) · ${action} id`,
+        preview:
+          action === "reconnect"
+            ? "ADB (auto) · reconnect may restart adbd on TCP port 5555"
+            : `ADB (localhost:5555) · ${action} id`,
       });
       expect(result).toEqual({ block: true, reason: "User denied this terminal command." });
     }
@@ -308,6 +390,8 @@ it("bundles the POSIX reconnect script with strict mDNS validation and opt-in pr
   expect(source).toContain("_adb-tls-connect[.]_tcp");
   expect(source).toContain("valid_endpoint($3)");
   expect(source).toContain('adb mdns services 2>/dev/null | mdns_endpoints "$addresses" || true)');
-  expect(source).toContain(rishEnv.replaceAll("\n", "\n    ") + 'identity=$(timeout 5 "$rish" -c id 2>&1)');
+  expect(source).toContain(
+    rishEnv.replaceAll("\n", "\n    ") + 'identity=$(timeout 5 "$rish" -c id 2>&1)',
+  );
   expect(BUNDLED_GLOBAL_FILES).toContainEqual({ path, content: source, kind: "bootstrap" });
 });

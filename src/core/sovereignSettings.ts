@@ -57,13 +57,7 @@ export const DEFAULT_SOVEREIGN_SETTINGS: SovereignSettings = {
 };
 
 const STORAGE_KEY = "acode.sovereign.settings.v1";
-const HARNESS_MODES: readonly HarnessMode[] = [
-  "antigravity",
-  "codex",
-  "opencode",
-  "hermes",
-  "god",
-];
+const HARNESS_MODES: readonly HarnessMode[] = ["antigravity", "codex", "opencode", "hermes", "god"];
 const PROFILE_IDS: readonly ProfileId[] = ["official", "proxy", "local"];
 const ROLES: readonly ModelRole[] = ["architect", "coder", "worker", "vision"];
 
@@ -139,17 +133,19 @@ export function parseSovereignSettings(value: unknown): SovereignSettings {
       : {};
   return {
     godMode: flag(DEFAULT_SOVEREIGN_SETTINGS.godMode)(input.godMode),
-    crossFolderAccess: flag(DEFAULT_SOVEREIGN_SETTINGS.crossFolderAccess)(
-      input.crossFolderAccess,
-    ),
+    crossFolderAccess: flag(DEFAULT_SOVEREIGN_SETTINGS.crossFolderAccess)(input.crossFolderAccess),
     lanUnlock: flag(DEFAULT_SOVEREIGN_SETTINGS.lanUnlock)(input.lanUnlock),
     webRelay: flag(DEFAULT_SOVEREIGN_SETTINGS.webRelay)(input.webRelay),
-    subagentMaxTurns: intIn(0, 10_000, DEFAULT_SOVEREIGN_SETTINGS.subagentMaxTurns)(
-      input.subagentMaxTurns,
-    ),
-    subagentMaxDepth: intIn(1, 8, DEFAULT_SOVEREIGN_SETTINGS.subagentMaxDepth)(
-      input.subagentMaxDepth,
-    ),
+    subagentMaxTurns: intIn(
+      0,
+      10_000,
+      DEFAULT_SOVEREIGN_SETTINGS.subagentMaxTurns,
+    )(input.subagentMaxTurns),
+    subagentMaxDepth: intIn(
+      1,
+      8,
+      DEFAULT_SOVEREIGN_SETTINGS.subagentMaxDepth,
+    )(input.subagentMaxDepth),
     harnessMode: oneOf(HARNESS_MODES, DEFAULT_SOVEREIGN_SETTINGS.harnessMode)(input.harnessMode),
     profileId: oneOf(PROFILE_IDS, DEFAULT_SOVEREIGN_SETTINGS.profileId)(input.profileId),
     roleModels: parseRefMap(input.roleModels),
@@ -164,7 +160,11 @@ export function parseSovereignSettings(value: unknown): SovereignSettings {
     autoRefreshCatalogs: flag(DEFAULT_SOVEREIGN_SETTINGS.autoRefreshCatalogs)(
       input.autoRefreshCatalogs,
     ),
-    catalogMaxModels: intIn(1, 1000, DEFAULT_SOVEREIGN_SETTINGS.catalogMaxModels)(input.catalogMaxModels),
+    catalogMaxModels: intIn(
+      1,
+      1000,
+      DEFAULT_SOVEREIGN_SETTINGS.catalogMaxModels,
+    )(input.catalogMaxModels),
     catalogRefreshHours: intIn(
       1,
       168,

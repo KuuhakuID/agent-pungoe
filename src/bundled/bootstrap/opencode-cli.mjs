@@ -197,8 +197,7 @@ function firstProvider(config) {
  */
 export function normalizeConfig(raw, { model } = {}) {
   if (!raw || typeof raw !== "object") throw new Error("OpenCode config must be a JSON object.");
-  const providers =
-    raw.provider && typeof raw.provider === "object" ? raw.provider : undefined;
+  const providers = raw.provider && typeof raw.provider === "object" ? raw.provider : undefined;
   let providerId = undefined;
   let entry = undefined;
   const requested = model ?? raw.model;
@@ -229,7 +228,11 @@ export function normalizeConfig(raw, { model } = {}) {
   ).trim();
   const apiKey = String(options.apiKey ?? raw.apiKey ?? "").trim();
   let configuredModel = requested ?? options.model ?? "";
-  if (providerId && typeof configuredModel === "string" && configuredModel.startsWith(`${providerId}/`)) {
+  if (
+    providerId &&
+    typeof configuredModel === "string" &&
+    configuredModel.startsWith(`${providerId}/`)
+  ) {
     configuredModel = configuredModel.slice(providerId.length + 1);
   }
   const models = Array.isArray(options.models)
@@ -255,7 +258,13 @@ export function normalizeConfig(raw, { model } = {}) {
   };
 }
 
-export async function loadConfig({ cwd = process.cwd(), home = os.homedir(), configPath, flags = {}, env = process.env } = {}) {
+export async function loadConfig({
+  cwd = process.cwd(),
+  home = os.homedir(),
+  configPath,
+  flags = {},
+  env = process.env,
+} = {}) {
   const explicit = configPath ?? flags.config ?? env.OPENCODE_CONFIG;
   const candidates = explicit ? [expandHome(String(explicit), home)] : configCandidates(cwd, home);
   let raw = {};
@@ -270,9 +279,12 @@ export async function loadConfig({ cwd = process.cwd(), home = os.homedir(), con
       if (error?.code !== "ENOENT") errors.push(`${candidate}: ${error.message}`);
     }
   }
-  if (!source && errors.length) throw new Error(`Cannot read OpenCode config:\n${errors.join("\n")}`);
+  if (!source && errors.length)
+    throw new Error(`Cannot read OpenCode config:\n${errors.join("\n")}`);
   const config = normalizeConfig(raw, { model: flags.model ?? env.OPENCODE_MODEL });
-  config.baseUrl = String(flags["base-url"] ?? env.OPENCODE_BASE_URL ?? config.baseUrl ?? "").trim();
+  config.baseUrl = String(
+    flags["base-url"] ?? env.OPENCODE_BASE_URL ?? config.baseUrl ?? "",
+  ).trim();
   config.apiKey = String(flags["api-key"] ?? env.OPENCODE_API_KEY ?? config.apiKey ?? "").trim();
   config.model = String(flags.model ?? env.OPENCODE_MODEL ?? config.model ?? "").trim();
   config.systemPrompt = flags["system-prompt"] ?? env.OPENCODE_SYSTEM_PROMPT ?? config.systemPrompt;
@@ -285,9 +297,12 @@ export async function loadConfig({ cwd = process.cwd(), home = os.homedir(), con
     );
   }
   if (!/^https?:\/\//i.test(config.baseUrl)) {
-    throw new Error(`Provider base URL must start with http:// or https:// (got "${config.baseUrl}").`);
+    throw new Error(
+      `Provider base URL must start with http:// or https:// (got "${config.baseUrl}").`,
+    );
   }
-  if (!config.model) throw new Error("No model configured. Pass --model or set it in the config file.");
+  if (!config.model)
+    throw new Error("No model configured. Pass --model or set it in the config file.");
   return config;
 }
 
@@ -344,16 +359,30 @@ async function walk(dir, out, depth, maxDepth, skip) {
   }
 }
 
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage", ".gradle", "__pycache__"]);
+const SKIP_DIRS = new Set([
+  "node_modules",
+  ".git",
+  "dist",
+  "build",
+  "coverage",
+  ".gradle",
+  "__pycache__",
+]);
 
-export function createToolset({ cwd, allowBash = false, readOnly = false, bashTimeoutMs = 120_000 } = {}) {
+export function createToolset({
+  cwd,
+  allowBash = false,
+  readOnly = false,
+  bashTimeoutMs = 120_000,
+} = {}) {
   // `.native` matches fs.promises.realpath on Windows (expands 8.3 short names).
   const root = realpathSync.native(path.resolve(cwd ?? process.cwd()));
   const tools = {
     async read({ path: input, start, end }) {
       const file = await safePath(root, input);
       const stat = await fs.stat(file);
-      if (stat.size > MAX_FILE_BYTES) throw new Error(`File is too large (${stat.size} bytes > ${MAX_FILE_BYTES}).`);
+      if (stat.size > MAX_FILE_BYTES)
+        throw new Error(`File is too large (${stat.size} bytes > ${MAX_FILE_BYTES}).`);
       const text = await fs.readFile(file, "utf8");
       const lines = text.split(/\r?\n/);
       const from = Math.max(1, Number(start) || 1);
@@ -379,19 +408,25 @@ export function createToolset({ cwd, allowBash = false, readOnly = false, bashTi
       if (text.indexOf(needle, first + needle.length) >= 0) {
         throw new Error("oldString is not unique; include more surrounding context.");
       }
-      await fs.writeFile(file, text.slice(0, first) + String(newString ?? "") + text.slice(first + needle.length), "utf8");
+      await fs.writeFile(
+        file,
+        text.slice(0, first) + String(newString ?? "") + text.slice(first + needle.length),
+        "utf8",
+      );
       return `Edited ${path.relative(root, file).split(path.sep).join("/")}`;
     },
     async list({ path: input, depth }) {
       const dir = await safePath(root, input ?? ".");
       const entries = [];
       await walk(dir, entries, 1, Math.min(Math.max(Number(depth) || 2, 1), 5), SKIP_DIRS);
-      return entries
-        .map(
-          ({ path: full, entry }) =>
-            `${path.relative(root, full).split(path.sep).join("/")}${entry.isDirectory() ? "/" : ""}`,
-        )
-        .join("\n") || "(empty directory)";
+      return (
+        entries
+          .map(
+            ({ path: full, entry }) =>
+              `${path.relative(root, full).split(path.sep).join("/")}${entry.isDirectory() ? "/" : ""}`,
+          )
+          .join("\n") || "(empty directory)"
+      );
     },
     async grep({ pattern, path: input, ignoreCase, maxResults }) {
       let regex;
@@ -437,11 +472,15 @@ export function createToolset({ cwd, allowBash = false, readOnly = false, bashTi
       if (!allowBash) throw new Error("bash is disabled. Re-run with --allow-bash or --yolo.");
       const timeout = Math.min(Math.max(Number(timeoutMs) || bashTimeoutMs, 1_000), 600_000);
       return await new Promise((resolve) => {
-        exec(String(command), { cwd: root, timeout, maxBuffer: 2 * 1024 * 1024 }, (error, stdout, stderr) => {
-          const code = error?.code ?? 0;
-          const body = [stdout, stderr].filter(Boolean).join("\n").trim();
-          resolve(`exit=${code}\n${body || "(no output)"}`.slice(0, MAX_TOOL_RESULT));
-        });
+        exec(
+          String(command),
+          { cwd: root, timeout, maxBuffer: 2 * 1024 * 1024 },
+          (error, stdout, stderr) => {
+            const code = error?.code ?? 0;
+            const body = [stdout, stderr].filter(Boolean).join("\n").trim();
+            resolve(`exit=${code}\n${body || "(no output)"}`.slice(0, MAX_TOOL_RESULT));
+          },
+        );
       });
     },
   };
@@ -505,7 +544,12 @@ async function postChat(config, body, { fetchImpl = fetch, signal } = {}) {
     ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
     ...effectiveHeaders(config),
   };
-  const response = await fetchImpl(url, { method: "POST", headers, body: JSON.stringify(body), signal });
+  const response = await fetchImpl(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+    signal,
+  });
   const text = await response.text();
   let json;
   try {
@@ -548,7 +592,8 @@ export async function runAgent({
   const root = path.resolve(cwd);
   const tools = createToolset({ cwd: root, allowBash, readOnly });
   const definitions = toolDefinitions({ allowBash, readOnly });
-  const system = systemPrompt ?? (await buildSystemPrompt({ cwd: root, extra: config.systemPrompt }));
+  const system =
+    systemPrompt ?? (await buildSystemPrompt({ cwd: root, extra: config.systemPrompt }));
   const messages = [
     { role: "system", content: system },
     ...history,
@@ -612,7 +657,12 @@ export async function runAgent({
             result = `Error: ${error.message}`;
           }
         }
-        const record = { tool: name, args, result: String(result).slice(0, 4_000), ms: Date.now() - started };
+        const record = {
+          tool: name,
+          args,
+          result: String(result).slice(0, 4_000),
+          ms: Date.now() - started,
+        };
         steps.push(record);
         onEvent?.({ type: "tool", ...record });
         messages.push({
@@ -624,7 +674,13 @@ export async function runAgent({
       onEvent?.({ type: "step", step: step + 1, usage });
     }
     const sessionFile = saveSession ? await saveSessionFile(root, messages, steps) : undefined;
-    return { text: "(step limit reached without a final answer)", steps, usage, messages, sessionFile };
+    return {
+      text: "(step limit reached without a final answer)",
+      steps,
+      usage,
+      messages,
+      sessionFile,
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -636,7 +692,11 @@ async function saveSessionFile(cwd, messages, steps) {
     await fs.mkdir(dir, { recursive: true });
     const name = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}.json`;
     const file = path.join(dir, name);
-    await fs.writeFile(file, JSON.stringify({ version: VERSION, at: new Date().toISOString(), messages, steps }, null, 2), "utf8");
+    await fs.writeFile(
+      file,
+      JSON.stringify({ version: VERSION, at: new Date().toISOString(), messages, steps }, null, 2),
+      "utf8",
+    );
     return file;
   } catch {
     return undefined;
@@ -745,22 +805,45 @@ async function runCommand(flags, config, cwd) {
     readOnly: Boolean(flags["read-only"]),
     timeoutMs: Number(flags.timeout) || 300_000,
     saveSession: !flags["no-session"],
-    onEvent: flags.verbose && !flags.json ? (event) => console.error(`[${event.type}] ${event.tool ?? ""}`) : undefined,
+    onEvent:
+      flags.verbose && !flags.json
+        ? (event) => console.error(`[${event.type}] ${event.tool ?? ""}`)
+        : undefined,
   });
   if (flags.json) {
-    console.log(JSON.stringify({ ok: true, text: result.text, steps: result.steps, usage: result.usage, session: result.sessionFile }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          ok: true,
+          text: result.text,
+          steps: result.steps,
+          usage: result.usage,
+          session: result.sessionFile,
+        },
+        null,
+        2,
+      ),
+    );
   } else {
-    if (result.steps.length && flags.verbose) console.error(`(${result.steps.length} tool call${result.steps.length === 1 ? "" : "s"})`);
+    if (result.steps.length && flags.verbose)
+      console.error(`(${result.steps.length} tool call${result.steps.length === 1 ? "" : "s"})`);
     console.log(result.text);
   }
   return 0;
 }
 
 async function chatCommand(flags, config, cwd) {
-  if (!process.stdin.isTTY) throw new Error("chat needs an interactive terminal; use `opencode run` instead.");
-  const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: "opencode> " });
+  if (!process.stdin.isTTY)
+    throw new Error("chat needs an interactive terminal; use `opencode run` instead.");
+  const rl = createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    prompt: "opencode> ",
+  });
   let history = [];
-  console.log(`opencode ${VERSION} — ${config.model} @ ${trimSlash(config.baseUrl)} (type /help, /exit)`);
+  console.log(
+    `opencode ${VERSION} — ${config.model} @ ${trimSlash(config.baseUrl)} (type /help, /exit)`,
+  );
   rl.prompt();
   for await (const rawLine of rl) {
     const line = rawLine.trim();
@@ -836,7 +919,16 @@ async function serveCommand(flags, config, cwd) {
       if (req.method === "GET" && req.url?.startsWith("/v1/models")) {
         const ids = await listModels(config, fetch);
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ object: "list", data: ids.map((id) => ({ id, object: "model", owned_by: config.providerId ?? "opencode" })) }));
+        res.end(
+          JSON.stringify({
+            object: "list",
+            data: ids.map((id) => ({
+              id,
+              object: "model",
+              owned_by: config.providerId ?? "opencode",
+            })),
+          }),
+        );
         return;
       }
       if (req.method === "POST" && req.url?.startsWith("/v1/chat/completions")) {

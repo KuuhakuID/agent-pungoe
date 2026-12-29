@@ -27,7 +27,9 @@ export async function fetchReadable(
     // Sovereign Alpine relay: when WebView/direct fetch fails (CORS/cleartext on LAN hosts),
     // retry through the Terminal shell's curl. Only when a shell exec is supplied (Terminal-backed
     // workspaces); SAF folders skip it gracefully.
-    const relay = await fetchViaAlpineRelay(urlText, signal, options.relayExec).catch(() => undefined);
+    const relay = await fetchViaAlpineRelay(urlText, signal, options.relayExec).catch(
+      () => undefined,
+    );
     if (relay?.content) return relay;
     const viaWeb = await fetchViaWebView(urlText, signal).catch(() => undefined);
     if (viaWeb?.content) return viaWeb;

@@ -1,4 +1,4 @@
-Proyek ini dikerjakan dengan Agent Pungoe (fork acode.ai.agent → id.kuuhakuid.pungoe).
-Fakta lingkungan & keputusan jangka panjang ditulis Hermes di sini (budget 2200 karakter, separator §). Perubahan di tengah sesi berlaku mulai sesi berikutnya — prefix prompt dibekukan per sesi agar KV-cache tidak pecah.
+This project uses Agent Pungoe by KuuhakuID (`id.kuuhakuid.pungoe`), forked from Acode AI Agent (`acode.ai.agent`, MIT).
+Hermes records environment facts and long-term decisions here (2,200 characters, § separator). Changes take effect in the next session. Each session freezes the prompt prefix to preserve the KV cache.
 §
-Entry pertama: runtime target adalah Android WebView (Acode) — semua kode harus browser-safe, tanpa dependensi Node di bundle.
+The target runtime is Android WebView (Acode). All code must work in the browser and the bundle must have zero Node dependencies.

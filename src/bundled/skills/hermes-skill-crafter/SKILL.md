@@ -10,7 +10,7 @@ Use at the end of any complex repeatable workflow (3+ steps, tricky setup, API/r
 ## Capture a skill
 
 1. `skill_curate` first — check whether this workflow already exists as a skill.
-2. Write it with `skill_create` (or refine with `skill_update`): kebab-case name, one-line *when-to-use* description, then the body — exact commands, order of operations, failure modes you hit, and how verification looked.
+2. Write it with `skill_create` (or refine with `skill_update`): kebab-case name, one-line _when-to-use_ description, then the body — exact commands, order of operations, failure modes you hit, and how verification looked.
 3. Keep the body operational, not narrative: a future agent must be able to replay it cold.
 
 ## Record memory

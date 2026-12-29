@@ -5,7 +5,11 @@ export class PathSandbox {
   #join: JoinUrl;
   #rootSaf: SafDocument | undefined;
 
-  constructor(rootUri: string, join: JoinUrl, readonly allowCrossFolder?: () => boolean) {
+  constructor(
+    rootUri: string,
+    join: JoinUrl,
+    readonly allowCrossFolder?: () => boolean,
+  ) {
     if (!rootUri) throw new Error("A workspace root is required.");
     this.rootUri = rootUri;
     this.#join = join;
@@ -57,7 +61,9 @@ export class PathSandbox {
     if (!this.allowCrossFolder?.()) return "/" + path;
     const base = this.#rootSaf
       ? "/" + this.#rootSaf.docId.replace(/^[^/]+:/, "")
-      : this.rootUri.startsWith("/") ? this.rootUri : decodeURIComponent(new URL(this.rootUri).pathname);
+      : this.rootUri.startsWith("/")
+        ? this.rootUri
+        : decodeURIComponent(new URL(this.rootUri).pathname);
     return normalizePosix(path.startsWith("/") ? path : base + "/" + path);
   }
 

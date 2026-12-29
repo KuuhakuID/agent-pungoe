@@ -72,7 +72,9 @@ export function parseMcpPresets(raw: unknown): McpPresets {
     if (!value || typeof value !== "object") continue;
     const cfg = value as Record<string, unknown>;
     const transport =
-      cfg.transport === "http" || cfg.transport === "sse" || cfg.transport === "stdio-via-alpine-bridge"
+      cfg.transport === "http" ||
+      cfg.transport === "sse" ||
+      cfg.transport === "stdio-via-alpine-bridge"
         ? cfg.transport
         : cfg.command
           ? "stdio-via-alpine-bridge"
@@ -93,7 +95,7 @@ export function parseMcpPresets(raw: unknown): McpPresets {
       ? {
           alpineLocalHttpPort:
             typeof (bridgeRaw as Record<string, unknown>).alpineLocalHttpPort === "number"
-              ? (bridgeRaw as Record<string, unknown>).alpineLocalHttpPort as number
+              ? ((bridgeRaw as Record<string, unknown>).alpineLocalHttpPort as number)
               : 8780,
           autoStart: (bridgeRaw as Record<string, unknown>).autoStart !== false,
         }
@@ -131,13 +133,21 @@ type McpSend = (
 ) => Promise<McpReply>;
 
 class McpHttpError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
     super(message);
   }
 }
 
 function rpcBody(method: string, params: Record<string, unknown>, id?: number): string {
-  return JSON.stringify({ jsonrpc: "2.0", id, method, params: id === undefined ? undefined : params });
+  return JSON.stringify({
+    jsonrpc: "2.0",
+    id,
+    method,
+    params: id === undefined ? undefined : params,
+  });
 }
 
 function rpcResult(reply: RpcReply, method: string): unknown {
@@ -185,13 +195,21 @@ async function postMcp(
   const onAbort = () => controller.abort();
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    const headers: Record<string, string> = { "content-type": "application/json", accept: MCP_ACCEPT };
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      accept: MCP_ACCEPT,
+    };
     if (session?.sessionId) headers["mcp-session-id"] = session.sessionId;
     if (session?.protocolVersion) headers["mcp-protocol-version"] = session.protocolVersion;
     const body = rpcBody(method, params, id);
     let response: Response;
     try {
-      response = await nativeFetch(endpoint, { method: "POST", headers, body, signal: controller.signal });
+      response = await nativeFetch(endpoint, {
+        method: "POST",
+        headers,
+        body,
+        signal: controller.signal,
+      });
     } catch (error) {
       if (!relayExec || controller.signal.aborted) throw error;
       const relayed = await relayMcpPost(endpoint, headers, body, relayExec, controller.signal);
@@ -200,7 +218,10 @@ async function postMcp(
     }
     if (!response.ok) {
       const detail = (await response.text().catch(() => "")).slice(0, 300);
-      throw new McpHttpError(response.status, `MCP ${method} failed: HTTP ${response.status} ${detail}`.trim());
+      throw new McpHttpError(
+        response.status,
+        `MCP ${method} failed: HTTP ${response.status} ${detail}`.trim(),
+      );
     }
     const sessionId = response.headers.get("mcp-session-id") ?? undefined;
     if (id === undefined) return { result: {}, sessionId };
@@ -212,7 +233,10 @@ async function postMcp(
       throw new Error(`MCP SSE response ended before ${method} completed`);
     }
     const textBody = await response.text();
-    return { result: textBody.trim() ? rpcResult(JSON.parse(textBody) as RpcReply, method) : {}, sessionId };
+    return {
+      result: textBody.trim() ? rpcResult(JSON.parse(textBody) as RpcReply, method) : {},
+      sessionId,
+    };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
@@ -233,8 +257,14 @@ async function* readSseEvents(body: ReadableStream<Uint8Array>) {
         if (!match) break;
         const lines = buffer.slice(0, match.index).split(/\r?\n/);
         buffer = buffer.slice(match.index + match[0].length);
-        const event = lines.find((line) => line.startsWith("event:"))?.slice(6).trim() || "message";
-        const data = lines.filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart());
+        const event =
+          lines
+            .find((line) => line.startsWith("event:"))
+            ?.slice(6)
+            .trim() || "message";
+        const data = lines
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trimStart());
         if (data.length) yield { event, data: data.join("\n") };
       }
     }
@@ -386,13 +416,18 @@ function sendSseRequest(
       headers: { "content-type": "application/json" },
       body: rpcBody(method, params, id),
       signal: controller.signal,
-    }).then(async (response) => {
-      if (!response.ok) {
-        const body = await response.text().catch(() => "");
-        throw new McpHttpError(response.status, `MCP SSE ${method} POST failed: HTTP ${response.status} ${body.slice(0, 300)}`.trim());
-      }
-      if (id === undefined) succeed({});
-    }).catch(fail);
+    })
+      .then(async (response) => {
+        if (!response.ok) {
+          const body = await response.text().catch(() => "");
+          throw new McpHttpError(
+            response.status,
+            `MCP SSE ${method} POST failed: HTTP ${response.status} ${body.slice(0, 300)}`.trim(),
+          );
+        }
+        if (id === undefined) succeed({});
+      })
+      .catch(fail);
   });
 }
 
@@ -406,7 +441,7 @@ async function requestWithHandshake(
   initializeFirst = false,
 ): Promise<unknown> {
   const previous = handshake.ready;
-  const headers = previous && await waitWithSignal(previous, signal);
+  const headers = previous && (await waitWithSignal(previous, signal));
   try {
     if (headers || !initializeFirst) return (await send(method, params, headers, signal)).result;
   } catch (error) {
@@ -415,7 +450,9 @@ async function requestWithHandshake(
       (!headers && status === 400) ||
       (headers?.sessionId && status === 404) ||
       (error instanceof Error &&
-        /not (?:been )?initialized|uninitialized|must be initialized|initializ\w* (?:first|required)|(?:missing|required)[^.]*session[- ]?(?:id)?|session[- ]id[^.]*required/i.test(error.message));
+        /not (?:been )?initialized|uninitialized|must be initialized|initializ\w* (?:first|required)|(?:missing|required)[^.]*session[- ]?(?:id)?|session[- ]id[^.]*required/i.test(
+          error.message,
+        ));
     if (!needsInit || signal?.aborted) throw error;
     if (handshake.ready === previous) handshake.ready = undefined;
   }
@@ -449,7 +486,11 @@ export function bridgeEndpoint(presets: McpPresets, serverId: string): string {
   return `http://127.0.0.1:${port}/mcp/${encodeURIComponent(serverId)}`;
 }
 
-export function serverEndpoint(presets: McpPresets, serverId: string, preset: McpServerPreset): string {
+export function serverEndpoint(
+  presets: McpPresets,
+  serverId: string,
+  preset: McpServerPreset,
+): string {
   if (preset.transport === "stdio-via-alpine-bridge") return bridgeEndpoint(presets, serverId);
   return preset.url ?? "";
 }
@@ -488,8 +529,14 @@ export function createMcpTools(deps: McpClientDeps): ToolRegistration[] {
     if (preset.transport === "sse") {
       const session = await waitWithSignal(ensureSseSession(endpoint, 30_000), signal);
       return requestWithHandshake(
-        async (rpc, args, _headers, abort) => ({ result: await sendSseRequest(session, rpc, args, abort) }),
-        session.handshake, LEGACY_SSE_PROTOCOL_VERSION, method, params, signal,
+        async (rpc, args, _headers, abort) => ({
+          result: await sendSseRequest(session, rpc, args, abort),
+        }),
+        session.handshake,
+        LEGACY_SSE_PROTOCOL_VERSION,
+        method,
+        params,
+        signal,
       );
     }
     let handshake = httpHandshakes.get(endpoint);
@@ -505,14 +552,18 @@ export function createMcpTools(deps: McpClientDeps): ToolRegistration[] {
         if (alpineBridge && rpc === INITIALIZED) return Promise.resolve({ result: {} });
         return postMcp(endpoint, rpc, args, abort, undefined, headers, relay);
       },
-      handshake, HTTP_PROTOCOL_VERSION, method, params, signal, alpineBridge,
+      handshake,
+      HTTP_PROTOCOL_VERSION,
+      method,
+      params,
+      signal,
+      alpineBridge,
     );
   };
 
   const listTools = defineTool({
     name: "mcp_list_tools",
-    description:
-      "List MCP servers from mcp.presets.json and, for one server, its tools.",
+    description: "List MCP servers from mcp.presets.json and, for one server, its tools.",
     parameters: obj({
       server: opt(str({ description: "Server name; omit to list configured servers" })),
     }),
@@ -526,13 +577,13 @@ export function createMcpTools(deps: McpClientDeps): ToolRegistration[] {
           const s = cfg.mcpServers[name]!;
           return `${name} [${s.transport}${s.enabled === false ? ", disabled" : ""}] ${s.description ?? s.url ?? s.command ?? ""}`;
         });
-        return textResult(
-          `MCP servers:\n${lines.join("\n") || "(none configured)"}`,
-        );
+        return textResult(`MCP servers:\n${lines.join("\n") || "(none configured)"}`);
       }
       const preset = cfg.mcpServers[args.server];
-      if (!preset) throw new Error(`Unknown MCP server "${args.server}". Configured: ${names.join(", ")}`);
-      if (preset.enabled === false) throw new Error(`MCP server "${args.server}" is disabled in mcp.presets.json.`);
+      if (!preset)
+        throw new Error(`Unknown MCP server "${args.server}". Configured: ${names.join(", ")}`);
+      if (preset.enabled === false)
+        throw new Error(`MCP server "${args.server}" is disabled in mcp.presets.json.`);
       if (preset.transport === "stdio-via-alpine-bridge" && !deps.hasShell) {
         return textResult(
           `"${args.server}" is a stdio server needing the Alpine bridge; no Terminal shell in this folder. HTTP servers still work.`,
@@ -540,7 +591,10 @@ export function createMcpTools(deps: McpClientDeps): ToolRegistration[] {
       }
       const result = await request(cfg, args.server, preset, "tools/list", {}, context.abortSignal);
       const tools = (result as { tools?: McpToolInfo[] })?.tools ?? [];
-      const lines = tools.map((t) => `- mcp_${sanitizeToolName(args.server!)}_${sanitizeToolName(t.name)}: ${t.description ?? ""}`);
+      const lines = tools.map(
+        (t) =>
+          `- mcp_${sanitizeToolName(args.server!)}_${sanitizeToolName(t.name)}: ${t.description ?? ""}`,
+      );
       return textResult(
         tools.length
           ? `Tools on "${args.server}":\n${lines.join("\n")}\nCall one with mcp_call {server, tool, arguments}.`
@@ -624,7 +678,9 @@ async function relayMcpPost(
   signal: AbortSignal,
 ): Promise<Response | undefined> {
   const quote = (value: string) => `'${value.replace(/'/g, `'"'"'`)}'`;
-  const headerArgs = Object.entries(headers).map(([key, value]) => `-H ${quote(`${key}: ${value}`)}`);
+  const headerArgs = Object.entries(headers).map(
+    ([key, value]) => `-H ${quote(`${key}: ${value}`)}`,
+  );
   const command = `curl -isS --max-time 25 --proto '=http,https' ${headerArgs.join(" ")} -d ${quote(body)} -- ${quote(endpoint)}`;
   const output = await relayExec(command, signal).catch(() => "");
   // curl -i includes status and headers so the relay can negotiate an HTTP session too.

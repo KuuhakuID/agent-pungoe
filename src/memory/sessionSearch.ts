@@ -131,9 +131,7 @@ export async function searchSessions(
       title: chat.title,
       workspace: chat.workspaceName,
       score: total,
-      snippet: best
-        ? makeSnippet(best.text, best.at, best.term.length)
-        : chat.title,
+      snippet: best ? makeSnippet(best.text, best.at, best.term.length) : chat.title,
       updatedAt: chat.updatedAt,
     });
   }

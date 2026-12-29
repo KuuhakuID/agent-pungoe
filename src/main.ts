@@ -211,12 +211,12 @@ class AcodeAiAgentPlugin {
 
   async #runHostAction({ action, source }: HostActionRequest): Promise<void> {
     const controller = this.#controller;
-    if (!controller) throw new Error("The AI Agent is still starting.");
+    if (!controller) throw new Error("Agent Pungoe is still starting.");
     const subject: ActionSubject =
       source.kind === "terminal"
         ? source
         : { ...source, path: await this.#enterWorkspaceOf(controller, source.uri) };
-    if (!controller.state.workspace) throw new Error("Open a project folder to use the AI Agent.");
+    if (!controller.state.workspace) throw new Error("Open a project folder to use Agent Pungoe.");
     const request = buildComposerRequest(action, subject);
     // Prefer a tab already showing the active chat so the request lands where the user expects.
     const chatId = controller.state.activeChatId;
@@ -225,7 +225,7 @@ class AcodeAiAgentPlugin {
       TAB_ID;
     this.#openTab(tabId, chatId);
     const record = this.#tabs.get(tabId);
-    if (!record) throw new Error("The AI Agent tab could not be opened.");
+    if (!record) throw new Error("The Agent Pungoe tab could not be opened.");
     record.inbox.post(request);
   }
 
@@ -251,7 +251,7 @@ class AcodeAiAgentPlugin {
   #setTabTitle(record: AgentTab): void {
     record.file.setCustomTitle(() => {
       const chat = this.#controller?.state.chats.find((item) => item.id === record.binding.chatId);
-      return chat?.title || "AI Agent";
+      return chat?.title || "Agent Pungoe";
     });
   }
 
@@ -270,7 +270,7 @@ class AcodeAiAgentPlugin {
   #registerCommands(): void {
     acode.addCommand({
       name: OPEN_COMMAND,
-      description: "AI Agent: Open",
+      description: "Agent Pungoe: Open",
       exec: () => {
         this.open();
         return true;
@@ -278,7 +278,7 @@ class AcodeAiAgentPlugin {
     });
     acode.addCommand({
       name: NEW_COMMAND,
-      description: "AI Agent: New conversation",
+      description: "Agent Pungoe: New conversation",
       exec: () => {
         this.open();
         void this.#controller?.newConversation();
@@ -287,7 +287,7 @@ class AcodeAiAgentPlugin {
     });
     acode.addCommand({
       name: EDITOR_ACTIONS_COMMAND,
-      description: "AI Agent: Ask about selection or file",
+      description: "Agent Pungoe: Ask about selection or file",
       exec: () => {
         void pickEditorAction((request) => this.#runHostActionSafely(request));
         return true;
@@ -295,7 +295,7 @@ class AcodeAiAgentPlugin {
     });
     acode.addCommand({
       name: ADD_SELECTION_COMMAND,
-      description: "AI Agent: Add selection to chat",
+      description: "Agent Pungoe: Add selection to chat",
       exec: () => {
         const source = captureEditor();
         if (source) this.#runHostActionSafely({ action: "add", source });
@@ -304,7 +304,7 @@ class AcodeAiAgentPlugin {
     });
     acode.addCommand({
       name: RANDOM_PROJECT_COMMAND,
-      description: "AI Agent: New Random project",
+      description: "Agent Pungoe: New Random project",
       exec: () => {
         void this.#createRandomProject().catch((error) => {
           acode.pushNotification(
@@ -330,7 +330,7 @@ class AcodeAiAgentPlugin {
     sidebarApps.add(
       AGENT_ICON_CLASS,
       SIDEBAR_ID,
-      "AI Agent",
+      "Agent Pungoe",
       (container) => {
         this.#sidebarContainer = container;
         mountSidebar(container, controller, {
@@ -367,7 +367,7 @@ class AcodeAiAgentPlugin {
 
   async #createRandomProject(name?: string) {
     const controller = this.#controller;
-    if (!controller) throw new Error("The AI Agent is still starting.");
+    if (!controller) throw new Error("Agent Pungoe is still starting.");
     const workspace = await createHomeProject(name);
     this.open();
     await controller.selectWorkspace(workspace.id);

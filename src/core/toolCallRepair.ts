@@ -61,7 +61,11 @@ const unicodeTags = /[\u{E0000}-\u{E007F}]/gu;
 /** Try to parse JSON, repairing trailing commas and truncation. Returns undefined on failure. */
 export function parseLooseJson(text: string): unknown {
   const trimmed = text.replace(unicodeTags, "").trim();
-  const attempts = [trimmed, stripTrailingCommas(trimmed), closeUnbalanced(stripTrailingCommas(trimmed))];
+  const attempts = [
+    trimmed,
+    stripTrailingCommas(trimmed),
+    closeUnbalanced(stripTrailingCommas(trimmed)),
+  ];
   for (const candidate of attempts) {
     try {
       return JSON.parse(candidate) as unknown;
@@ -74,7 +78,9 @@ export function parseLooseJson(text: string): unknown {
   const end = trimmed.lastIndexOf("}");
   if (start >= 0 && end > start) {
     try {
-      return JSON.parse(closeUnbalanced(stripTrailingCommas(trimmed.slice(start, end + 1)))) as unknown;
+      return JSON.parse(
+        closeUnbalanced(stripTrailingCommas(trimmed.slice(start, end + 1))),
+      ) as unknown;
     } catch {
       return undefined;
     }
@@ -194,9 +200,7 @@ export function repairToolArguments(
  * Build the `beforeTool` hook fragment: repairs `call.arguments` when the model sent a
  * string/XML/broken shape. `schemaFor(toolName)` optionally supplies declared param types.
  */
-export function toolRepairHook(
-  schemaFor: (toolName: string) => ToolSchemaHint | undefined,
-): {
+export function toolRepairHook(schemaFor: (toolName: string) => ToolSchemaHint | undefined): {
   beforeTool: (call: {
     name: string;
     arguments: Record<string, unknown>;

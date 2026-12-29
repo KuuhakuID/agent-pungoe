@@ -197,61 +197,101 @@ async function chatResponse() {
   );
 }
 
-test.each(["stream", "streamSimple"] as const)("%s rotates the pool on a real SDK HTTP retry", async (method) => {
-  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
-  const pool = ["fixture-a", "fixture-b"];
-  sovereignSettings().update({ keyPools: { openrouter: pool } });
-  const model = registry.models.getModels("openrouter").find((m) => m.api === "openai-completions")!;
-  const attempts: boolean[] = [];
-  const result = await registry.models[method](model, {
-    messages: [{ role: "user", content: "Hello", timestamp: 1 }],
-  }, {
-    fetch: async (_url, init) => {
-      attempts.push(new Headers(init?.headers).get("authorization") === "Bearer " + pool[attempts.length]);
-      if (attempts.length === 1) return Response.json({ error: { message: "busy" } }, {
-        status: 429, headers: { "retry-after-ms": "1" },
-      });
-      return chatResponse();
-    },
-    maxRetries: 1,
-  }).result();
-  expect(result.stopReason).toBe("stop");
-  expect(attempts).toEqual([true, true]);
-});
-
-test.each(["api_key", "oauth"] as const)("handles Anthropic x-api-key with stored %s credentials", async (type) => {
-  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
-  sovereignSettings().update({ keyPools: { anthropic: [" fixture-a ", "fixture-b"] } });
-  const credentials = new PortableCredentialStore(null);
-  if (type === "api_key") await credentials.setApiKey("anthropic", "fixture-original");
-  else vi.spyOn(credentials, "read").mockResolvedValue({ type: "oauth" } as never);
-  const models = new ProviderRegistry(credentials).models;
-  const model = models.getModels("anthropic").find((m) => m.api === "anthropic-messages")!;
-  const events = [
-    { type: "message_start", message: { id: "fixture-message", model: model.id, usage: { input_tokens: 1 } } },
-    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
-    { type: "message_stop" },
-  ];
-  const headers: Array<{ key: string | null; bearer: string | null }> = [];
-  for (let request = 0; request < 2; request++) {
-    const result = await models.completeSimple(model, {
-      messages: [{ role: "user", content: "Hello", timestamp: 1 }],
-    }, {
-      apiKey: "fixture-original",
-      maxRetries: 0,
-      fetch: async (input, init) => {
-        const requestHeaders = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-        headers.push({ key: requestHeaders.get("x-api-key"), bearer: requestHeaders.get("authorization") });
-        return new Response(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), {
-          headers: { "content-type": "text/event-stream" },
-        });
+test.each(["stream", "streamSimple"] as const)(
+  "%s rotates the pool on a real SDK HTTP retry",
+  async (method) => {
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+    const pool = ["fixture-a", "fixture-b"];
+    sovereignSettings().update({ keyPools: { openrouter: pool } });
+    const model = registry.models
+      .getModels("openrouter")
+      .find((m) => m.api === "openai-completions")!;
+    const attempts: boolean[] = [];
+    const result = await registry.models[method](
+      model,
+      {
+        messages: [{ role: "user", content: "Hello", timestamp: 1 }],
       },
-    });
-    expect(result.stopReason, result.errorMessage).toBe("stop");
-  }
-  expect(headers).toEqual((type === "api_key" ? ["fixture-a", "fixture-b"] : ["fixture-original", "fixture-original"])
-    .map((key) => ({ key, bearer: null })));
-});
+      {
+        fetch: async (_url, init) => {
+          attempts.push(
+            new Headers(init?.headers).get("authorization") === "Bearer " + pool[attempts.length],
+          );
+          if (attempts.length === 1)
+            return Response.json(
+              { error: { message: "busy" } },
+              {
+                status: 429,
+                headers: { "retry-after-ms": "1" },
+              },
+            );
+          return chatResponse();
+        },
+        maxRetries: 1,
+      },
+    ).result();
+    expect(result.stopReason).toBe("stop");
+    expect(attempts).toEqual([true, true]);
+  },
+);
+
+test.each(["api_key", "oauth"] as const)(
+  "handles Anthropic x-api-key with stored %s credentials",
+  async (type) => {
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+    sovereignSettings().update({ keyPools: { anthropic: [" fixture-a ", "fixture-b"] } });
+    const credentials = new PortableCredentialStore(null);
+    if (type === "api_key") await credentials.setApiKey("anthropic", "fixture-original");
+    else vi.spyOn(credentials, "read").mockResolvedValue({ type: "oauth" } as never);
+    const models = new ProviderRegistry(credentials).models;
+    const model = models.getModels("anthropic").find((m) => m.api === "anthropic-messages")!;
+    const events = [
+      {
+        type: "message_start",
+        message: { id: "fixture-message", model: model.id, usage: { input_tokens: 1 } },
+      },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ];
+    const headers: Array<{ key: string | null; bearer: string | null }> = [];
+    for (let request = 0; request < 2; request++) {
+      const result = await models.completeSimple(
+        model,
+        {
+          messages: [{ role: "user", content: "Hello", timestamp: 1 }],
+        },
+        {
+          apiKey: "fixture-original",
+          maxRetries: 0,
+          fetch: async (input, init) => {
+            const requestHeaders = new Headers(
+              init?.headers ?? (input instanceof Request ? input.headers : undefined),
+            );
+            headers.push({
+              key: requestHeaders.get("x-api-key"),
+              bearer: requestHeaders.get("authorization"),
+            });
+            return new Response(
+              events
+                .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+                .join(""),
+              {
+                headers: { "content-type": "text/event-stream" },
+              },
+            );
+          },
+        },
+      );
+      expect(result.stopReason, result.errorMessage).toBe("stop");
+    }
+    expect(headers).toEqual(
+      (type === "api_key"
+        ? ["fixture-a", "fixture-b"]
+        : ["fixture-original", "fixture-original"]
+      ).map((key) => ({ key, bearer: null })),
+    );
+  },
+);
 
 test("pool never substitutes an OAuth credential", async () => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
@@ -261,12 +301,16 @@ test("pool never substitutes an OAuth credential", async () => {
   const models = new ProviderRegistry(credentials).models;
   const model = models.getModels("openrouter").find((m) => m.api === "openai-completions")!;
   let untouched = false;
-  await models.completeSimple(model, { messages: [{ role: "user", content: "hello", timestamp: 1 }] }, {
-    apiKey: "fixture-original",
-    fetch: async (_url, init) => {
-      untouched = new Headers(init?.headers).get("authorization") === "Bearer fixture-original";
-      return chatResponse();
+  await models.completeSimple(
+    model,
+    { messages: [{ role: "user", content: "hello", timestamp: 1 }] },
+    {
+      apiKey: "fixture-original",
+      fetch: async (_url, init) => {
+        untouched = new Headers(init?.headers).get("authorization") === "Bearer fixture-original";
+        return chatResponse();
+      },
     },
-  });
+  );
   expect(untouched).toBe(true);
 });

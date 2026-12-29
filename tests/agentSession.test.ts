@@ -20,7 +20,11 @@ import { openAgentDatabase } from "../src/platform/idbFileSystem";
 import { setPluginBaseUrl } from "../src/platform/pluginAssets";
 import type { ProviderRegistry } from "../src/providers/providerRegistry";
 import { createOpenAICompatibleProvider } from "../src/providers/customEndpoints";
-import { AgentSession, disposeOpenCodeBridges, type AgentSessionSnapshot } from "../src/session/agentSession";
+import {
+  AgentSession,
+  disposeOpenCodeBridges,
+  type AgentSessionSnapshot,
+} from "../src/session/agentSession";
 import { ChatStore, type ChatMeta } from "../src/session/chatStore";
 import { fromPiSessionJsonl } from "../src/session/history";
 import { createSessionTools } from "../src/session/sessionTools";
@@ -158,12 +162,16 @@ const idle = (snapshot: AgentSessionSnapshot) =>
 function bridgeShell() {
   let token: string | undefined;
   let version: string | undefined;
-  const stop = vi.fn(async () => { token = undefined; });
-  const startDaemon = vi.fn<NonNullable<TerminalShell["startDaemon"]>>(async (_command, options) => {
-    token = options?.env?.OPENCODE_BRIDGE_TOKEN;
-    version = OPENCODE_BRIDGE_VERSION;
-    return { stop };
+  const stop = vi.fn(async () => {
+    token = undefined;
   });
+  const startDaemon = vi.fn<NonNullable<TerminalShell["startDaemon"]>>(
+    async (_command, options) => {
+      token = options?.env?.OPENCODE_BRIDGE_TOKEN;
+      version = OPENCODE_BRIDGE_VERSION;
+      return { stop };
+    },
+  );
   const shell: TerminalShell = {
     root: "/workspace",
     startDaemon,
@@ -180,61 +188,96 @@ function bridgeShell() {
     async cleanup() {},
   };
   setPluginBaseUrl("https://plugin.example.test");
-  cleanups.push(async () => { await disposeOpenCodeBridges(); setPluginBaseUrl(""); });
+  cleanups.push(async () => {
+    await disposeOpenCodeBridges();
+    setPluginBaseUrl("");
+  });
   vi.stubGlobal("fetch", async () => new Response("bridge fixture"));
-  return { shell, startDaemon, stop, setVersion: (value?: string) => { version = value; } };
+  return {
+    shell,
+    startDaemon,
+    stop,
+    setVersion: (value?: string) => {
+      version = value;
+    },
+  };
 }
 
-test.each(["1.0.8", undefined])("restarts the running bridge when health reports version %s", async (staleVersion) => {
-  const { shell, startDaemon, stop, setVersion } = bridgeShell();
-  const env = environment(undefined, shell);
-  const { session } = await env.open(env.newMeta("bridge-upgrade"));
-  await expect(session.openCodeBridgeSetup(true)).resolves.toEqual({ models: ["fixture"] });
-  setVersion(staleVersion);
-  await expect(session.openCodeBridgeSetup(true)).resolves.toEqual({ models: ["fixture"] });
-  expect(startDaemon).toHaveBeenCalledTimes(2);
-  expect(stop).toHaveBeenCalledOnce();
-  expect(env.workspace.writeText).toHaveBeenCalledTimes(2);
-  expect(env.workspace.writeText).toHaveBeenLastCalledWith(OPENCODE_BRIDGE_REL, "bridge fixture");
-});
+test.each(["1.0.8", undefined])(
+  "restarts the running bridge when health reports version %s",
+  async (staleVersion) => {
+    const { shell, startDaemon, stop, setVersion } = bridgeShell();
+    const env = environment(undefined, shell);
+    const { session } = await env.open(env.newMeta("bridge-upgrade"));
+    await expect(session.openCodeBridgeSetup(true)).resolves.toEqual({ models: ["fixture"] });
+    setVersion(staleVersion);
+    await expect(session.openCodeBridgeSetup(true)).resolves.toEqual({ models: ["fixture"] });
+    expect(startDaemon).toHaveBeenCalledTimes(2);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(env.workspace.writeText).toHaveBeenCalledTimes(2);
+    expect(env.workspace.writeText).toHaveBeenLastCalledWith(OPENCODE_BRIDGE_REL, "bridge fixture");
+  },
+);
 
-test.each(["opencode-acode", "other-local"])("scopes bridge metadata on the Pi request to %s", async (id) => {
-  const { shell, startDaemon } = bridgeShell();
-  const env = environment(undefined, shell);
-  const endpoint = {
-    id, name: "Test", baseUrl: "http://127.0.0.1:8781/v1", models: ["fixture"],
-    fetchModels: false, vision: false, reasoning: false, localCompat: true,
-  };
-  env.models.setProvider(createOpenAICompatibleProvider(endpoint));
-  Object.assign(env.settings, { providerId: id, modelId: "fixture", permissionMode: "allow-edits" });
-  const meta = env.newMeta("bridge-chat");
-  await env.store.save(meta);
-  const { session } = await env.open(meta);
-  await session.openCodeBridgeSetup(true);
-  const token = startDaemon.mock.calls[0]?.[1]?.env?.OPENCODE_BRIDGE_TOKEN;
-  expect(token?.length).toBeGreaterThanOrEqual(32);
-  expect(env.files[OPENCODE_BRIDGE_REL]).toBe("bridge fixture");
-  const bodies: Record<string, unknown>[] = [];
-  vi.stubGlobal("fetch", async (input: RequestInfo, init?: RequestInit) => {
-    bodies.push(await new Request(input, init).json());
-    const chunk = { id: "chat", choices: [{ index: 0, delta: { content: "Hello" }, finish_reason: "stop" }] };
-    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
-      headers: { "content-type": "text/event-stream" },
+test.each(["opencode-acode", "other-local"])(
+  "scopes bridge metadata on the Pi request to %s",
+  async (id) => {
+    const { shell, startDaemon } = bridgeShell();
+    const env = environment(undefined, shell);
+    const endpoint = {
+      id,
+      name: "Test",
+      baseUrl: "http://127.0.0.1:8781/v1",
+      models: ["fixture"],
+      fetchModels: false,
+      vision: false,
+      reasoning: false,
+      localCompat: true,
+    };
+    env.models.setProvider(createOpenAICompatibleProvider(endpoint));
+    Object.assign(env.settings, {
+      providerId: id,
+      modelId: "fixture",
+      permissionMode: "allow-edits",
     });
-  });
-  await session.prompt("hello");
-  await settle(session, idle);
-  expect(bodies).toHaveLength(1);
-  if (id === "opencode-acode") {
-    expect(bodies[0]?.acode_bridge).toEqual({
-      sessionId: meta.id, permissionMode: "allow-edits", godMode: false, structuredTools: true,
-      cwd: shell.root, token,
+    const meta = env.newMeta("bridge-chat");
+    await env.store.save(meta);
+    const { session } = await env.open(meta);
+    await session.openCodeBridgeSetup(true);
+    const token = startDaemon.mock.calls[0]?.[1]?.env?.OPENCODE_BRIDGE_TOKEN;
+    expect(token?.length).toBeGreaterThanOrEqual(32);
+    expect(env.files[OPENCODE_BRIDGE_REL]).toBe("bridge fixture");
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo, init?: RequestInit) => {
+      bodies.push(await new Request(input, init).json());
+      const chunk = {
+        id: "chat",
+        choices: [{ index: 0, delta: { content: "Hello" }, finish_reason: "stop" }],
+      };
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+        headers: { "content-type": "text/event-stream" },
+      });
     });
-  } else {
-    expect(bodies[0]).not.toHaveProperty("acode_bridge");
-  }
-  expect(session.snapshot.messages.find((message) => message.role === "assistant")?.provider).toBe(id);
-});
+    await session.prompt("hello");
+    await settle(session, idle);
+    expect(bodies).toHaveLength(1);
+    if (id === "opencode-acode") {
+      expect(bodies[0]?.acode_bridge).toEqual({
+        sessionId: meta.id,
+        permissionMode: "allow-edits",
+        godMode: false,
+        structuredTools: true,
+        cwd: shell.root,
+        token,
+      });
+    } else {
+      expect(bodies[0]).not.toHaveProperty("acode_bridge");
+    }
+    expect(
+      session.snapshot.messages.find((message) => message.role === "assistant")?.provider,
+    ).toBe(id);
+  },
+);
 
 test("runs a prompt through Pi and reopens the chat from IndexedDB", async () => {
   const env = environment();
@@ -1104,33 +1147,45 @@ test("with codemode, each tool scripts can call says how", async () => {
     expect(description(name)).not.toContain("Codemode: `tools.");
 });
 
-test.each(["stop", "error"] as const)("real Pi model_error falls back once and ends on %s", async (stopReason) => {
-  const env = environment();
-  const toast = vi.fn();
-  vi.stubGlobal("acode", { require: (name: string) => name === "toast" ? toast : undefined });
-  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
-  const primary = { providerId: env.faux.provider.id, modelId: "faux-a" };
-  const backup = { ...primary, modelId: "faux-b" };
-  sovereignSettings().update({
-    profileId: "proxy", roleModels: { worker: primary },
-    fallbackChains: { worker: [primary, { providerId: "openai", modelId: "filtered" }, backup, primary, backup] },
-  });
-  const { session } = await env.open(env.newMeta("fallback-" + stopReason));
-  const failure = fauxAssistantMessage("", { stopReason: "error", errorMessage: "HTTP 503 overloaded" });
-  env.faux.setResponses([failure, stopReason === "error" ? failure : fauxAssistantMessage("Recovered")]);
-  await session.prompt("help");
-  const result = await settle(session, (s) => idle(s) && s.messages.length === 3);
-  expect(env.faux.state.callCount).toBe(2);
-  expect(result.error).toBe(stopReason === "error" ? "HTTP 503 overloaded" : undefined);
-  expect(session.model.modelId).toBe("faux-b");
-  expect(toast).toHaveBeenCalledWith(expect.stringContaining("faux-b"));
-  expect(toast).toHaveBeenCalledTimes(1);
-});
+test.each(["stop", "error"] as const)(
+  "real Pi model_error falls back once and ends on %s",
+  async (stopReason) => {
+    const env = environment();
+    const toast = vi.fn();
+    vi.stubGlobal("acode", { require: (name: string) => (name === "toast" ? toast : undefined) });
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+    const primary = { providerId: env.faux.provider.id, modelId: "faux-a" };
+    const backup = { ...primary, modelId: "faux-b" };
+    sovereignSettings().update({
+      profileId: "proxy",
+      roleModels: { worker: primary },
+      fallbackChains: {
+        worker: [primary, { providerId: "openai", modelId: "filtered" }, backup, primary, backup],
+      },
+    });
+    const { session } = await env.open(env.newMeta("fallback-" + stopReason));
+    const failure = fauxAssistantMessage("", {
+      stopReason: "error",
+      errorMessage: "HTTP 503 overloaded",
+    });
+    env.faux.setResponses([
+      failure,
+      stopReason === "error" ? failure : fauxAssistantMessage("Recovered"),
+    ]);
+    await session.prompt("help");
+    const result = await settle(session, (s) => idle(s) && s.messages.length === 3);
+    expect(env.faux.state.callCount).toBe(2);
+    expect(result.error).toBe(stopReason === "error" ? "HTTP 503 overloaded" : undefined);
+    expect(session.model.modelId).toBe("faux-b");
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining("faux-b"));
+    expect(toast).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("one run keeps its original role across two fallback hops", async () => {
   const env = environment();
   const toast = vi.fn();
-  vi.stubGlobal("acode", { require: (name: string) => name === "toast" ? toast : undefined });
+  vi.stubGlobal("acode", { require: (name: string) => (name === "toast" ? toast : undefined) });
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
   const ref = (modelId: string) => ({ providerId: env.faux.provider.id, modelId });
   sovereignSettings().update({
@@ -1142,7 +1197,8 @@ test("one run keeps its original role across two fallback hops", async () => {
   const attempted: string[] = [];
   const step: FauxResponseStep = (_messages, _options, _state, model) => {
     attempted.push(model.id);
-    return model.id === "faux-c" ? fauxAssistantMessage("Recovered")
+    return model.id === "faux-c"
+      ? fauxAssistantMessage("Recovered")
       : fauxAssistantMessage("", { stopReason: "error", errorMessage: "HTTP 429 rate limited" });
   };
   env.faux.setResponses([step, step, step]);

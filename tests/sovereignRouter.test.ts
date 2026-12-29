@@ -62,12 +62,12 @@ describe("ProfileManager", () => {
     expect(profileOfRef({ providerId: "anthropic", modelId: "claude-sonnet-4-5" }, [])).toBe(
       "official",
     );
-    expect(
-      profileOfRef({ providerId: "my-gateway", modelId: "gpt-4o" }, [proxyEndpoint]),
-    ).toBe("proxy");
-    expect(
-      profileOfRef({ providerId: "ollama-lan", modelId: "llama3.1" }, [localEndpoint]),
-    ).toBe("local");
+    expect(profileOfRef({ providerId: "my-gateway", modelId: "gpt-4o" }, [proxyEndpoint])).toBe(
+      "proxy",
+    );
+    expect(profileOfRef({ providerId: "ollama-lan", modelId: "llama3.1" }, [localEndpoint])).toBe(
+      "local",
+    );
     // Unknown ids are never official.
     expect(profileOfRef({ providerId: "something-else", modelId: "m" }, [])).toBe("proxy");
   });
@@ -81,18 +81,14 @@ describe("ProfileManager", () => {
 
   it("rejects cross-profile routing and filters chains", () => {
     expect(() =>
-      assertProfileAllows(
-        "official",
-        { providerId: "my-gateway", modelId: "gpt-4o" },
-        [proxyEndpoint],
-      ),
+      assertProfileAllows("official", { providerId: "my-gateway", modelId: "gpt-4o" }, [
+        proxyEndpoint,
+      ]),
     ).toThrow(/Refusing to route across profiles/);
     expect(() =>
-      assertProfileAllows(
-        "official",
-        { providerId: "anthropic", modelId: "claude-sonnet-4-5" },
-        [proxyEndpoint],
-      ),
+      assertProfileAllows("official", { providerId: "anthropic", modelId: "claude-sonnet-4-5" }, [
+        proxyEndpoint,
+      ]),
     ).not.toThrow();
 
     const filtered = filterRefsForProfile(
