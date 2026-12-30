@@ -16,9 +16,9 @@ import {
   OPENCODE_BRIDGE_DIAGNOSTICS_URL,
   OPENCODE_BRIDGE_PORT,
   OPENCODE_BRIDGE_PROVIDER_ID,
-  OPENCODE_BRIDGE_RESET_URL,
   type OpenCodeBridgeHealth,
 } from "../opencode/bridgeSource";
+import { getAutoRecoveryLog, type AutoRecoveryLogEntry } from "../core/autoRecovery";
 import { redactSecrets } from "../platform/secretRedaction";
 import { AbCompareModal, type AbCompareModelOption, type AbCompareSide } from "./AbCompareModal";
 import { CopyButton } from "./CopyButton";
@@ -39,6 +39,7 @@ import { SnippetVault } from "./SnippetVault";
 export type BridgeHealthDetails = OpenCodeBridgeHealth & {
   cooldownCount?: number;
   nextResetMs?: number;
+  autoRecoveries?: BridgeAutoRecoveries;
   cliVersion?: string;
   opencodeVersion?: string;
   storageOk?: boolean;
@@ -1074,6 +1075,13 @@ type BridgeDiagnosticsModel = {
   until?: number;
 };
 
+type BridgeAutoRecoveries = {
+  networkResets?: number;
+  transientRotations?: number;
+  contextTrims?: number;
+  serviceRestarts?: number;
+};
+
 type BridgeDiagnostics = {
   ok?: boolean;
   version?: string;
@@ -1085,6 +1093,7 @@ type BridgeDiagnostics = {
   rankedModels?: BridgeDiagnosticsModel[];
   recentErrors?: unknown[];
   utcResetCountdownMs?: number;
+  autoRecoveries?: BridgeAutoRecoveries;
 };
 
 function isUsageTimestamp(value: unknown): boolean {
@@ -1288,6 +1297,7 @@ function mergeBridgeDiagnostics(
   if (diagnostics.egressHash !== undefined) next.egressHash = diagnostics.egressHash;
   if (diagnostics.lastWorkingModel !== undefined)
     next.lastWorkingModel = diagnostics.lastWorkingModel;
+  if (diagnostics.autoRecoveries !== undefined) next.autoRecoveries = diagnostics.autoRecoveries;
   if (models.length) {
     const statusOf = (model: BridgeDiagnosticsModel) => String(model.status ?? "").toLowerCase();
     next.healthyCount = models.filter((model) =>
@@ -1331,6 +1341,26 @@ function UsageHealthTab({
   );
   const rankedModels = diagnostics?.rankedModels ?? bridge?.rankedModels ?? [];
   const recentErrors = Array.isArray(diagnostics?.recentErrors) ? diagnostics.recentErrors : [];
+  const autoRecoveries = diagnostics?.autoRecoveries ?? bridge?.autoRecoveries;
+  const recoveryCounters: Array<[string, number | undefined]> = [
+    ["Network resets", autoRecoveries?.networkResets],
+    ["Transient rotations", autoRecoveries?.transientRotations],
+    ["Context trims", autoRecoveries?.contextTrims],
+    ["Service restarts", autoRecoveries?.serviceRestarts],
+  ];
+  let recoveryLog: AutoRecoveryLogEntry[] = [];
+  try {
+    const capable = controller as unknown as {
+      getAutoRecoveryLog?: () => AutoRecoveryLogEntry[];
+    };
+    const entries =
+      typeof capable.getAutoRecoveryLog === "function"
+        ? capable.getAutoRecoveryLog()
+        : getAutoRecoveryLog();
+    if (Array.isArray(entries)) recoveryLog = entries.slice(-5).reverse();
+  } catch {
+    recoveryLog = [];
+  }
   const globalResetMs =
     finiteNumber(diagnostics?.utcResetCountdownMs) ?? finiteNumber(bridge?.nextResetMs);
   const runReset = async () => {
@@ -1518,6 +1548,36 @@ function UsageHealthTab({
               {recentErrors.map((item, index) => (
                 <li key={index}>{recentBridgeErrorText(item)}</li>
               ))}
+            </ul>
+          )}
+        </div>
+        <div class="usage-health-auto-recovery">
+          <h4>Auto-Recovery Activity</h4>
+          <div class="usage-health-chips" aria-label="Auto-recovery counters">
+            {recoveryCounters.map(([label, count]) => (
+              <span class="usage-health-chip" key={label}>
+                <b>{label}</b> {finiteNumber(count) ?? 0}
+              </span>
+            ))}
+          </div>
+          {recoveryLog.length === 0 ? (
+            <p class="usage-health-status">No recent auto-recovery entries.</p>
+          ) : (
+            <ul>
+              {recoveryLog.map((entry, index) => {
+                const when = finiteNumber(entry.timestamp)
+                  ? new Date(entry.timestamp).toISOString()
+                  : "";
+                const action = redactSecrets(String(entry.action ?? "stop"));
+                const detail = redactSecrets(String(entry.detail ?? entry.reason ?? ""));
+                return (
+                  <li key={index}>
+                    {when ? `${when} · ` : ""}
+                    <b>{action}</b>
+                    {detail ? ` · ${detail}` : ""}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -1721,23 +1781,12 @@ export function DeviceDoctorSheet({
       } catch {
         ok = false;
       }
-    } else {
-      try {
-        const response = await fetch(OPENCODE_BRIDGE_RESET_URL, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ restart: true }),
-        });
-        ok = response.ok !== false;
-      } catch {
-        ok = false;
-      }
     }
     await Promise.allSettled([refresh(), loadDiagnostics()]);
     notify(
       ok
         ? "Cooldowns reset. Bridge health and network re-checked."
-        : "Reset request failed. Is OpenCode Bridge running?",
+        : "Open a Terminal-backed folder to reset bridge health.",
     );
   };
   const copySetupCommand = async (command: string) => {

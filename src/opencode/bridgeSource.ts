@@ -23,7 +23,7 @@ export const OPENCODE_BRIDGE_START = [
   "});",
 ].join("\n");
 export const OPENCODE_BRIDGE_PORT = 8781;
-export const OPENCODE_BRIDGE_VERSION = "1.3.0";
+export const OPENCODE_BRIDGE_VERSION = "1.4.0";
 export const OPENCODE_BRIDGE_PROVIDER_ID = "opencode-acode";
 export const OPENCODE_BRIDGE_NAME = "OpenCode Free (Acode)";
 export const OPENCODE_BRIDGE_BASE_URL = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/v1`;
@@ -44,6 +44,12 @@ export type OpenCodeBridgeHealth = {
   egressHash?: string | null;
   lastWorkingModel?: string | null;
   errorCounts?: Record<string, number>;
+  autoRecoveries?: {
+    networkResets?: number;
+    transientRotations?: number;
+    contextTrims?: number;
+    serviceRestarts?: number;
+  };
   rankedModels?: Array<{
     id: string;
     status?: string;
@@ -82,6 +88,7 @@ export function parseOpenCodeBridgeResponse(raw: string):
       egressHash?: string | null;
       lastWorkingModel?: string | null;
       errorCounts?: Record<string, number>;
+      autoRecoveries?: OpenCodeBridgeHealth["autoRecoveries"];
       rankedModels?: Array<{
         id: string;
         status?: string;

@@ -37,6 +37,10 @@ export type SovereignSettings = {
   catalogMaxModels: number;
   /** Automatically fail over from free routes to paid BYOK routes when free models are unavailable. */
   autoFailoverToByok: boolean;
+  /** Automatically apply safe recovery steps for transient provider errors. */
+  autoHealErrors: boolean;
+  /** Automatically switch OpenCode Zen shape/rate-limit failures to the local OpenCode Bridge. */
+  autoSwitchZenToBridge: boolean;
 };
 
 export const DEFAULT_SOVEREIGN_SETTINGS: SovereignSettings = {
@@ -57,6 +61,8 @@ export const DEFAULT_SOVEREIGN_SETTINGS: SovereignSettings = {
   catalogRefreshHours: 6,
   catalogMaxModels: 50,
   autoFailoverToByok: false,
+  autoHealErrors: true,
+  autoSwitchZenToBridge: true,
 };
 
 const STORAGE_KEY = "acode.sovereign.settings.v1";
@@ -175,6 +181,10 @@ export function parseSovereignSettings(value: unknown): SovereignSettings {
     )(input.catalogRefreshHours),
     autoFailoverToByok: flag(DEFAULT_SOVEREIGN_SETTINGS.autoFailoverToByok)(
       input.autoFailoverToByok,
+    ),
+    autoHealErrors: flag(DEFAULT_SOVEREIGN_SETTINGS.autoHealErrors)(input.autoHealErrors),
+    autoSwitchZenToBridge: flag(DEFAULT_SOVEREIGN_SETTINGS.autoSwitchZenToBridge)(
+      input.autoSwitchZenToBridge,
     ),
   };
 }

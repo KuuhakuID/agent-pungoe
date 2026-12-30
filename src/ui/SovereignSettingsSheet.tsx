@@ -14,6 +14,8 @@ const flags = [
   ["shadowGitEnabled", "Shadow Git checkpoints"],
   ["autoRefreshCatalogs", "Auto-refresh model catalogs"],
   ["autoFailoverToByok", "Auto-failover to BYOK on quota limit"],
+  ["autoHealErrors", "Auto-fix recoverable errors (403/429/5xx/context)"],
+  ["autoSwitchZenToBridge", "Auto-switch Zen direct to Local Bridge"],
 ] as const;
 const limits = [
   ["subagentMaxTurns", "Subagent turns (0 = unlimited)", 0, 10000],

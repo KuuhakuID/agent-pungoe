@@ -196,6 +196,7 @@ For best post-reboot resilience, enable **Start on boot** inside Shizuku and dis
 
 ### Sovereign Omni-Harness Additions
 
+- **Self-Healing Auto-Recovery (v2.3.0)**: Optional `autoHealErrors` (recoverable 403/429/5xx/context errors) and `autoSwitchZenToBridge` (Zen direct to Local Bridge) settings drive bounded, real recovery actions — network re-checks, model rotation, context compaction, transient backoff, and service restarts — with a redacted activity log and counters in Usage & Health. It never bypasses quotas or spoofs requests.
 - **Sovereign Bar & Modes**: Quick switches for **Antigravity**, **Codex**, **OpenCode (`OC`)**, **Hermes**, and **God Mode** (default OFF; opt-in approval bypass including destructive `acode_ui` taps).
 - **Subagents**: Configurable turn budget (default `200`, `0` = unlimited) and optional recursive delegation (depth ≤ 4) in God Mode with role routing (`explore` → worker, `general` → coder).
 - **LAN Unlock + Alpine Relay**: Lets `fetch_content` reach localhost and private lab endpoints when toggled ON, automatically falling back to Alpine `curl` if WebView fetch fails. Cloud metadata endpoints (`169.254.169.254`, IPv4-mapped IPv6 metadata, `metadata.google.internal`) remain blocked unconditionally.

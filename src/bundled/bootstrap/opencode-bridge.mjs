@@ -36,7 +36,7 @@ import { promisify } from "node:util";
 process.env.OPENCODE_CLIENT ||= "desktop";
 
 const execFileAsync = promisify(execFile);
-const BRIDGE_VERSION = "1.3.0";
+const BRIDGE_VERSION = "1.4.0";
 const BRIDGE_TOKEN = (process.env.OPENCODE_BRIDGE_TOKEN || "").trim();
 const OPENCODE_ENV = { ...process.env, OPENCODE_CLIENT: "desktop" };
 delete OPENCODE_ENV.OPENCODE_BRIDGE_TOKEN;
@@ -63,6 +63,12 @@ let lastEgressCheckedAt = 0;
 let networkSwitchPending = false;
 let lastEgressProbeFailed = false;
 let binary;
+const autoRecoveries = {
+  networkResets: 0,
+  transientRotations: 0,
+  contextTrims: 0,
+  serviceRestarts: 0,
+};
 
 async function openCodeBin() {
   if (binary) return binary;
@@ -315,6 +321,7 @@ function restartService(signal, expected) {
         if (info?.unauthorized) throw Object.assign(new Error("Unauthorized"), { status: 401 });
         if (info) {
           info.generation = ++generation;
+          autoRecoveries.serviceRestarts += 1;
           return (service = info);
         }
         await sleep(250, null, { signal: ready });
@@ -394,6 +401,7 @@ let lastError = null;
 const recentErrorMemory = [];
 const modelCooldowns = new Map();
 const nonReplayableErrors = new WeakSet();
+const serviceRestartedErrors = new WeakSet();
 let lastWorkingModel;
 let modelHealth;
 let modelHealthLoad;
@@ -460,13 +468,6 @@ export function classifyBridgeError(error) {
   )
     return "context";
   if (
-    status === 408 ||
-    status === 504 ||
-    error?.name === "TimeoutError" ||
-    /timeout|timed out|time limit|deadline exceeded/i.test(text)
-  )
-    return "timeout";
-  if (
     status === 451 ||
     /region|country|geo[-_ ]?block|territory|location.*not.*(?:available|supported)|not available in your/i.test(
       text,
@@ -480,6 +481,13 @@ export function classifyBridgeError(error) {
     )
   )
     return "outdated";
+  if (
+    status === 408 ||
+    status === 504 ||
+    error?.name === "TimeoutError" ||
+    /timeout|timed out|time limit|deadline exceeded/i.test(text)
+  )
+    return "timeout";
   if (
     status === 400 ||
     status === 409 ||
@@ -1256,7 +1264,7 @@ async function ensureSession(id, modelID, prompt, signal, { effectiveCwd, autoAp
   const forkID = source && (await forkEntitled(source, signal));
   if (forkID) {
     await setSessionModel(forkID, modelID, signal);
-    return { id: forkID, turns: 0 };
+    return { id: forkID, turns: 0, forked: true };
   }
 
   // No seed on a fresh install. Never resume stale history when resetting.
@@ -1545,6 +1553,7 @@ export async function checkNetworkChange(signal, force = false) {
     modelCooldowns.clear();
     lastWorkingModel = undefined;
     await resetSessionMap();
+    if (force) autoRecoveries.networkResets += 1;
   }
   return { changed, hash, previous, probeFailed: false };
 }
@@ -1743,14 +1752,20 @@ function buildWebSearchFormAnswer(form) {
 }
 
 async function runOpenCode(model, prompt, session, opts) {
-  const { signal, onDelta, onStart, autoApprove, allowEdits, structuredTools } = opts;
+  const { signal, onDelta, onStart, autoApprove, allowEdits, structuredTools, transportRecovery } =
+    opts;
   const modelID = model.replace(/^opencode\//, "");
   let pendingSwitch = networkSwitchPending;
   let expected = generation;
+  let restartedForTransport = false;
   for (let attempt = 0; attempt < 2; attempt++) {
     signal.throwIfAborted();
     if (attempt || pendingSwitch) {
-      await Promise.all([updateSessionMapping(session), restartService(signal, expected)]);
+      const restart = restartService(signal, expected).catch((error) => {
+        if (error && typeof error === "object") serviceRestartedErrors.add(error);
+        throw error;
+      });
+      await Promise.all([updateSessionMapping(session), restart]);
       if (pendingSwitch) {
         pendingSwitch = false;
         networkSwitchPending = false;
@@ -1761,8 +1776,11 @@ async function runOpenCode(model, prompt, session, opts) {
     const timeout = Object.assign(new Error("OpenCode request timed out."), { status: 504 });
     let active;
     let progressed = false;
+    let forked = false;
+    let upstreamFailure = false;
     try {
       const resolved = await ensureSession(session, modelID, prompt, signal, opts);
+      forked = resolved.forked === true;
       active = `/api/session/${encodeURIComponent(resolved.id)}`;
       const promptResult = await api(
         active + "/prompt",
@@ -1944,6 +1962,7 @@ async function runOpenCode(model, prompt, session, opts) {
           return text;
         }
         const failure = assistants.find((item) => item.error)?.error;
+        upstreamFailure = Boolean(failure || last?.finish === "error");
         if (failure) throw failure;
         if (last?.finish === "error") {
           throw Object.assign(new Error("OpenCode failed without error details."), {
@@ -1978,7 +1997,35 @@ async function runOpenCode(model, prompt, session, opts) {
         if (signal.aborted) return;
         if (error === timeout) throw error;
       }
-      if (attempt || run.noReplay || !isRetryableError(error)) throw error;
+      if (run.noReplay || classifyBridgeError(error) === "context" || !isRetryableError(error))
+        throw error;
+      const transportFailure =
+        !upstreamFailure && !Number(error.status ?? error.statusCode ?? error.data?.statusCode);
+      if (transportFailure && transportRecovery.restarted) {
+        // A timed-out fork may have accepted the prompt. Bound recovery of entitled
+        // sessions to two forks. Fresh sessions can rotate if the service answers.
+        const serviceResponds =
+          restartedForTransport &&
+          !forked &&
+          run.service &&
+          (await api(
+            "/api/info",
+            anySignal([signal, AbortSignal.timeout(1500)]),
+            {},
+            {
+              noReplay: true,
+            },
+          ).then(
+            () => true,
+            () => false,
+          ));
+        if (!serviceResponds) {
+          if (error && typeof error === "object") serviceRestartedErrors.add(error);
+          throw error;
+        }
+      }
+      if (attempt) throw error;
+      if (transportFailure) transportRecovery.restarted = restartedForTransport = true;
       expected = run.service?.generation ?? expected;
     }
   }
@@ -2159,6 +2206,7 @@ const server = createServer(async (req, res) => {
         egressHash: lastEgressHash ?? null,
         lastWorkingModel: lastWorkingModel ?? null,
         errorCounts: { ...errorCounts },
+        autoRecoveries: { ...autoRecoveries },
         rankedModels: overview.rankedModels,
       });
     }
@@ -2176,6 +2224,7 @@ const server = createServer(async (req, res) => {
         egressHash: lastEgressHash ?? null,
         lastWorkingModel: lastWorkingModel ?? null,
         errorCounts: { ...errorCounts },
+        autoRecoveries: { ...autoRecoveries },
         lastError: lastError ?? null,
         rankedModels: overview.rankedModels,
         recentErrors,
@@ -2260,18 +2309,39 @@ const server = createServer(async (req, res) => {
       if (!model)
         return json(res, 503, { error: { message: "No free OpenCode models available." } });
       const messages = Array.isArray(payload.messages) ? payload.messages : [];
-      const prompt = buildPrompt(messages);
+      let prompt = buildPrompt(messages);
       if (!prompt) return json(res, 400, { error: { message: "User message is empty." } });
       let chunk;
       let emitted = false;
+      let contextTrimRetried = false;
+      let egressForceChecked = false;
+      const transportRecovery = { restarted: false };
       const bridgeOpts = await bridgeOptions(payload, req.headers);
-      const { ordered, ready } = bridgeOpts.noRotate
-        ? { ordered: [model], ready: [model] }
-        : readyModels(model, list);
+      const selectCandidates = () =>
+        bridgeOpts.noRotate ? { ordered: [model], ready: [model] } : readyModels(model, list);
+      const recoverNetwork = async () => {
+        if (egressForceChecked || process.env.OPENCODE_BRIDGE_CHECK_EGRESS === "0") return false;
+        egressForceChecked = true;
+        const network = await checkNetworkChange(signal, true);
+        egressProbeFailed = Boolean(network.probeFailed);
+        if (!network.changed) return false;
+        const switchedGeneration = egressGeneration;
+        await restartService(signal, generation)
+          .then(() => {
+            if (egressGeneration === switchedGeneration) networkSwitchPending = false;
+          })
+          .catch(() => {});
+        if (!closed()) res.setHeader("x-agent-pungoe-egress-gen", String(egressGeneration));
+        return true;
+      };
+      let { ordered, ready } = selectCandidates();
+      if (!ready.length && (await recoverNetwork())) ({ ordered, ready } = selectCandidates());
       if (!ready.length) throw freeLimitError(ordered);
       let lastQuotaError;
-      for (const candidate of ready) {
+      let candidateIndex = 0;
+      while (candidateIndex < ready.length) {
         if (closed()) return;
+        const candidate = ready[candidateIndex++];
         try {
           res.setHeader("x-agent-pungoe-model", candidate);
           if (candidate !== model) res.setHeader("x-agent-pungoe-rotated-from", model);
@@ -2303,6 +2373,7 @@ const server = createServer(async (req, res) => {
         try {
           const text = await runOpenCode(candidate, prompt, session, {
             ...bridgeOpts,
+            transportRecovery,
             signal: probeCtrl?.signal ?? signal,
             onStart: payload.stream
               ? () => {
@@ -2351,6 +2422,8 @@ const server = createServer(async (req, res) => {
               stallError.status,
             );
             modelCooldowns.set(candidate, Date.now() + FALLBACK_STALL_COOLDOWN_MS);
+            if (probeTimedOut && candidateIndex < ready.length)
+              autoRecoveries.transientRotations += 1;
             continue;
           }
           modelCooldowns.delete(candidate);
@@ -2361,10 +2434,12 @@ const server = createServer(async (req, res) => {
           return res.end("data: [DONE]\n\n");
         } catch (cause) {
           if (closed()) return;
+          if (serviceRestartedErrors.has(cause)) throw cause;
           const nonReplayable = Boolean(
             cause && typeof cause === "object" && nonReplayableErrors.has(cause),
           );
-          if (probeTimedOut && !nonReplayable && !emitted && !chunk && !res.headersSent) {
+          const canReplay = !nonReplayable && !emitted && !chunk && !res.headersSent;
+          if (probeTimedOut && canReplay) {
             const stallError = Object.assign(new Error("Fallback model timed out."), {
               name: "TimeoutError",
               type: "provider.error",
@@ -2375,17 +2450,66 @@ const server = createServer(async (req, res) => {
             });
             await recordBridgeError(stallError, "timeout", 504);
             modelCooldowns.set(candidate, Date.now() + FALLBACK_STALL_COOLDOWN_MS);
+            if (candidateIndex < ready.length) autoRecoveries.transientRotations += 1;
             continue;
           }
-          if (!quota(cause) || nonReplayable || emitted || chunk || res.headersSent) {
-            await recordModelFailure(candidate, cause, Date.now() - startedAt);
+          const kind = classifyBridgeError(cause);
+          if (canReplay && kind === "context" && !contextTrimRetried && messages.length > 1) {
+            const start = Math.floor(messages.length / 2);
+            const leadingEnd = messages.findIndex(
+              (message) => message?.role !== "system" && message?.role !== "developer",
+            );
+            const latestUser = messages.findLastIndex((message) => message?.role === "user");
+            const trimmedPrompt = buildPrompt(
+              messages.filter(
+                (_, index) => index < leadingEnd || index >= start || index === latestUser,
+              ),
+            );
+            if (trimmedPrompt) {
+              prompt = trimmedPrompt;
+              contextTrimRetried = true;
+              autoRecoveries.contextTrims += 1;
+              candidateIndex -= 1;
+              continue;
+            }
+          }
+          if (!quota(cause) || !canReplay) {
+            await recordModelFailure(candidate, cause, Date.now() - startedAt, { kind });
+            const status = Number(
+              cause?.status ??
+                cause?.statusCode ??
+                cause?.data?.statusCode ??
+                cause?.response?.status,
+            );
+            if (
+              canReplay &&
+              !bridgeOpts.noRotate &&
+              candidateIndex < ready.length &&
+              !["quota", "auth", "region", "outdated", "context"].includes(kind) &&
+              ([408, 500, 502, 503, 504].includes(status) ||
+                (!status && (kind === "timeout" || kind === "network")))
+            ) {
+              await recordBridgeError(cause, kind);
+              modelCooldowns.set(candidate, Date.now() + FALLBACK_STALL_COOLDOWN_MS);
+              autoRecoveries.transientRotations += 1;
+              continue;
+            }
             throw cause;
           }
           coolModel(candidate, cause);
           await recordModelFailure(candidate, cause, Date.now() - startedAt, { kind: "quota" });
-          if (bridgeOpts.noRotate) throw cause;
-          await recordBridgeError(cause, "quota", 429);
-          lastQuotaError ??= cause;
+          if (!bridgeOpts.noRotate) {
+            await recordBridgeError(cause, "quota", 429);
+            lastQuotaError ??= cause;
+          }
+          if (await recoverNetwork()) {
+            ({ ordered, ready } = selectCandidates());
+            candidateIndex = 0;
+            lastQuotaError = undefined;
+            if (candidate !== model) res.removeHeader("x-agent-pungoe-rotated-from");
+          } else if (bridgeOpts.noRotate) {
+            throw cause;
+          }
         } finally {
           clearTimeout(probeTimer);
           signal.removeEventListener("abort", onParentAbort);

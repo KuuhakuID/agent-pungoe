@@ -253,7 +253,7 @@ describe("OpenCode Bridge v1.3.0 /v1/diagnostics", () => {
     expect(res.status).toBe(200);
     const body = JSON.parse(res.chunks[0]!);
     expect(body.ok).toBe(true);
-    expect(body.version).toBe("1.3.0");
+    expect(body.version).toBe("1.4.0");
     expect(body.egressGeneration).toBe(0);
     expect(body.egressHash).toBeNull();
     expect(body.lastWorkingModel).toBeNull();

@@ -1,12 +1,12 @@
 {
-  "version": "2.2.1",
-  "mainBytes": 2542393,
+  "version": "2.3.0",
+  "mainBytes": 2556140,
   "mainLimit": 3100000,
-  "headroomBytes": 557607,
+  "headroomBytes": 543860,
   "sidecars": {
-    "sovereign-panels.js": 134385,
+    "sovereign-panels.js": 135579,
     "opencode-panel.js": 61040,
-    "settings-sheet.js": 38731,
+    "settings-sheet.js": 39039,
     "google-genai-api.js": 485267,
     "diff-view.js": 274947,
     "mermaid-view.js": 708672,
@@ -23,27 +23,27 @@
     },
     {
       "file": "src/ui/App.tsx",
-      "bytesInOutput": 47112
-    },
-    {
-      "file": "node_modules/@earendil-works/pi-durable/dist/harness/scheduler.js",
-      "bytesInOutput": 42606
+      "bytesInOutput": 46962
     },
     {
       "file": "src/session/agentSession.ts",
-      "bytesInOutput": 40966
+      "bytesInOutput": 43440
+    },
+    {
+      "file": "node_modules/@earendil-works/pi-durable/dist/harness/scheduler.js",
+      "bytesInOutput": 42605
     },
     {
       "file": "node_modules/openai/client.mjs",
       "bytesInOutput": 36209
     },
     {
-      "file": "node_modules/@earendil-works/chord/dist/delta/tracker.js",
-      "bytesInOutput": 33543
+      "file": "src/app/agentController.ts",
+      "bytesInOutput": 34427
     },
     {
-      "file": "src/app/agentController.ts",
-      "bytesInOutput": 33307
+      "file": "node_modules/@earendil-works/chord/dist/delta/tracker.js",
+      "bytesInOutput": 33543
     },
     {
       "file": "node_modules/dompurify/dist/purify.es.mjs",
@@ -83,7 +83,7 @@
     },
     {
       "file": "node_modules/@earendil-works/pi-durable/dist/session/session.js",
-      "bytesInOutput": 20565
+      "bytesInOutput": 20570
     },
     {
       "file": "node_modules/@earendil-works/pi-durable/dist/harness/tool.js",

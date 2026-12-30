@@ -1,3 +1,11 @@
+# 2.3.0
+
+Self-healing auto-recovery and UI hardening.
+
+- **Self-Healing Auto-Recovery**: Adds opt-in auto-recovery settings (`autoHealErrors`, `autoSwitchZenToBridge`) for recoverable 403/429/5xx/context errors and Zen direct to Local Bridge switching using bounded, real recovery actions only — no quota bypass or request spoofing.
+- **Authenticated Bridge Reset**: Removes unauthenticated `127.0.0.1:8781/v1/health/reset` fetch fallbacks from the Error Notice and Device Doctor reset actions; resets now go through the authenticated controller path and ask you to open a Terminal-backed folder when unavailable.
+- **Auto-Recovery Activity**: Shows the bridge `autoRecoveries` counters and up to 5 recent redacted auto-recovery log entries in the Usage & Health tab.
+
 # 2.2.1
 
 - Forward `resetOpenCodeBridgeHealth()` through `AgentController` so both the ErrorNotice **Reset Cooldowns** button and the Device Doctor **Reset Cooldowns & Re-check Network** button pass `x-acode-bridge-token` and clear client failover state instead of hitting `403` when `OPENCODE_BRIDGE_TOKEN` is active.

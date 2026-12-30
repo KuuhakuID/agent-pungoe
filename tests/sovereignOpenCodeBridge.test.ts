@@ -772,7 +772,7 @@ it("reports bridge version without cwd and checks a supplied health token", asyn
   const health = await request([], false, false, "health");
   expect(JSON.parse(health.chunks[0]!)).toMatchObject({
     ok: true,
-    version: "1.3.0",
+    version: "1.4.0",
     models: expect.any(Number),
     cooldownCount: 0,
     nextResetMs: 0,

@@ -57,6 +57,7 @@ import {
   writeProviderCatalogSync,
 } from "../core/catalogSync";
 import { sovereignSettings } from "../core/sovereignSettings";
+import { getAutoRecoveryLog } from "../core/autoRecovery";
 import { fallbackChain, nextInChain } from "../core/omniModelRouter";
 import type { OpenCodeRunResult, OpenCodeTaskOptions } from "../opencode/runtime";
 import {
@@ -636,10 +637,33 @@ export class AgentController {
   }> {
     const session = this.#activeSession();
     if (!session) throw new Error("Open a project folder before adding OpenCode.");
-    const setup = await session.openCodeBridgeSetup();
-    // Prefer the model from the working OpenCode setup screenshot; fall back to the first.
+    const { providerId, endpointName, models } = await this.#installOpenCodeBridge(session);
+    return { providerId, endpointName, models };
+  }
+
+  async switchZenToBridge(modelId?: string): Promise<string> {
+    const session = this.#activeSession();
+    if (!session) throw new Error("Open a project folder before switching to OpenCode Bridge.");
+    const result = await this.#installOpenCodeBridge(session, {
+      modelId: modelId ?? session.model.modelId,
+    });
+    return result.modelId;
+  }
+
+  async #installOpenCodeBridge(
+    session: AgentSession,
+    switchFromZen?: { modelId: string; canSwitch?: () => boolean },
+  ) {
+    const existing = this.providers.customEndpoint(OPENCODE_BRIDGE_PROVIDER_ID);
+    if (existing && existing.baseUrl !== OPENCODE_BRIDGE_BASE_URL)
+      throw new Error("The opencode-acode provider ID is already used by another endpoint.");
+    const setup = await session.openCodeBridgeSetup(Boolean(switchFromZen));
+    if (this.#disposed || switchFromZen?.canSwitch?.() === false)
+      throw new Error("OpenCode Bridge switch was interrupted.");
+    const modelId = switchFromZen?.modelId.replace(/^opencode\//, "") ?? "deepseek-v4.1-flash-free";
     const preferred =
-      setup.models.find((id) => id.endsWith("deepseek-v4.1-flash-free")) ?? setup.models[0]!;
+      setup.models.find((id) => id.replace(/^opencode\//, "") === modelId) ?? setup.models[0];
+    if (!preferred) throw new Error("No free OpenCode Bridge models are available.");
     const models = [preferred, ...setup.models.filter((id) => id !== preferred)];
     const endpoint: CustomEndpoint = {
       id: OPENCODE_BRIDGE_PROVIDER_ID,
@@ -655,12 +679,23 @@ export class AgentController {
       customEndpoints: upsertCustomEndpoint(this.settings.value.customEndpoints, endpoint),
     });
     this.providers.syncCustomEndpoints();
-    await this.selectProvider(endpoint.id);
-    this.selectModel(preferred);
+    const model = this.providers.resolveModel(endpoint.id, preferred);
+    const selection = {
+      providerId: endpoint.id,
+      modelId: model.id,
+      thinkingLevel: clampThinkingLevel(model, session.model.thinkingLevel),
+    };
+    await session.applyModel(selection);
+    if (this.#activeSession() === session && !this.#disposed) {
+      this.#state.model = model;
+      this.settings.update(selection);
+      this.#refreshModels();
+    }
     return {
       providerId: endpoint.id,
       endpointName: endpoint.name,
       models,
+      modelId: model.id,
     };
   }
 
@@ -673,9 +708,11 @@ export class AgentController {
   }
 
   async resetOpenCodeBridgeHealth(options?: { restart?: boolean }): Promise<boolean> {
-    const session = this.#activeSession();
-    if (session) return session.resetOpenCodeBridgeHealth(options);
-    return false;
+    return this.#activeSession()?.resetOpenCodeBridgeHealth(options) ?? false;
+  }
+
+  getAutoRecoveryLog() {
+    return this.#activeSession()?.getAutoRecoveryLog() ?? getAutoRecoveryLog();
   }
 
   async repairOpenCodeBridge(): Promise<OpenCodeBridgeHealth> {
@@ -1631,6 +1668,8 @@ export class AgentController {
         settings: () => this.settings.value,
         store: this.#sessionStore,
         mutationGate: new MutationGate(),
+        switchZenToBridge: async (session, modelId, canSwitch) =>
+          (await this.#installOpenCodeBridge(session, { modelId, canSwitch })).modelId,
       });
       this.#sessions.set(chatId, session);
       this.#sessionListeners.set(

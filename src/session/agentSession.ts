@@ -40,8 +40,15 @@ import { ANSWER_KEY, encodeAnswer, QuestionGate, QuestionnaireAnswer } from "../
 import { ASK_TOOL_NAME } from "../ask/types";
 import { parseQuestions, validateQuestionnaire } from "../ask/validate";
 import { systemPromptSections } from "../context/contextBuilder";
+import {
+  createRecoveryBudget,
+  formatRecoverySummary,
+  getAutoRecoveryLog,
+  planAutoRecovery,
+  recordAutoRecovery,
+} from "../core/autoRecovery";
 import { Signal } from "../core/events";
-import { computeContextPlan } from "../core/contextFitter";
+import { computeContextPlan, createResumeGuard } from "../core/contextFitter";
 import { classifyError, formatUtcResetCountdown } from "../core/errorClassifier";
 import {
   createFailoverState,
@@ -88,13 +95,7 @@ import {
 } from "../core/shadowGit";
 import { repairToolArguments, type ToolSchemaHint } from "../core/toolCallRepair";
 import { assertProfileAllows, isLocalEndpoint } from "../core/profileManager";
-import {
-  fallbackChain,
-  looksTransient,
-  nextInChain,
-  resolveRole,
-  sameRef,
-} from "../core/omniModelRouter";
+import { fallbackChain, resolveRole, sameRef } from "../core/omniModelRouter";
 import { sovereignSettings, type RoleModelRef } from "../core/sovereignSettings";
 import { createTaskTools } from "../tasks/createTaskTools";
 import { BackgroundQueue, type BackgroundJob } from "../tasks/backgroundQueue";
@@ -224,6 +225,11 @@ type BridgeState = {
   pending?: Promise<{ models: string[] }>;
   exitCode?: number;
 };
+type ZenToBridgeHandler = (
+  session: AgentSession,
+  modelId: string,
+  canSwitch: () => boolean,
+) => Promise<string>;
 const openCodeBridges = new Map<string, BridgeState>();
 
 function clearBridgeFailoverState(state: FailoverState): FailoverState {
@@ -330,6 +336,12 @@ export class AgentSession {
   #recovery?: RunRecovery;
   #runError?: string;
   #abortEpoch = 0;
+  #recoveryBudget = createRecoveryBudget();
+  #bridgeRecoveryTried = false;
+  #egressRechecked = false;
+  #contextResumes = createResumeGuard({ maxResumes: 3, cooldownMs: 0 });
+  #cancelRecoveryBackoff?: () => void;
+  #switchZenToBridge?: ZenToBridgeHandler;
   #storage?: Storage;
   /** User entries whose prompt Pi settled as aborted; their turns show as stopped. */
   #stopped = new Set<EntryId>();
@@ -366,6 +378,7 @@ export class AgentSession {
     settings: () => AgentSettings;
     store: ChatStore;
     mutationGate: MutationGate;
+    switchZenToBridge?: ZenToBridgeHandler;
   }) {
     this.id = options.meta.id;
     this.#meta = { ...options.meta };
@@ -373,6 +386,7 @@ export class AgentSession {
     this.#providers = options.providers;
     this.#extensions = options.extensions;
     this.#defaults = options.settings;
+    this.#switchZenToBridge = options.switchZenToBridge;
     // Tools and prompt sections read the chat's own model through the settings.
     this.#settings = () => ({ ...this.#defaults(), ...this.model });
     this.#store = options.store;
@@ -636,7 +650,8 @@ export class AgentSession {
     const outcome = settled.state.outcome;
     if (outcome.status === "failed" || outcome.status === "faulted")
       throw new Error(outcome.error.message || "Compaction failed.");
-    if (outcome.status === "completed" && !outcome.result.entryId && !outcome.result.submissionId)
+    if (outcome.status !== "completed") throw new Error("Compaction was interrupted.");
+    if (!outcome.result.entryId && !outcome.result.submissionId)
       throw new Error("Nothing to compact yet.");
   }
 
@@ -762,6 +777,11 @@ export class AgentSession {
     images?: ImageContent[],
   ): Promise<void> {
     const conversation = this.#requireConversation();
+    const epoch = this.#invalidateRecovery();
+    this.#recoveryBudget = createRecoveryBudget();
+    this.#bridgeRecoveryTried = false;
+    this.#egressRechecked = false;
+    this.#contextResumes.reset();
     const attachments = toPiImages(images ?? []);
     const content = attachments.length
       ? [...(text ? [{ type: "text" as const, text }] : []), ...attachments]
@@ -787,12 +807,12 @@ export class AgentSession {
       if (title !== "New chat") await this.#saveMeta({ title });
     }
     this.#publish();
-    void this.#followSubmission(submission);
+    void this.#followSubmission(submission, epoch);
   }
 
   /** Stop the run and withdraw queued prompts, returning them so the composer can restore them. */
   async abort(): Promise<RestoredPrompt[]> {
-    this.#abortEpoch++;
+    this.#invalidateRecovery();
     const conversation = this.#conversation;
     // Stopping ends the parked call, whose cancel takes its questions away; nothing is answered.
     const withdrawn = this.questionGate.withdraw();
@@ -825,12 +845,16 @@ export class AgentSession {
 
   /** Run again from the context as it is, after a run that ended without an answer. */
   async continueRun(chain?: RoleModelRef[]): Promise<void> {
+    await this.#continueRun(this.#invalidateRecovery(), chain);
+  }
+
+  async #continueRun(epoch: number, chain?: RoleModelRef[]): Promise<void> {
     const conversation = this.#requireConversation();
     this.#runError = undefined;
     this.#recovery = undefined;
     const submission = await conversation.submit({ type: "continue" }, context);
     this.#publish();
-    void this.#followSubmission(submission, chain);
+    void this.#followSubmission(submission, epoch, chain);
   }
 
   async resume(): Promise<void> {
@@ -925,7 +949,7 @@ export class AgentSession {
   }
 
   async dispose(): Promise<void> {
-    this.#abortEpoch++;
+    this.#invalidateRecovery();
     // An open question stays parked in the chat and is shown again when it reopens.
     this.questionGate.clear();
     this.#view?.dispose();
@@ -1020,71 +1044,53 @@ export class AgentSession {
     return conversationId === undefined ? undefined : harness.conversation(conversationId, context);
   }
 
-  async #followSubmission(submission: Submission, chain?: RoleModelRef[]): Promise<void> {
-    const epoch = this.#abortEpoch;
+  #invalidateRecovery(): number {
+    this.#cancelRecoveryBackoff?.();
+    return ++this.#abortEpoch;
+  }
+
+  async #followSubmission(
+    submission: Submission,
+    epoch: number,
+    chain?: RoleModelRef[],
+  ): Promise<void> {
+    const conversation = this.#conversation;
+    const isCurrent = () => epoch === this.#abortEpoch && conversation === this.#conversation;
     const current = this.model;
     try {
       const settled = await submission.wait(context);
-      if (settled.status === "done" && epoch === this.#abortEpoch)
+      if (!isCurrent()) return;
+      if (settled.status === "done")
         this.#failoverState = recordSuccess(this.#failoverState, current);
       // The view feed may still be publishing the terminal assistant entry.
-      const detail =
-        settled.status === "unanswered"
-          ? (settled.detail ?? lastTurnError(this.#snapshot.messages))
-          : undefined;
+      const turnError = lastTurnError(this.#snapshot.messages);
+      const detail = settled.status === "unanswered" ? (settled.detail ?? turnError) : undefined;
+      const kind = classifyError(detail).kind;
       const bridgeFreeLimit =
         current.providerId === OPENCODE_BRIDGE_PROVIDER_ID &&
-        (/free usage limit|provider\.free-limit|FreeUsageLimitError/i.test(String(detail ?? "")) ||
-          classifyError(detail).kind === "rate-limit");
+        kind === "unknown" &&
+        /free usage limit|provider\.free-limit/i.test(describeUnanswered("model_error", detail));
+      const rateLimited = kind === "rate-limit" || bridgeFreeLimit;
       if (
         settled.status === "unanswered" &&
         settled.reason === "model_error" &&
-        epoch === this.#abortEpoch &&
-        sameRef(current, this.model) &&
-        (looksTransient(detail) || bridgeFreeLimit) &&
-        !(current.providerId === OPENCODE_ZEN_PROVIDER_ID && zenRateLimitGuidance(detail))
+        sameRef(current, this.model)
       ) {
-        const customEndpoints = this.#settings().customEndpoints ?? [];
-        const now = Date.now();
-        this.#failoverState = recordFailure(this.#failoverState, current, "model_error", now);
-        const configured = chain ?? fallbackChain({ current, customEndpoints });
-        const currentIndex = configured.findIndex((candidate) => sameRef(candidate, current));
-        const allowByokFallback = sovereignSettings().value.autoFailoverToByok === true;
-        const candidates = (currentIndex < 0 ? [] : configured.slice(currentIndex + 1)).filter(
-          (candidate) => {
-            if (!bridgeFreeLimit) return true;
-            if (candidate.providerId === OPENCODE_BRIDGE_PROVIDER_ID) return false;
-            return allowByokFallback || isFreeBridgeFallback(candidate, customEndpoints);
-          },
-        );
-        const remaining = [
-          current,
-          ...candidates.filter((candidate) => !isCoolingDown(this.#failoverState, candidate, now)),
-        ];
-        const next = nextInChain(remaining, current);
-        // Consume one hop. A manual switch or exhausted chain must never wrap to the head.
-        if (next && !sameRef(next, current)) {
-          assertProfileAllows(sovereignSettings().value.profileId, next, customEndpoints);
-          await this.applyModel({ ...next, thinkingLevel: current.thinkingLevel });
-          if (epoch !== this.#abortEpoch) return;
-          const resetNote = bridgeFreeLimit ? ` (${formatUtcResetCountdown()})` : "";
-          showToast(
-            `Temporary model error. Falling back to ${next.providerId}/${next.modelId}${resetNote}`,
-          );
-          await this.continueRun(remaining.slice(1));
-          return;
-        }
+        const error = bridgeFreeLimit
+          ? { status: 429, message: describeUnanswered(settled.reason, detail) }
+          : detail;
+        if (await this.#tryAutoRecovery(error, current, isCurrent, chain)) return;
+        if (!isCurrent()) return;
       }
       // A provider error already shows under its turn; the failure notice carries the retry.
-      const turnError = lastTurnError(this.#snapshot.messages);
       if (
         settled.status === "unanswered" &&
         settled.reason !== "aborted" &&
-        !(settled.reason === "model_error" && turnError && !bridgeFreeLimit)
+        !(settled.reason === "model_error" && turnError && !rateLimited)
       ) {
         const message = describeUnanswered(settled.reason, detail ?? settled.detail);
         this.#runError =
-          bridgeFreeLimit && !message.includes("Resets in")
+          rateLimited && !message.includes("Resets in")
             ? `${message}\n${formatUtcResetCountdown()}`
             : message;
       }
@@ -1094,9 +1100,162 @@ export class AgentSession {
       }
       await this.#saveMeta({});
     } catch (error) {
+      if (!isCurrent()) return;
       this.#runError = error instanceof Error ? error.message : String(error);
     }
     this.#publish();
+  }
+
+  async #tryAutoRecovery(
+    error: unknown,
+    current: ModelSelection,
+    isCurrent: () => boolean,
+    chain?: RoleModelRef[],
+  ): Promise<boolean> {
+    const settings = sovereignSettings().value;
+    if (!settings.autoHealErrors) return false;
+
+    const canRecover = () => isCurrent() && sameRef(current, this.model);
+    const customEndpoints = this.#settings().customEndpoints ?? [];
+    const rateLimited = classifyError(error).kind === "rate-limit";
+    const bridgeLimited = rateLimited && current.providerId === OPENCODE_BRIDGE_PROVIDER_ID;
+    const now = Date.now();
+    const configured = chain ?? fallbackChain({ current, customEndpoints });
+    const currentIndex = configured.findIndex((candidate) => sameRef(candidate, current));
+    const remaining = (currentIndex < 0 ? [] : configured.slice(currentIndex + 1)).filter(
+      (candidate) =>
+        (!(bridgeLimited || (rateLimited && current.providerId === OPENCODE_ZEN_PROVIDER_ID)) ||
+          candidate.providerId !== current.providerId) &&
+        !isCoolingDown(this.#failoverState, candidate, now),
+    );
+    // A model change within the current provider keeps the existing credential route.
+    const alternate = remaining.find(
+      (candidate) =>
+        candidate.providerId === current.providerId ||
+        isFreeBridgeFallback(candidate, customEndpoints),
+    );
+    let byok: RoleModelRef | undefined;
+    if (rateLimited && !alternate && settings.autoFailoverToByok) {
+      for (const candidate of remaining) {
+        if (
+          settings.keyPools[candidate.providerId]?.length ||
+          (await this.#providers.models.checkAuth(candidate.providerId).catch(() => false))
+        ) {
+          byok = candidate;
+          break;
+        }
+        if (!canRecover()) return false;
+      }
+    }
+    if (!canRecover()) return false;
+
+    let plan = planAutoRecovery({
+      error,
+      providerId: current.providerId,
+      hasShell:
+        Boolean(this.#env.shell) &&
+        (current.providerId !== OPENCODE_ZEN_PROVIDER_ID || Boolean(this.#switchZenToBridge)),
+      hasHealthyAlternate: Boolean(alternate),
+      hasByok: Boolean(byok),
+      autoHealErrors: settings.autoHealErrors,
+      autoSwitchZenToBridge: settings.autoSwitchZenToBridge,
+      autoFailoverToByok: settings.autoFailoverToByok,
+      budget: this.#recoveryBudget,
+      bridgeAlreadyTried: this.#bridgeRecoveryTried,
+      egressAlreadyRechecked: this.#egressRechecked,
+    });
+    const stop = (reason: string): false => {
+      recordAutoRecovery({ action: "stop", reason, providerId: current.providerId });
+      return false;
+    };
+    if (rateLimited || plan.action !== "stop")
+      this.#failoverState = recordFailure(this.#failoverState, current, "model_error", now);
+    if (plan.action === "backoff-retry") {
+      // Preserve the configured fallback order for transient errors. Both actions
+      // consume one recovery step, and a consumed chain cannot restart at its head.
+      if (alternate)
+        plan = {
+          action: "rotate-model",
+          reason: "Transient provider error; using a configured alternate model.",
+        };
+      else if (chain) return stop("The configured fallback chain is exhausted.");
+    }
+    let retryChain = chain;
+    let detail: string | undefined;
+    try {
+      switch (plan.action) {
+        case "switch-to-bridge":
+          this.#bridgeRecoveryTried = true;
+          detail = await this.#switchZenToBridge?.(this, current.modelId, canRecover);
+          if (
+            !detail ||
+            !sameRef({ providerId: OPENCODE_BRIDGE_PROVIDER_ID, modelId: detail }, this.model)
+          )
+            return false;
+          retryChain = undefined;
+          break;
+        case "repair-bridge":
+          this.#bridgeRecoveryTried = true;
+          await this.openCodeBridgeSetup(true);
+          if (!canRecover()) return false;
+          break;
+        case "force-recheck-network":
+          this.#egressRechecked = true;
+          // Chat completions already probe egress on quota errors. A retry after
+          // one authenticated restart gives the bridge another chance to probe.
+          if (!(await this.resetOpenCodeBridgeHealth({ restart: true }))) {
+            return (
+              canRecover() && stop("OpenCode Bridge could not be restarted for an egress re-check.")
+            );
+          }
+          if (!canRecover()) return false;
+          break;
+        case "compact-and-retry":
+          if (!this.#contextResumes.tryResume()) return stop("Context recovery limit reached.");
+          await this.compact();
+          if (!canRecover()) return false;
+          break;
+        case "backoff-retry":
+          await new Promise<void>((resolve) => {
+            const finish = () => {
+              clearTimeout(timer);
+              this.#cancelRecoveryBackoff = undefined;
+              resolve();
+            };
+            const timer = setTimeout(finish, plan.delayMs);
+            this.#cancelRecoveryBackoff = finish;
+          });
+          if (!canRecover()) return false;
+          break;
+        case "rotate-model": {
+          const next = plan.allowByok && settings.autoFailoverToByok ? byok : alternate;
+          if (!next) return stop("No healthy alternate model is available.");
+          assertProfileAllows(settings.profileId, next, customEndpoints);
+          await this.applyModel({ ...next, thinkingLevel: current.thinkingLevel });
+          if (!sameRef(next, this.model)) return false;
+          retryChain = remaining.slice(remaining.indexOf(next));
+          detail = `${next.providerId}/${next.modelId}`;
+          break;
+        }
+        case "stop":
+          return stop(plan.reason);
+      }
+      if (!isCurrent()) return false;
+      recordAutoRecovery({ ...plan, providerId: current.providerId, detail });
+      try {
+        showToast(formatRecoverySummary(plan.action, detail ?? plan.reason));
+      } catch {
+        // Recovery also runs in hosts without an Acode toast service.
+      }
+      await this.#continueRun(this.#abortEpoch, retryChain);
+      return true;
+    } catch {
+      return isCurrent() && stop(`Could not complete ${plan.action}. The run stopped.`);
+    }
+  }
+
+  getAutoRecoveryLog() {
+    return getAutoRecoveryLog();
   }
 
   #installExtensions(): void {
@@ -1787,27 +1946,31 @@ export class AgentSession {
   }
 
   async resetOpenCodeBridgeHealth(options?: { restart?: boolean }): Promise<boolean> {
-    const root = this.#env.shell?.root ?? this.workspace.info.rootUri;
+    const shell = this.#env.shell;
+    if (!shell) return false;
+    const root = shell.root ?? this.workspace.info.rootUri;
     const token = openCodeBridges.get(root)?.token;
-    const headers: Record<string, string> = { "content-type": "application/json" };
-    if (token) headers["x-acode-bridge-token"] = token;
+    if (!token) return false;
     try {
       const response = await fetch(OPENCODE_BRIDGE_RESET_URL, {
         method: "POST",
-        headers,
+        redirect: "error",
+        headers: {
+          "content-type": "application/json",
+          "x-acode-bridge-token": token,
+        },
         body: JSON.stringify({ restart: Boolean(options?.restart) }),
       });
-      if (response.ok === false) return false;
-      let payload: { ok?: boolean; egressGeneration?: number } | undefined;
-      try {
-        payload = (await response.json()) as { ok?: boolean; egressGeneration?: number };
-      } catch {
-        payload = undefined;
-      }
-      if (payload?.ok === false) return false;
+      if (!response.ok) return false;
+      const payload = (await response.json()) as {
+        ok?: boolean;
+        egressGeneration?: number;
+        restarted?: boolean;
+      } | null;
+      if (payload?.ok !== true) return false;
       this.#failoverState = clearBridgeFailoverState(this.#failoverState);
-      this.#noteBridgeEgressGeneration(payload?.egressGeneration);
-      return true;
+      this.#noteBridgeEgressGeneration(payload.egressGeneration);
+      return !options?.restart || payload.restarted === true;
     } catch {
       return false;
     }
