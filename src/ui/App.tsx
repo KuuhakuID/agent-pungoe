@@ -466,12 +466,15 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
   const resetCooldowns = useCallback(async () => {
     let message = "Bridge cooldowns reset. Network re-checked.";
     try {
-      const response = await fetch("http://127.0.0.1:8781/v1/health/reset", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ restart: true }),
-      });
-      if (response.ok === false) throw new Error(`HTTP ${response.status}`);
+      const ok = await controller.resetOpenCodeBridgeHealth({ restart: true });
+      if (!ok) {
+        const response = await fetch("http://127.0.0.1:8781/v1/health/reset", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ restart: true }),
+        });
+        if (response.ok === false) throw new Error(`HTTP ${response.status}`);
+      }
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
     }

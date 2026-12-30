@@ -1,8 +1,8 @@
 {
-  "version": "2.2.0",
-  "mainBytes": 2542245,
+  "version": "2.2.1",
+  "mainBytes": 2542393,
   "mainLimit": 3100000,
-  "headroomBytes": 557755,
+  "headroomBytes": 557607,
   "sidecars": {
     "sovereign-panels.js": 134385,
     "opencode-panel.js": 61040,
@@ -23,7 +23,7 @@
     },
     {
       "file": "src/ui/App.tsx",
-      "bytesInOutput": 47058
+      "bytesInOutput": 47112
     },
     {
       "file": "node_modules/@earendil-works/pi-durable/dist/harness/scheduler.js",
@@ -43,7 +43,7 @@
     },
     {
       "file": "src/app/agentController.ts",
-      "bytesInOutput": 33213
+      "bytesInOutput": 33307
     },
     {
       "file": "node_modules/dompurify/dist/purify.es.mjs",

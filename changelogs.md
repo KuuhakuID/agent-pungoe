@@ -1,3 +1,7 @@
+# 2.2.1
+
+- Forward `resetOpenCodeBridgeHealth()` through `AgentController` so both the ErrorNotice **Reset Cooldowns** button and the Device Doctor **Reset Cooldowns & Re-check Network** button pass `x-acode-bridge-token` and clear client failover state instead of hitting `403` when `OPENCODE_BRIDGE_TOKEN` is active.
+
 # 2.2.0
 
 Reliability and observability upgrade: **OpenCode Bridge v1.3.0** fixes network-switch cooldown handling, tracks per-network model health, adds diagnostics and error taxonomy, plus Unicode Context Guard, opt-in BYOK failover, a local Usage & Health dashboard, and Doctor v2.

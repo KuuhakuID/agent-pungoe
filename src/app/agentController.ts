@@ -672,6 +672,12 @@ export class AgentController {
     return this.#activeSession()?.getOpenCodeBridgeHealth() ?? probeOpenCodeBridgeHealth();
   }
 
+  async resetOpenCodeBridgeHealth(options?: { restart?: boolean }): Promise<boolean> {
+    const session = this.#activeSession();
+    if (session) return session.resetOpenCodeBridgeHealth(options);
+    return false;
+  }
+
   async repairOpenCodeBridge(): Promise<OpenCodeBridgeHealth> {
     const session = this.#activeSession();
     if (!session) throw new Error("Open a Terminal-backed folder to repair OpenCode Bridge.");
