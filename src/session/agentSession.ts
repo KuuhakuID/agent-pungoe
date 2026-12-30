@@ -42,6 +42,7 @@ import { parseQuestions, validateQuestionnaire } from "../ask/validate";
 import { systemPromptSections } from "../context/contextBuilder";
 import { Signal } from "../core/events";
 import { computeContextPlan } from "../core/contextFitter";
+import { classifyError, formatUtcResetCountdown } from "../core/errorClassifier";
 import {
   createFailoverState,
   isCoolingDown,
@@ -86,7 +87,7 @@ import {
   shadowSnapshotScript,
 } from "../core/shadowGit";
 import { repairToolArguments, type ToolSchemaHint } from "../core/toolCallRepair";
-import { assertProfileAllows } from "../core/profileManager";
+import { assertProfileAllows, isLocalEndpoint } from "../core/profileManager";
 import {
   fallbackChain,
   looksTransient,
@@ -165,9 +166,11 @@ import {
 } from "../opencode/runtime";
 import {
   OPENCODE_BRIDGE_BASE_URL,
+  OPENCODE_BRIDGE_DIAGNOSTICS_URL,
   OPENCODE_BRIDGE_HEALTH_URL,
   OPENCODE_BRIDGE_LOG_REL,
   OPENCODE_BRIDGE_REL,
+  OPENCODE_BRIDGE_RESET_URL,
   OPENCODE_BRIDGE_START,
   OPENCODE_BRIDGE_START_REL,
   OPENCODE_BRIDGE_PROVIDER_ID,
@@ -177,7 +180,7 @@ import {
   parseOpenCodeBridgeResponse,
   type OpenCodeBridgeHealth,
 } from "../opencode/bridgeSource";
-import { OPENCODE_ZEN_PROVIDER_ID, zenRateLimitGuidance } from "../opencode/zen";
+import { isZenFreeModel, OPENCODE_ZEN_PROVIDER_ID, zenRateLimitGuidance } from "../opencode/zen";
 import { showToast } from "../platform/toast";
 import { checkDeviceAdb, createDeviceBridgeTools } from "../tools/deviceAgentBridge";
 import { createSessionTools } from "./sessionTools";
@@ -222,6 +225,43 @@ type BridgeState = {
   exitCode?: number;
 };
 const openCodeBridges = new Map<string, BridgeState>();
+
+function clearBridgeFailoverState(state: FailoverState): FailoverState {
+  let changed = false;
+  const next: Record<string, FailoverState[string]> = {};
+  for (const [key, entry] of Object.entries(state)) {
+    let belongsToBridge = false;
+    try {
+      const parsed = JSON.parse(key) as unknown;
+      belongsToBridge = Array.isArray(parsed) && parsed[0] === OPENCODE_BRIDGE_PROVIDER_ID;
+    } catch {
+      belongsToBridge = false;
+    }
+    if (belongsToBridge) {
+      changed = true;
+      continue;
+    }
+    next[key] = entry;
+  }
+  return changed ? (next as FailoverState) : state;
+}
+
+function isFreeBridgeFallback(
+  ref: RoleModelRef,
+  customEndpoints: readonly { id?: string; baseUrl?: string }[],
+): boolean {
+  if (ref.providerId === OPENCODE_BRIDGE_PROVIDER_ID) return true;
+  if (isZenFreeModel(ref.modelId)) return true;
+  if (ref.providerId === OPENCODE_ZEN_PROVIDER_ID) return isZenFreeModel(ref.modelId);
+  const endpoint = customEndpoints.find((item) => item.id === ref.providerId);
+  if (
+    endpoint &&
+    typeof endpoint.baseUrl === "string" &&
+    isLocalEndpoint({ baseUrl: endpoint.baseUrl })
+  )
+    return true;
+  return false;
+}
 
 export async function disposeOpenCodeBridges(): Promise<void> {
   const states = [...openCodeBridges.values()];
@@ -273,6 +313,7 @@ export class AgentSession {
   #contextTokensFor?: { newest?: EntryId };
   #contextWindow?: number;
   #failoverState: FailoverState = createFailoverState();
+  #lastBridgeEgressGen = 0;
   #background = new BackgroundQueue();
   #backgroundJob?: BackgroundJob;
   static #disabledSkillsByWorkspace = new Map<string, Set<string>>();
@@ -993,7 +1034,8 @@ export class AgentSession {
           : undefined;
       const bridgeFreeLimit =
         current.providerId === OPENCODE_BRIDGE_PROVIDER_ID &&
-        /free usage limit|provider\.free-limit|FreeUsageLimitError/i.test(String(detail ?? ""));
+        (/free usage limit|provider\.free-limit|FreeUsageLimitError/i.test(String(detail ?? "")) ||
+          classifyError(detail).kind === "rate-limit");
       if (
         settled.status === "unanswered" &&
         settled.reason === "model_error" &&
@@ -1007,8 +1049,13 @@ export class AgentSession {
         this.#failoverState = recordFailure(this.#failoverState, current, "model_error", now);
         const configured = chain ?? fallbackChain({ current, customEndpoints });
         const currentIndex = configured.findIndex((candidate) => sameRef(candidate, current));
+        const allowByokFallback = sovereignSettings().value.autoFailoverToByok === true;
         const candidates = (currentIndex < 0 ? [] : configured.slice(currentIndex + 1)).filter(
-          (candidate) => !bridgeFreeLimit || candidate.providerId !== OPENCODE_BRIDGE_PROVIDER_ID,
+          (candidate) => {
+            if (!bridgeFreeLimit) return true;
+            if (candidate.providerId === OPENCODE_BRIDGE_PROVIDER_ID) return false;
+            return allowByokFallback || isFreeBridgeFallback(candidate, customEndpoints);
+          },
         );
         const remaining = [
           current,
@@ -1020,18 +1067,26 @@ export class AgentSession {
           assertProfileAllows(sovereignSettings().value.profileId, next, customEndpoints);
           await this.applyModel({ ...next, thinkingLevel: current.thinkingLevel });
           if (epoch !== this.#abortEpoch) return;
-          showToast(`Temporary model error. Falling back to ${next.providerId}/${next.modelId}`);
+          const resetNote = bridgeFreeLimit ? ` (${formatUtcResetCountdown()})` : "";
+          showToast(
+            `Temporary model error. Falling back to ${next.providerId}/${next.modelId}${resetNote}`,
+          );
           await this.continueRun(remaining.slice(1));
           return;
         }
       }
       // A provider error already shows under its turn; the failure notice carries the retry.
+      const turnError = lastTurnError(this.#snapshot.messages);
       if (
         settled.status === "unanswered" &&
         settled.reason !== "aborted" &&
-        !(settled.reason === "model_error" && lastTurnError(this.#snapshot.messages))
+        !(settled.reason === "model_error" && turnError && !bridgeFreeLimit)
       ) {
-        this.#runError = describeUnanswered(settled.reason, settled.detail);
+        const message = describeUnanswered(settled.reason, detail ?? settled.detail);
+        this.#runError =
+          bridgeFreeLimit && !message.includes("Resets in")
+            ? `${message}\n${formatUtcResetCountdown()}`
+            : message;
       }
       if (this.#meta.title === "New chat") {
         const title = titleFromMessages(this.#snapshot.messages);
@@ -1304,17 +1359,32 @@ export class AgentSession {
             )
               return target.streamSimple(model, context, options);
             const transport = options?.fetch ?? nativeFetch;
-            const fetch: typeof globalThis.fetch = (input, init) => {
+            const fetch: typeof globalThis.fetch = async (input, init) => {
               const request = input instanceof Request ? input : undefined;
               const url = request?.url ?? String(input);
               const token = openCodeBridges.get(
                 this.#env.shell?.root ?? this.workspace.info.rootUri,
               )?.token;
-              if (!token || url !== `${OPENCODE_BRIDGE_BASE_URL}/chat/completions`)
-                return transport(input, init);
+              const isBridgeRequest = url === `${OPENCODE_BRIDGE_BASE_URL}/chat/completions`;
+              const noteEgress = (response: Response) => {
+                try {
+                  const raw = response?.headers?.get?.("x-agent-pungoe-egress-gen");
+                  if (raw !== null && raw !== undefined && raw !== "") {
+                    this.#noteBridgeEgressGeneration(Number(raw));
+                  }
+                } catch {
+                  // Some transports expose a minimal response.
+                }
+                return response;
+              };
+              if (!token || !isBridgeRequest) {
+                const response = await transport(input, init);
+                return isBridgeRequest ? noteEgress(response) : response;
+              }
               const headers = new Headers(init?.headers ?? request?.headers);
               headers.set("x-acode-bridge-token", token);
-              return transport(input, { ...init, headers, redirect: "error" });
+              const response = await transport(input, { ...init, headers, redirect: "error" });
+              return noteEgress(response);
             };
             return target.streamSimple(model, context, { ...options, fetch });
           };
@@ -1699,8 +1769,48 @@ export class AgentSession {
     }
   }
 
-  getOpenCodeBridgeHealth(): Promise<OpenCodeBridgeHealth> {
-    return probeOpenCodeBridgeHealth(this.#env.shell);
+  #noteBridgeEgressGeneration(egressGeneration: number | undefined | null): void {
+    if (
+      typeof egressGeneration !== "number" ||
+      !Number.isFinite(egressGeneration) ||
+      egressGeneration <= this.#lastBridgeEgressGen
+    )
+      return;
+    this.#lastBridgeEgressGen = egressGeneration;
+    this.#failoverState = clearBridgeFailoverState(this.#failoverState);
+  }
+
+  async getOpenCodeBridgeHealth(): Promise<OpenCodeBridgeHealth> {
+    const health = await probeOpenCodeBridgeHealth(this.#env.shell);
+    this.#noteBridgeEgressGeneration(health.egressGeneration);
+    return health;
+  }
+
+  async resetOpenCodeBridgeHealth(options?: { restart?: boolean }): Promise<boolean> {
+    const root = this.#env.shell?.root ?? this.workspace.info.rootUri;
+    const token = openCodeBridges.get(root)?.token;
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (token) headers["x-acode-bridge-token"] = token;
+    try {
+      const response = await fetch(OPENCODE_BRIDGE_RESET_URL, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ restart: Boolean(options?.restart) }),
+      });
+      if (response.ok === false) return false;
+      let payload: { ok?: boolean; egressGeneration?: number } | undefined;
+      try {
+        payload = (await response.json()) as { ok?: boolean; egressGeneration?: number };
+      } catch {
+        payload = undefined;
+      }
+      if (payload?.ok === false) return false;
+      this.#failoverState = clearBridgeFailoverState(this.#failoverState);
+      this.#noteBridgeEgressGeneration(payload?.egressGeneration);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   checkDeviceDoctor(): Promise<string> {
@@ -2249,29 +2359,86 @@ export async function probeOpenCodeBridgeHealth(
   let version: string | undefined;
   let cooldownCount: number | undefined;
   let nextResetMs: number | undefined;
+  let healthyCount: number | undefined;
+  let slowCount: number | undefined;
+  let egressGeneration: number | undefined;
+  let egressHash: string | null | undefined;
+  let lastWorkingModel: string | null | undefined;
+  let errorCounts: Record<string, number> | undefined;
+  let rankedModels: OpenCodeBridgeHealth["rankedModels"];
+  let lastError: OpenCodeBridgeHealth["lastError"] | undefined;
+
+  const finite = (value: unknown): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  const readTelemetry = (
+    data: NonNullable<ReturnType<typeof parseOpenCodeBridgeResponse>>,
+  ): void => {
+    if (healthyCount === undefined) healthyCount = finite(data.healthyCount);
+    if (slowCount === undefined) slowCount = finite(data.slowCount);
+    if (egressGeneration === undefined) egressGeneration = finite(data.egressGeneration);
+    if (
+      egressHash === undefined &&
+      (typeof data.egressHash === "string" || data.egressHash === null)
+    )
+      egressHash = data.egressHash;
+    if (
+      lastWorkingModel === undefined &&
+      (typeof data.lastWorkingModel === "string" || data.lastWorkingModel === null)
+    )
+      lastWorkingModel = data.lastWorkingModel;
+    if (errorCounts === undefined && data.errorCounts && typeof data.errorCounts === "object") {
+      const clean: Record<string, number> = {};
+      for (const [key, value] of Object.entries(data.errorCounts)) {
+        const count = finite(value);
+        if (count !== undefined) clean[key] = count;
+      }
+      errorCounts = clean;
+    }
+    if (rankedModels === undefined && Array.isArray(data.rankedModels)) {
+      rankedModels = data.rankedModels;
+    }
+    if (lastError === undefined && Object.prototype.hasOwnProperty.call(data, "lastError")) {
+      lastError = data.lastError ?? null;
+    }
+  };
+  const optionalTelemetry = (): Partial<OpenCodeBridgeHealth> => ({
+    ...(healthyCount === undefined ? {} : { healthyCount }),
+    ...(slowCount === undefined ? {} : { slowCount }),
+    ...(egressGeneration === undefined ? {} : { egressGeneration }),
+    ...(egressHash === undefined ? {} : { egressHash }),
+    ...(lastWorkingModel === undefined ? {} : { lastWorkingModel }),
+    ...(errorCounts === undefined ? {} : { errorCounts }),
+    ...(rankedModels === undefined ? {} : { rankedModels }),
+    ...(lastError === undefined ? {} : { lastError }),
+  });
+
   try {
     const health = parseOpenCodeBridgeResponse(
       await bridgeProbe(shell, OPENCODE_BRIDGE_HEALTH_URL, 2),
     );
     if (health?.ok === true) {
       version = typeof health.version === "string" ? health.version : undefined;
-      cooldownCount =
-        typeof health.cooldownCount === "number" && Number.isFinite(health.cooldownCount)
-          ? health.cooldownCount
-          : undefined;
-      nextResetMs =
-        typeof health.nextResetMs === "number" && Number.isFinite(health.nextResetMs)
-          ? health.nextResetMs
-          : undefined;
+      cooldownCount = finite(health.cooldownCount);
+      nextResetMs = finite(health.nextResetMs);
+      readTelemetry(health);
       const models = parseOpenCodeBridgeModels(
         await bridgeProbe(shell, `${OPENCODE_BRIDGE_BASE_URL}/models?cached=1`, 2),
       );
+      try {
+        const diagnostics = parseOpenCodeBridgeResponse(
+          await bridgeProbe(shell, OPENCODE_BRIDGE_DIAGNOSTICS_URL, 2),
+        );
+        if (diagnostics?.ok === true) readTelemetry(diagnostics);
+      } catch {
+        // Diagnostics are additive; health still works without them.
+      }
       return {
         ok: true,
         version,
         models,
         ...(cooldownCount === undefined ? {} : { cooldownCount }),
         ...(nextResetMs === undefined ? {} : { nextResetMs }),
+        ...optionalTelemetry(),
       };
     }
   } catch {
@@ -2283,9 +2450,15 @@ export async function probeOpenCodeBridgeHealth(
         error: "Cached models are unavailable.",
         ...(cooldownCount === undefined ? {} : { cooldownCount }),
         ...(nextResetMs === undefined ? {} : { nextResetMs }),
+        ...optionalTelemetry(),
       };
   }
-  return { ok: false, models: [], error: "OpenCode Bridge did not respond on port 8781." };
+  return {
+    ok: false,
+    models: [],
+    error: "OpenCode Bridge did not respond on port 8781.",
+    ...optionalTelemetry(),
+  };
 }
 
 async function bridgeLogDetail(shell: TerminalShell, fallback = ""): Promise<string> {

@@ -463,6 +463,34 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
     }
   }, [controller]);
 
+  const resetCooldowns = useCallback(async () => {
+    let message = "Bridge cooldowns reset. Network re-checked.";
+    try {
+      const response = await fetch("http://127.0.0.1:8781/v1/health/reset", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ restart: true }),
+      });
+      if (response.ok === false) throw new Error(`HTTP ${response.status}`);
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    try {
+      showToast(message);
+    } catch {
+      // The host toast bridge may be unavailable in a bare test or preview host.
+    }
+  }, []);
+
+  const isCooldownError = (message?: string, title?: string) =>
+    /free usage limit|free[-_ ]?limit|FreeUsageLimitError|\b429\b|rate[ -]?limit|too many requests|quota exceed|resource_exhausted/i.test(
+      `${title ?? ""}\n${message ?? ""}`,
+    );
+  const resetAction = () => ({
+    label: "Reset Cooldowns",
+    onClick: () => void resetCooldowns(),
+  });
+
   // The newest failure gets Retry (and Sign in for a rejected login) on whichever notice shows it.
   const failure = !running && !state.recovery ? state.failure : undefined;
   const failureActions = failure && {
@@ -476,8 +504,22 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
       : undefined,
     secondaryAction: failure.signIn
       ? { label: "Sign in", onClick: () => setSettingsOpen(true) }
-      : undefined,
+      : isCooldownError(failure.message, failure.title)
+        ? resetAction()
+        : undefined,
   };
+  const noticeActionProps = (message?: string, title?: string) => {
+    const base: {
+      title?: string;
+      action?: { label: string; onClick: () => void; disabled?: boolean };
+      secondaryAction?: { label: string; onClick: () => void; disabled?: boolean };
+    } = failureActions ? { ...failureActions } : title ? { title } : {};
+    if (!isCooldownError(message, base.title ?? title)) return base;
+    if (base.secondaryAction) return base;
+    return { ...base, secondaryAction: resetAction() };
+  };
+  const quotaResetProps = (message?: string) =>
+    isCooldownError(message) ? { secondaryAction: resetAction() } : {};
   const stateErrorShown = Boolean(state.error && !turns.some((turn) => turn.error === state.error));
   const lastTurnError = turns[turns.length - 1]?.error;
 
@@ -682,7 +724,11 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
                 {turn.error && (
                   <ErrorNotice
                     message={turn.error}
-                    {...(turnIndex === turns.length - 1 && !stateErrorShown ? failureActions : {})}
+                    {...(turnIndex === turns.length - 1 && !stateErrorShown
+                      ? noticeActionProps(turn.error)
+                      : stateErrorShown && turnIndex === turns.length - 1
+                        ? {}
+                        : quotaResetProps(turn.error))}
                   />
                 )}
                 {!turn.streaming &&
@@ -708,9 +754,14 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
               !turns[turns.length - 1]?.answer && <WorkingIndicator label={workingLabel} />}
           </div>
         )}
-        {stateErrorShown && <ErrorNotice message={state.error!} {...failureActions} />}
+        {stateErrorShown && (
+          <ErrorNotice message={state.error!} {...noticeActionProps(state.error)} />
+        )}
         {failure && !stateErrorShown && !lastTurnError && (
-          <ErrorNotice message={failure.message} {...failureActions} />
+          <ErrorNotice
+            message={failure.message}
+            {...noticeActionProps(failure.message, failure.title)}
+          />
         )}
         {state.recovery && (
           <ErrorNotice

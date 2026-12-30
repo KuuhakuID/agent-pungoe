@@ -8,6 +8,7 @@
  */
 import type { CustomEndpoint } from "../providers/customEndpoints";
 import { sanitizeModelId } from "../providers/customModels";
+import { classifyError, formatUtcResetCountdown } from "../core/errorClassifier";
 
 export const OPENCODE_ZEN_BASE_URL = "https://opencode.ai/zen/v1";
 export const OPENCODE_ZEN_PROVIDER_ID = "opencode-zen";
@@ -82,6 +83,36 @@ export async function fetchZenFreeModels(
 const ZEN_RATE_LIMIT_GUIDANCE =
   "OpenCode Zen is rate-limited. Free models have a daily limit per network. Retry later, switch networks, or add your own OpenCode Go or Zen API key in Provider access.";
 
+const ZEN_REGION_GUIDANCE =
+  "OpenCode Zen is not available in your country or region. Switch to a supported network or configure another provider in Provider access.";
+
+const ZEN_SHAPE_GUIDANCE =
+  "OpenCode Zen rejected the request shape (403). This endpoint can only be used from within OpenCode; update the client or use a supported client.";
+
+const ZEN_OUTDATED_GUIDANCE =
+  "Your OpenCode client is outdated (426 Upgrade Required). Update the app or client before retrying.";
+
+const ZEN_AUTH_GUIDANCE =
+  "OpenCode Zen requires authentication (401). Add or refresh your OpenCode Zen API key in Provider access.";
+
+function retryAfterMsFrom(error: unknown): number | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const record = error as Record<string, unknown>;
+  if (typeof record.retryAfterMs === "number" && Number.isFinite(record.retryAfterMs)) {
+    return Math.max(0, record.retryAfterMs);
+  }
+  if (typeof record.retryAfter === "number" && Number.isFinite(record.retryAfter)) {
+    return Math.max(0, record.retryAfter * 1000);
+  }
+  const headers = record.headers;
+  if (headers && typeof (headers as { get?: unknown }).get === "function") {
+    const raw = (headers as { get: (name: string) => string | null }).get("retry-after");
+    const seconds = raw === null ? NaN : Number(raw);
+    if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  }
+  return undefined;
+}
+
 export function zenRateLimitGuidance(error: unknown): string | undefined {
   const { name, status, statusCode, message } = (error ?? {}) as Record<string, unknown>;
   const detail = String(message ?? error);
@@ -92,22 +123,38 @@ export function zenRateLimitGuidance(error: unknown): string | undefined {
     detail === ZEN_RATE_LIMIT_GUIDANCE ||
     /FreeUsageLimitError|(?:^|\bHTTP\s+)429\b/i.test(detail)
   ) {
-    return ZEN_RATE_LIMIT_GUIDANCE;
+    return `${ZEN_RATE_LIMIT_GUIDANCE} ${formatUtcResetCountdown(Date.now(), retryAfterMsFrom(error))}`;
   }
-  return undefined;
+  const kind = classifyError(error).kind;
+  switch (kind) {
+    case "rate-limit":
+      return `${ZEN_RATE_LIMIT_GUIDANCE} ${formatUtcResetCountdown(Date.now(), retryAfterMsFrom(error))}`;
+    case "region-blocked":
+      return ZEN_REGION_GUIDANCE;
+    case "shape-rejected":
+      return ZEN_SHAPE_GUIDANCE;
+    case "client-outdated":
+      return ZEN_OUTDATED_GUIDANCE;
+    case "auth-required":
+      return ZEN_AUTH_GUIDANCE;
+    default:
+      return undefined;
+  }
 }
 
 export type ZenHealth = "Zen Ready" | "Offline (Cached)" | "429 Rate Limited";
 
 export function zenHealthLabel(probe: ZenHealth, latestZenError?: unknown): ZenHealth {
-  return zenRateLimitGuidance(latestZenError) ? "429 Rate Limited" : probe;
+  return latestZenError !== undefined && classifyError(latestZenError).kind === "rate-limit"
+    ? "429 Rate Limited"
+    : probe;
 }
 
 export async function probeZenHealth(fetchFn: typeof fetch): Promise<ZenHealth> {
   let rateLimited = false;
   const models = await fetchZenFreeModels(async (input, init) => {
     const response = await fetchFn(input, init);
-    rateLimited = Boolean(zenRateLimitGuidance(response));
+    rateLimited = classifyError(response).kind === "rate-limit";
     return response;
   });
   return rateLimited

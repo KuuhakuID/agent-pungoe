@@ -94,17 +94,19 @@ vi.mock("node:fs/promises", () => ({
   },
   mkdir: async () => {},
   writeFile: async (file: string, body: string) => {
-    writes.push(file);
+    if (file.includes("sessions.json")) writes.push(file);
     pending.set(file, body);
   },
   rename: async (from: string, to: string) => {
-    if (failRename) throw new Error("disk error");
-    renamed.push(to);
-    persisted = JSON.parse(pending.get(from)!);
+    if (failRename && to.endsWith("sessions.json")) throw new Error("disk error");
+    if (to.endsWith("sessions.json")) {
+      renamed.push(to);
+      persisted = JSON.parse(pending.get(from)!);
+    }
     pending.delete(from);
   },
   unlink: async (file: string) => {
-    removed.push(file);
+    if (file.includes("sessions.json")) removed.push(file);
     pending.delete(file);
   },
 }));
@@ -768,12 +770,13 @@ it.each(["127.0.0.1:8781", "localhost:8781", "[::1]:8781", "127.0.0.1", "localho
 
 it("reports bridge version without cwd and checks a supplied health token", async () => {
   const health = await request([], false, false, "health");
-  expect(JSON.parse(health.chunks[0]!)).toEqual({
+  expect(JSON.parse(health.chunks[0]!)).toMatchObject({
     ok: true,
-    version: "1.2.3",
+    version: "1.3.0",
     models: expect.any(Number),
     cooldownCount: 0,
     nextResetMs: 0,
+    egressGeneration: 0,
   });
   expect(health.headers.vary).toBe("Origin");
   expect(health.headers["access-control-allow-origin"]).toBeUndefined();
@@ -875,20 +878,26 @@ it("shares the service lookup and one restart across simultaneous stale 401s", a
   expect(serviceReads).toBe(3);
 });
 
-it("keeps separate egress baselines for each probe and IP family", async () => {
-  await request();
-  ip = "2001:db8::1";
-  await request();
-  probe = (url) =>
-    url.includes("ipify") ? new Response("offline") : new Response("ip=192.0.2.99\n");
-  await request();
-  probe = undefined;
-  ip = "192.0.2.1";
-  await request();
-  expect(restarts).toBe(0);
-  ip = "2001:db8::2";
-  await request();
-  expect(restarts).toBe(1);
+it("detects cross-family IPv4 and IPv6 egress block switches and deduplicates same /64", async () => {
+  const base = Date.now();
+  const nowSpy = vi.spyOn(Date, "now").mockReturnValue(base);
+  try {
+    await request();
+    ip = "2001:db8::1";
+    nowSpy.mockReturnValue(base + 11_000);
+    await request();
+    expect(restarts).toBe(1);
+    ip = "2001:db8::2";
+    nowSpy.mockReturnValue(base + 22_000);
+    await request();
+    expect(restarts).toBe(1);
+    ip = "2001:db8:0:1::1";
+    nowSpy.mockReturnValue(base + 33_000);
+    await request();
+    expect(restarts).toBe(2);
+  } finally {
+    nowSpy.mockRestore();
+  }
 });
 
 it.each([true, false])(
@@ -1041,12 +1050,19 @@ it("returns a persistent service 401 after one controlled restart", async () => 
 });
 
 it("restarts once and re-forks with full history on egress change", async () => {
-  await request();
-  ip = "192.0.2.2";
-  await request([system, user, { ...user, content: "again" }]);
-  expect(restarts).toBe(1);
-  expect(forks).toBe(2);
-  expect(prompts[1]).toContain("system: instructions\n\nuser: first\n\nuser: again");
+  const base = Date.now();
+  const nowSpy = vi.spyOn(Date, "now").mockReturnValue(base);
+  try {
+    await request();
+    ip = "192.0.2.2";
+    nowSpy.mockReturnValue(base + 11_000);
+    await request([system, user, { ...user, content: "again" }]);
+    expect(restarts).toBe(1);
+    expect(forks).toBe(2);
+    expect(prompts[1]).toContain("system: instructions\n\nuser: first\n\nuser: again");
+  } finally {
+    nowSpy.mockRestore();
+  }
 });
 
 it("accepts the fast trace probe when ipify is invalid", async () => {

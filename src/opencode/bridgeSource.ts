@@ -23,11 +23,13 @@ export const OPENCODE_BRIDGE_START = [
   "});",
 ].join("\n");
 export const OPENCODE_BRIDGE_PORT = 8781;
-export const OPENCODE_BRIDGE_VERSION = "1.2.3";
+export const OPENCODE_BRIDGE_VERSION = "1.3.0";
 export const OPENCODE_BRIDGE_PROVIDER_ID = "opencode-acode";
 export const OPENCODE_BRIDGE_NAME = "OpenCode Free (Acode)";
 export const OPENCODE_BRIDGE_BASE_URL = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/v1`;
 export const OPENCODE_BRIDGE_HEALTH_URL = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/health`;
+export const OPENCODE_BRIDGE_DIAGNOSTICS_URL = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/v1/diagnostics`;
+export const OPENCODE_BRIDGE_RESET_URL = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/v1/health/reset`;
 
 export type OpenCodeBridgeHealth = {
   ok: boolean;
@@ -36,6 +38,26 @@ export type OpenCodeBridgeHealth = {
   error?: string;
   cooldownCount?: number;
   nextResetMs?: number;
+  healthyCount?: number;
+  slowCount?: number;
+  egressGeneration?: number;
+  egressHash?: string | null;
+  lastWorkingModel?: string | null;
+  errorCounts?: Record<string, number>;
+  rankedModels?: Array<{
+    id: string;
+    status?: string;
+    ewmaMs?: number;
+    ok?: number;
+    fail?: number;
+    until?: number;
+  }>;
+  lastError?: {
+    kind?: string;
+    status?: number | null;
+    message?: string;
+    at?: number;
+  } | null;
 };
 
 export function parseOpenCodeBridgeModels(raw: string): string[] {
@@ -54,6 +76,26 @@ export function parseOpenCodeBridgeResponse(raw: string):
       models?: number;
       cooldownCount?: number;
       nextResetMs?: number;
+      healthyCount?: number;
+      slowCount?: number;
+      egressGeneration?: number;
+      egressHash?: string | null;
+      lastWorkingModel?: string | null;
+      errorCounts?: Record<string, number>;
+      rankedModels?: Array<{
+        id: string;
+        status?: string;
+        ewmaMs?: number;
+        ok?: number;
+        fail?: number;
+        until?: number;
+      }>;
+      lastError?: {
+        kind?: string;
+        status?: number | null;
+        message?: string;
+        at?: number;
+      } | null;
       data?: Array<{ id?: string }>;
     }
   | undefined {

@@ -13,6 +13,7 @@ const flags = [
   ["webRelay", "Web relay"],
   ["shadowGitEnabled", "Shadow Git checkpoints"],
   ["autoRefreshCatalogs", "Auto-refresh model catalogs"],
+  ["autoFailoverToByok", "Auto-failover to BYOK on quota limit"],
 ] as const;
 const limits = [
   ["subagentMaxTurns", "Subagent turns (0 = unlimited)", 0, 10000],

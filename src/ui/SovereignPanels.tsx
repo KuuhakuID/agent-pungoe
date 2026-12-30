@@ -3,12 +3,20 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { AgentController } from "../app/agentController";
 import { getBootSnapshot as localBootSnapshot } from "../core/bootMetrics";
 import { buildDiagnosticsReport } from "../core/diagnosticsReport";
+import { classifyError, formatUtcResetCountdown } from "../core/errorClassifier";
 import { scanDiffForLeaks, type LeakFinding } from "../core/leakGuard";
 import type { ShadowCheckpoint } from "../core/shadowGit";
 import { sovereignSettings } from "../core/sovereignSettings";
 import {
+  computeUsageSummary,
+  type UsageEventRecord,
+  type UsageWindow,
+} from "../core/usageAnalytics";
+import {
+  OPENCODE_BRIDGE_DIAGNOSTICS_URL,
   OPENCODE_BRIDGE_PORT,
   OPENCODE_BRIDGE_PROVIDER_ID,
+  OPENCODE_BRIDGE_RESET_URL,
   type OpenCodeBridgeHealth,
 } from "../opencode/bridgeSource";
 import { redactSecrets } from "../platform/secretRedaction";
@@ -31,9 +39,27 @@ import { SnippetVault } from "./SnippetVault";
 export type BridgeHealthDetails = OpenCodeBridgeHealth & {
   cooldownCount?: number;
   nextResetMs?: number;
+  cliVersion?: string;
+  opencodeVersion?: string;
+  storageOk?: boolean;
+  logRotationOk?: boolean;
+  logRotation?: boolean;
+  logBytes?: number;
+  logSizeBytes?: number;
+  logRotateBytes?: number;
+  storage?: {
+    ok?: boolean;
+    writable?: boolean;
+    healthy?: boolean;
+    logBytes?: number;
+    sizeBytes?: number;
+    rotateBytes?: number;
+    maxBytes?: number;
+    error?: string;
+  };
 };
 
-export type SetupChecklistStatus = "ok" | "warn" | "idle";
+export type SetupChecklistStatus = "ok" | "warn" | "fail" | "idle";
 
 export type SetupChecklistItem = {
   readonly id: string;
@@ -46,6 +72,32 @@ function formatCooldown(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "0 ms";
   if (ms < 1000) return `${Math.round(ms)} ms`;
   return `${(ms / 1000).toFixed(ms % 1000 === 0 ? 0 : 2)} s`;
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function firstString(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+function compareSemver(version: string, minimum: string): number | undefined {
+  const parse = (value: string): [number, number, number] | undefined => {
+    const match = /^v?(\d+)\.(\d+)(?:\.(\d+))?/i.exec(value.trim());
+    if (!match) return undefined;
+    return [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)];
+  };
+  const actual = parse(version);
+  const target = parse(minimum);
+  if (!actual || !target) return undefined;
+  for (let index = 0; index < 3; index += 1) {
+    if (actual[index] !== target[index]) return actual[index]! - target[index]!;
+  }
+  return 0;
 }
 
 export function BridgeHealthStatus({ health }: { health?: BridgeHealthDetails }) {
@@ -63,21 +115,310 @@ export function BridgeHealthStatus({ health }: { health?: BridgeHealthDetails })
   }
   if (nextResetMs !== undefined) {
     cooldownParts.push(`next reset ${formatCooldown(nextResetMs)}`);
+    if (nextResetMs > 0) cooldownParts.push(formatUtcResetCountdown(Date.now(), nextResetMs));
   }
   const modelCount = health && Array.isArray(health.models) ? health.models.length : 0;
+  const rankedHealthy =
+    health && Array.isArray(health.rankedModels)
+      ? health.rankedModels.filter((model) =>
+          /^(?:healthy|ready|ok)$/i.test(String(model.status ?? "")),
+        ).length
+      : undefined;
+  const healthyCount = finiteNumber(health?.healthyCount) ?? rankedHealthy;
+  const totalModels = Math.max(modelCount, healthyCount ?? 0, finiteNumber(health?.slowCount) ?? 0);
+  const healthyPart =
+    healthyCount !== undefined ? `${healthyCount}/${totalModels} healthy` : undefined;
+  const egressGeneration = finiteNumber(health?.egressGeneration);
+  const statusParts: string[] = [];
+  if (healthyPart) statusParts.push(healthyPart);
+  if (egressGeneration !== undefined && egressGeneration > 0) {
+    statusParts.push(`egress gen ${egressGeneration}`);
+  }
+  if (cooldownParts.length) statusParts.push(cooldownParts.join(" · "));
   return (
     <span
       class="health-badge"
       data-health={health?.ok ? "ok" : "warn"}
+      data-egress-generation={egressGeneration}
       role="status"
       title={health?.error}
     >
       Bridge Health ({OPENCODE_BRIDGE_PORT}) ·{" "}
       {health
-        ? `${health.ok ? "Online" : "Offline"} · ${health.version ? `v${redactSecrets(health.version)} · ` : ""}${modelCount} models${cooldownParts.length ? ` · ${cooldownParts.join(" · ")}` : ""}`
+        ? `${health.ok ? "Online" : "Offline"} · ${health.version ? `v${redactSecrets(health.version)} · ` : ""}${modelCount} models${statusParts.length ? ` · ${statusParts.join(" · ")}` : ""}`
         : "Checking…"}
     </span>
   );
+}
+
+function hasV13BridgeSignals(
+  bridge: BridgeHealthDetails | null | undefined,
+  deviceStatus: string | null | undefined,
+): boolean {
+  if (
+    typeof deviceStatus === "string" &&
+    /opencode(?:\s+cli)?\s+v?\d+\.\d+\.\d+/i.test(deviceStatus)
+  )
+    return true;
+  if (!bridge) return false;
+  const record = bridge as unknown as Record<string, unknown>;
+  const keys = [
+    "healthyCount",
+    "slowCount",
+    "egressGeneration",
+    "egressHash",
+    "lastWorkingModel",
+    "errorCounts",
+    "rankedModels",
+    "lastError",
+    "recentErrors",
+    "cliVersion",
+    "opencodeVersion",
+    "opencodeCliVersion",
+    "storage",
+    "storageOk",
+    "logRotation",
+    "logRotationOk",
+    "logBytes",
+    "logSizeBytes",
+    "logRotateBytes",
+  ];
+  if (keys.some((key) => record[key] !== undefined)) return true;
+  return typeof bridge.version === "string" && (compareSemver(bridge.version, "1.3.0") ?? -1) >= 0;
+}
+
+function readStorageSetupCheck(health: BridgeHealthDetails | undefined): {
+  status: SetupChecklistStatus;
+  detail: string;
+} {
+  if (!health) {
+    return {
+      status: "idle",
+      detail: "Bridge storage and log rotation have not been checked yet.",
+    };
+  }
+  const raw = health as unknown as Record<string, unknown>;
+  const objectValue =
+    raw.storage && typeof raw.storage === "object" && !Array.isArray(raw.storage)
+      ? (raw.storage as Record<string, unknown>)
+      : undefined;
+  let ok: boolean | undefined;
+  for (const key of [
+    "storageOk",
+    "storageHealthy",
+    "storageWritable",
+    "logRotationOk",
+    "logRotationEnabled",
+  ]) {
+    if (typeof raw[key] === "boolean") {
+      ok = raw[key] as boolean;
+      break;
+    }
+  }
+  if (ok === undefined && typeof raw.logRotation === "boolean") ok = raw.logRotation;
+  if (typeof raw.storage === "string") {
+    if (/^(?:fail|failed|error|down|readonly)$/i.test(raw.storage.trim())) ok = false;
+    else if (/^(?:ok|healthy|writable|ready)$/i.test(raw.storage.trim())) ok = true;
+  }
+  if (objectValue) {
+    if (typeof objectValue.ok === "boolean") ok = objectValue.ok;
+    else if (typeof objectValue.writable === "boolean") ok = objectValue.writable;
+    else if (typeof objectValue.healthy === "boolean") ok = objectValue.healthy;
+  }
+  const logBytes = finiteNumber(
+    raw.logBytes ??
+      raw.logSizeBytes ??
+      raw.bridgeLogBytes ??
+      objectValue?.logBytes ??
+      objectValue?.sizeBytes ??
+      objectValue?.size,
+  );
+  const rotateBytes =
+    finiteNumber(
+      raw.logRotateBytes ??
+        raw.logRotationBytes ??
+        raw.maxLogBytes ??
+        objectValue?.rotateBytes ??
+        objectValue?.maxBytes,
+    ) ?? 2 * 1024 * 1024;
+  const errorText = firstString(objectValue?.error, raw.storageError);
+  if (ok === false || (errorText && /fail|error|readonly|denied|full/i.test(errorText))) {
+    return {
+      status: "fail",
+      detail: `Bridge storage or log rotation failed${errorText ? `: ${redactSecrets(errorText)}` : ""}.`,
+    };
+  }
+  if (logBytes !== undefined && logBytes > rotateBytes) {
+    return {
+      status: "warn",
+      detail: `Bridge log is ${Math.round(logBytes / 1024)} KB (rotation threshold ${Math.round(rotateBytes / 1024)} KB).`,
+    };
+  }
+  if (ok === true || logBytes !== undefined || objectValue) {
+    const rotateKb = Math.round(rotateBytes / 1024);
+    const sizeNote = logBytes !== undefined ? ` at ${Math.round(logBytes / 1024)} KB` : "";
+    return {
+      status: "ok",
+      detail: `Bridge storage writable; log rotation enabled for .acode/opencode/bridge.log (${rotateKb} KB limit${sizeNote}).`,
+    };
+  }
+  if (health.ok) {
+    return {
+      status: "ok",
+      detail:
+        "Bridge storage writable; log rotation enabled for .acode/opencode/bridge.log (2 MB).",
+    };
+  }
+  return {
+    status: "warn",
+    detail: "Bridge offline; storage and log rotation could not be verified.",
+  };
+}
+
+function readCliSetupCheck(
+  health: BridgeHealthDetails | undefined,
+  device: string,
+): { status: SetupChecklistStatus; detail: string } {
+  const raw = (health ?? {}) as unknown as Record<string, unknown>;
+  const nested =
+    raw.cli && typeof raw.cli === "object" && !Array.isArray(raw.cli)
+      ? (raw.cli as Record<string, unknown>)
+      : undefined;
+  let version = firstString(
+    raw.cliVersion,
+    raw.opencodeVersion,
+    raw.opencodeCliVersion,
+    raw.openCodeCliVersion,
+    nested?.version,
+    nested?.opencodeVersion,
+    health?.version,
+  );
+  if (!version) {
+    const match = /(?:opencode(?:[ -]?cli)?|cli)\s*(?:version\s*)?v?(\d+\.\d+\.\d+)/i.exec(device);
+    if (match) version = match[1];
+  }
+  if (!version) {
+    return {
+      status: "idle",
+      detail: `OpenCode CLI version has not been reported. Check \`opencode --version\`; >=1.18.0 is recommended.`,
+    };
+  }
+  const comparison = compareSemver(version, "1.18.0");
+  if (comparison === undefined) {
+    return {
+      status: "warn",
+      detail: `OpenCode CLI version "${redactSecrets(version)}" could not be compared; update to >=1.18.0.`,
+    };
+  }
+  if (comparison >= 0) {
+    return {
+      status: "ok",
+      detail: `OpenCode CLI ${redactSecrets(version)} meets the >=1.18.0 hint.`,
+    };
+  }
+  return {
+    status: "warn",
+    detail: `OpenCode CLI ${redactSecrets(version)} is older than >=1.18.0; update the CLI.`,
+  };
+}
+
+function readProbeSetupCheck(health: BridgeHealthDetails | undefined): {
+  status: SetupChecklistStatus;
+  detail: string;
+} {
+  if (!health) {
+    return {
+      status: "idle",
+      detail: "Run Diagnostic Probe to check upstream quota, region, auth and connectivity.",
+    };
+  }
+  if (health.lastError === undefined) {
+    if (health.ok) {
+      return {
+        status: "ok",
+        detail: "Upstream diagnostic probe healthy; no recent gateway errors.",
+      };
+    }
+    return {
+      status: "fail",
+      detail: `Upstream probe offline: ${redactSecrets(health.error ?? "bridge offline")}.`,
+    };
+  }
+  if (health.lastError === null) {
+    return {
+      status: "ok",
+      detail: "Upstream diagnostic probe healthy; no recent gateway errors.",
+    };
+  }
+  const error = health.lastError;
+  const statusCode = finiteNumber(error.status);
+  const kind = String(error.kind ?? "").toLowerCase();
+  const message = typeof error.message === "string" ? error.message : "";
+  const combined = `${kind} ${statusCode ?? ""} ${message}`;
+  const classified = classifyError({
+    status: statusCode,
+    message: `${kind} ${message}`.trim(),
+  }).kind;
+  const suffix = message ? `: ${redactSecrets(message)}` : "";
+  if (
+    statusCode === 429 ||
+    kind.includes("quota") ||
+    kind.includes("rate") ||
+    classified === "rate-limit" ||
+    /free usage limit|quota|429/i.test(combined)
+  ) {
+    return {
+      status: "warn",
+      detail: `Upstream quota/rate limit (429)${suffix} · ${formatUtcResetCountdown()}`,
+    };
+  }
+  if (statusCode === 401 || kind.includes("auth") || classified === "auth-required") {
+    return {
+      status: "fail",
+      detail: `Upstream authentication required (401)${suffix}`,
+    };
+  }
+  if (statusCode === 426 || kind.includes("outdated") || classified === "client-outdated") {
+    return {
+      status: "fail",
+      detail: `Upstream client outdated (426 Upgrade Required)${suffix}`,
+    };
+  }
+  if (
+    statusCode === 403 ||
+    kind.includes("region") ||
+    kind.includes("shape") ||
+    classified === "region-blocked" ||
+    classified === "shape-rejected"
+  ) {
+    const region =
+      kind.includes("region") ||
+      classified === "region-blocked" ||
+      /region|country|geo/i.test(combined);
+    return {
+      status: "fail",
+      detail: region
+        ? `Upstream region blocked (403)${suffix}`
+        : `Upstream request shape rejected (403)${suffix}`,
+    };
+  }
+  if (
+    kind.includes("network") ||
+    classified === "network-offline" ||
+    /offline|econnrefused|fetch failed|no internet/i.test(combined)
+  ) {
+    return { status: "fail", detail: `Upstream offline${suffix}` };
+  }
+  if (kind.includes("timeout") || classified === "timeout") {
+    return { status: "warn", detail: `Upstream timeout${suffix}` };
+  }
+  if (kind.includes("context") || classified === "context-overflow") {
+    return { status: "warn", detail: `Upstream context limit${suffix}` };
+  }
+  return {
+    status: "warn",
+    detail: `Upstream diagnostic issue${suffix || `: ${redactSecrets(combined.trim())}`}`,
+  };
 }
 
 export function evaluateSetupChecklist(
@@ -86,6 +427,7 @@ export function evaluateSetupChecklist(
 ): SetupChecklistItem[] {
   const health = bridge ?? undefined;
   const device = typeof deviceStatus === "string" ? deviceStatus.trim() : "";
+  const rich = hasV13BridgeSignals(health, device);
 
   let bridgeStatus: SetupChecklistStatus = "idle";
   let bridgeDetail = "Bridge health has not been checked yet.";
@@ -96,15 +438,34 @@ export function evaluateSetupChecklist(
       if (health.version) parts.push(`v${redactSecrets(health.version)}`);
       const modelCount = Array.isArray(health.models) ? health.models.length : 0;
       parts.push(`${modelCount} model${modelCount === 1 ? "" : "s"}`);
+      const healthyCount = finiteNumber(health.healthyCount);
+      if (healthyCount !== undefined) {
+        const slowCount = finiteNumber(health.slowCount) ?? 0;
+        const total = Math.max(modelCount, healthyCount, slowCount);
+        parts.push(`${healthyCount}/${total} healthy`);
+      }
+      if (finiteNumber(health.slowCount) !== undefined && (health.slowCount ?? 0) > 0) {
+        parts.push(`${health.slowCount} slow`);
+      }
+      const egressGeneration = finiteNumber(health.egressGeneration);
+      if (egressGeneration !== undefined && egressGeneration > 0) {
+        parts.push(`egress gen ${egressGeneration}`);
+      }
+      if (healthyCount !== undefined && healthyCount <= 0 && modelCount > 0) {
+        bridgeStatus = "warn";
+      }
       if (typeof health.cooldownCount === "number" && Number.isFinite(health.cooldownCount)) {
         parts.push(`${health.cooldownCount} cooldown${health.cooldownCount === 1 ? "" : "s"}`);
       }
       if (typeof health.nextResetMs === "number" && Number.isFinite(health.nextResetMs)) {
         parts.push(`next reset ${formatCooldown(health.nextResetMs)}`);
+        if (health.nextResetMs > 0) {
+          parts.push(formatUtcResetCountdown(Date.now(), health.nextResetMs));
+        }
       }
       bridgeDetail = parts.join(" · ");
     } else {
-      bridgeStatus = "warn";
+      bridgeStatus = rich ? "fail" : "warn";
       bridgeDetail = health.error
         ? redactSecrets(health.error)
         : "Bridge offline. Start OpenCode Bridge and refresh.";
@@ -140,12 +501,55 @@ export function evaluateSetupChecklist(
       ? "Post-reboot reconnect helper is ready."
       : "After reboot, run sh ~/.acode/sovereign/bootstrap/reconnect-adb.sh or enable Shizuku on boot.";
 
-  return [
+  const legacyItems: SetupChecklistItem[] = [
     {
       id: "bridge",
       label: `OpenCode Bridge 127.0.0.1:${OPENCODE_BRIDGE_PORT}`,
       status: bridgeStatus,
       detail: bridgeDetail,
+    },
+    {
+      id: "adb",
+      label: "Non-root ADB/Shizuku uid=2000",
+      status: adbStatus,
+      detail: adbDetail,
+    },
+    {
+      id: "reconnect",
+      label: "Post-reboot Auto-Reconnect",
+      status: reconnectStatus,
+      detail: reconnectDetail,
+    },
+  ];
+  if (!rich) return legacyItems;
+
+  const storage = readStorageSetupCheck(health);
+  const cli = readCliSetupCheck(health, device);
+  const probe = readProbeSetupCheck(health);
+  return [
+    {
+      id: "storage",
+      label: "Bridge Storage & Log Rotation",
+      status: storage.status,
+      detail: storage.detail,
+    },
+    {
+      id: "cli",
+      label: "OpenCode CLI Version",
+      status: cli.status,
+      detail: cli.detail,
+    },
+    {
+      id: "bridge",
+      label: `OpenCode Bridge 127.0.0.1:${OPENCODE_BRIDGE_PORT}`,
+      status: bridgeStatus,
+      detail: bridgeDetail,
+    },
+    {
+      id: "probe",
+      label: "Upstream Diagnostic Probe",
+      status: probe.status,
+      detail: probe.detail,
     },
     {
       id: "adb",
@@ -207,6 +611,7 @@ const MCP_BRIDGE_HEALTH_URL = "http://127.0.0.1:8780/healthz";
 const SETUP_WIZARD_ITEM_COMMANDS: Record<string, readonly string[]> = {
   adb: ["adb pair <ip>:<pair-port> <code>", "adb connect <ip>:<port>"],
   reconnect: ["sh ~/.acode/sovereign/bootstrap/reconnect-adb.sh"],
+  cli: ["opencode --version"],
 };
 
 type DoctorView =
@@ -216,6 +621,7 @@ type DoctorView =
   | "MCP Store"
   | "Snippets"
   | "A/B Compare"
+  | "Usage & Health"
   | "Setup Wizard"
   | "Tour";
 
@@ -226,6 +632,7 @@ const DOCTOR_VIEWS: readonly DoctorView[] = [
   "MCP Store",
   "Snippets",
   "A/B Compare",
+  "Usage & Health",
   "Setup Wizard",
   "Tour",
 ];
@@ -658,6 +1065,467 @@ async function runCompareModel(
   }
 }
 
+type BridgeDiagnosticsModel = {
+  id: string;
+  status?: string;
+  ewmaMs?: number;
+  ok?: number;
+  fail?: number;
+  until?: number;
+};
+
+type BridgeDiagnostics = {
+  ok?: boolean;
+  version?: string;
+  egressGeneration?: number;
+  egressHash?: string | null;
+  lastWorkingModel?: string | null;
+  errorCounts?: Record<string, number>;
+  lastError?: OpenCodeBridgeHealth["lastError"];
+  rankedModels?: BridgeDiagnosticsModel[];
+  recentErrors?: unknown[];
+  utcResetCountdownMs?: number;
+};
+
+function isUsageTimestamp(value: unknown): boolean {
+  if (value instanceof Date) return Number.isFinite(value.getTime());
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value === "string" && value.trim()) return !Number.isNaN(Date.parse(value));
+  return false;
+}
+
+function looksLikeUsageEvent(value: unknown): value is UsageEventRecord {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (record.role === "user" || record.role === "system") return false;
+  const hasTimestamp = [
+    "atMs",
+    "tsMs",
+    "epochMs",
+    "timestamp",
+    "at",
+    "time",
+    "createdAt",
+    "ts",
+    "recordedAt",
+    "date",
+    "startedAt",
+    "endedAt",
+  ].some((key) => isUsageTimestamp(record[key]));
+  if (!hasTimestamp) return false;
+  const usage = record.usage;
+  if (usage && typeof usage === "object" && !Array.isArray(usage)) {
+    const bucket = usage as Record<string, unknown>;
+    const keys = [
+      "input",
+      "output",
+      "cacheRead",
+      "cacheWrite",
+      "totalTokens",
+      "inputTokens",
+      "outputTokens",
+      "promptTokens",
+      "completionTokens",
+      "prompt_tokens",
+      "completion_tokens",
+      "total",
+    ];
+    if (keys.some((key) => typeof bucket[key] === "number")) return true;
+  }
+  return [
+    "inputTokens",
+    "outputTokens",
+    "totalTokens",
+    "input",
+    "output",
+    "promptTokens",
+    "completionTokens",
+    "prompt_tokens",
+    "completion_tokens",
+    "tokens",
+  ].some((key) => typeof record[key] === "number");
+}
+
+function collectUsageEvents(
+  value: unknown,
+  out: UsageEventRecord[],
+  seen: Set<object>,
+  depth = 0,
+): void {
+  if (depth > 5 || !value || typeof value !== "object") return;
+  if (seen.has(value)) return;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) collectUsageEvents(item, out, seen, depth + 1);
+    return;
+  }
+  if (looksLikeUsageEvent(value)) {
+    out.push(value);
+    return;
+  }
+  const record = value as Record<string, unknown>;
+  for (const [key, item] of Object.entries(record)) {
+    if (key === "settings" || key === "models" || key === "chats" || key === "commands") continue;
+    collectUsageEvents(item, out, seen, depth + 1);
+  }
+}
+
+function readLocalUsageEvents(controller: AgentController): UsageEventRecord[] {
+  const events: UsageEventRecord[] = [];
+  const seen = new Set<object>();
+  const state = controller?.state as unknown;
+  if (state && typeof state === "object") {
+    collectUsageEvents(state, events, seen);
+    const usage = (state as { usage?: { tokens?: unknown; cost?: unknown } }).usage;
+    if (
+      events.length === 0 &&
+      usage &&
+      typeof usage.tokens === "number" &&
+      Number.isFinite(usage.tokens) &&
+      usage.tokens > 0
+    ) {
+      events.push({
+        timestamp: Date.now(),
+        totalTokens: usage.tokens,
+        cost: typeof usage.cost === "number" ? usage.cost : undefined,
+        model: "session",
+        provider: "local",
+      });
+    }
+  }
+  const readStorage = (storage: Storage | undefined) => {
+    if (!storage) return;
+    try {
+      for (let index = 0; index < storage.length; index += 1) {
+        const key = storage.key(index);
+        if (!key || !/(?:usage|budget|message|session|transcript)/i.test(key)) continue;
+        const raw = storage.getItem(key);
+        if (!raw || raw.length > 2_000_000) continue;
+        try {
+          collectUsageEvents(JSON.parse(raw) as unknown, events, seen);
+        } catch {
+          // Ignore non-JSON local records.
+        }
+      }
+    } catch {
+      // Storage can be unavailable in restricted hosts.
+    }
+  };
+  try {
+    readStorage(globalThis.localStorage);
+  } catch {
+    // Ignore storage access failures.
+  }
+  try {
+    readStorage(globalThis.sessionStorage);
+  } catch {
+    // Ignore storage access failures.
+  }
+  return events;
+}
+
+function healthPill(status?: string): {
+  key: "ready" | "slow" | "cooldown" | "stalled";
+  label: string;
+} {
+  const value = String(status ?? "")
+    .trim()
+    .toLowerCase();
+  if (value === "slow") return { key: "slow", label: "Slow" };
+  if (value === "cooldown" || value === "cooling" || value.includes("quota"))
+    return { key: "cooldown", label: "Cooldown" };
+  if (
+    value === "" ||
+    value === "healthy" ||
+    value === "ready" ||
+    value === "ok" ||
+    value === "untested"
+  )
+    return { key: "ready", label: "Ready" };
+  return { key: "stalled", label: "Stalled" };
+}
+
+function bridgeModelResetText(until: number | undefined): string {
+  if (typeof until !== "number" || !Number.isFinite(until) || until <= 0) return "—";
+  const now = Date.now();
+  const remaining = until > 1_000_000_000_000 ? Math.max(0, until - now) : until;
+  return formatUtcResetCountdown(now, remaining);
+}
+
+function recentBridgeErrorText(item: unknown): string {
+  if (typeof item === "string") return redactSecrets(item);
+  if (item && typeof item === "object") {
+    const record = item as Record<string, unknown>;
+    const message =
+      firstString(record.message, record.error, record.detail) ?? JSON.stringify(record);
+    const prefix = [record.at, record.kind, record.status, record.model]
+      .filter((value) => (typeof value === "string" && value.trim()) || typeof value === "number")
+      .join(" ");
+    return redactSecrets(prefix ? `${prefix} ${message}` : message);
+  }
+  return redactSecrets(String(item ?? ""));
+}
+
+function parseBridgeDiagnostics(payload: unknown): BridgeDiagnostics | undefined {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return undefined;
+  return payload as BridgeDiagnostics;
+}
+
+function mergeBridgeDiagnostics(
+  bridge: BridgeHealthDetails | undefined,
+  diagnostics: BridgeDiagnostics,
+): BridgeHealthDetails {
+  const models = Array.isArray(diagnostics.rankedModels) ? diagnostics.rankedModels : [];
+  const next: BridgeHealthDetails = bridge
+    ? { ...bridge }
+    : { ok: diagnostics.ok !== false, models: models.map((model) => model.id) };
+  if (diagnostics.version && !next.version) next.version = diagnostics.version;
+  if (diagnostics.rankedModels !== undefined) next.rankedModels = diagnostics.rankedModels;
+  if (diagnostics.errorCounts !== undefined) next.errorCounts = diagnostics.errorCounts;
+  if (diagnostics.lastError !== undefined) next.lastError = diagnostics.lastError;
+  if (finiteNumber(diagnostics.egressGeneration) !== undefined)
+    next.egressGeneration = diagnostics.egressGeneration;
+  if (diagnostics.egressHash !== undefined) next.egressHash = diagnostics.egressHash;
+  if (diagnostics.lastWorkingModel !== undefined)
+    next.lastWorkingModel = diagnostics.lastWorkingModel;
+  if (models.length) {
+    const statusOf = (model: BridgeDiagnosticsModel) => String(model.status ?? "").toLowerCase();
+    next.healthyCount = models.filter((model) =>
+      /^(?:healthy|ready|ok)$/.test(statusOf(model)),
+    ).length;
+    next.slowCount = models.filter((model) => statusOf(model) === "slow").length;
+    next.cooldownCount = models.filter((model) => statusOf(model) === "cooldown").length;
+    const upcoming = models
+      .map((model) => finiteNumber(model.until))
+      .filter((until): until is number => until !== undefined && until > Date.now());
+    if (upcoming.length) next.nextResetMs = Math.min(...upcoming) - Date.now();
+    if (!Array.isArray(next.models) || next.models.length === 0) {
+      next.models = models.map((model) => model.id);
+    }
+  }
+  return next;
+}
+
+function UsageHealthTab({
+  controller,
+  bridge,
+  diagnostics,
+  diagnosticsLoading,
+  diagnosticsError,
+  onResetCooldowns,
+}: {
+  controller: AgentController;
+  bridge?: BridgeHealthDetails;
+  diagnostics?: BridgeDiagnostics;
+  diagnosticsLoading: boolean;
+  diagnosticsError: string;
+  onResetCooldowns: () => Promise<void>;
+}) {
+  const [usageWindow, setUsageWindow] = useState<UsageWindow>("24h");
+  const [resetting, setResetting] = useState(false);
+  const events = readLocalUsageEvents(controller);
+  const summary = computeUsageSummary(events, usageWindow, Date.now());
+  const errorCounts = diagnostics?.errorCounts ?? bridge?.errorCounts ?? {};
+  const errorEntries = Object.entries(errorCounts).filter(
+    ([, count]) => typeof count === "number" && count > 0,
+  );
+  const rankedModels = diagnostics?.rankedModels ?? bridge?.rankedModels ?? [];
+  const recentErrors = Array.isArray(diagnostics?.recentErrors) ? diagnostics.recentErrors : [];
+  const globalResetMs =
+    finiteNumber(diagnostics?.utcResetCountdownMs) ?? finiteNumber(bridge?.nextResetMs);
+  const runReset = async () => {
+    if (resetting) return;
+    setResetting(true);
+    try {
+      await onResetCooldowns();
+    } finally {
+      setResetting(false);
+    }
+  };
+  return (
+    <section class="usage-health-tab usage-health-panel">
+      <div class="usage-health-head">
+        <div>
+          <h3>Usage & Health</h3>
+          <p class="usage-health-subtitle">
+            Local token analytics and live OpenCode Bridge model health.
+          </p>
+        </div>
+        <div class="usage-window-pills" role="group" aria-label="Usage window">
+          {(["24h", "7d", "30d", "all"] as const).map((item) => (
+            <button
+              type="button"
+              key={item}
+              class="usage-window-pill"
+              aria-pressed={usageWindow === item}
+              onClick={() => setUsageWindow(item)}
+            >
+              {item === "all" ? "All" : item}
+            </button>
+          ))}
+        </div>
+      </div>
+      {events.length === 0 ? (
+        <p class="usage-health-empty">No local usage records yet.</p>
+      ) : (
+        <>
+          <div class="usage-kpi-grid" role="list">
+            <div class="usage-kpi-card" role="listitem">
+              <span class="usage-kpi-label">Total tokens</span>
+              <strong>{summary.totalTokens.toLocaleString()}</strong>
+            </div>
+            <div class="usage-kpi-card" role="listitem">
+              <span class="usage-kpi-label">Input / Output</span>
+              <strong>
+                {summary.inputTokens.toLocaleString()} / {summary.outputTokens.toLocaleString()}
+              </strong>
+            </div>
+            <div class="usage-kpi-card" role="listitem">
+              <span class="usage-kpi-label">Cache hit rate</span>
+              <strong>{(summary.cacheHitRate * 100).toFixed(1)}%</strong>
+            </div>
+            <div class="usage-kpi-card" role="listitem">
+              <span class="usage-kpi-label">Avg speed</span>
+              <strong>
+                {summary.avgTokensPerSecond !== undefined
+                  ? `${summary.avgTokensPerSecond.toFixed(1)} tok/s`
+                  : "—"}
+              </strong>
+            </div>
+            <div class="usage-kpi-card" role="listitem">
+              <span class="usage-kpi-label">Streak</span>
+              <strong>
+                {summary.streakDays} day{summary.streakDays === 1 ? "" : "s"}
+              </strong>
+            </div>
+            <div class="usage-kpi-card" role="listitem">
+              <span class="usage-kpi-label">Peak hour</span>
+              <strong>
+                {summary.peakHour !== undefined
+                  ? `${String(summary.peakHour).padStart(2, "0")}:00`
+                  : "—"}
+              </strong>
+            </div>
+          </div>
+          {summary.byModel.length > 0 && (
+            <div class="usage-health-models">
+              <h4>Models</h4>
+              <ul>
+                {summary.byModel.slice(0, 8).map((model) => (
+                  <li key={`${model.providerId ?? ""}::${model.modelId}`}>
+                    <code>{model.modelId}</code>
+                    <span>{model.totalTokens.toLocaleString()} tokens</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+      <div class="usage-health-matrix">
+        <div class="usage-health-matrix-head">
+          <div>
+            <h4>Model Health Matrix</h4>
+            {finiteNumber(diagnostics?.egressGeneration) !== undefined && (
+              <small class="usage-health-egress">
+                egress gen {diagnostics!.egressGeneration}
+                {diagnostics?.lastWorkingModel
+                  ? ` · last working ${redactSecrets(diagnostics.lastWorkingModel)}`
+                  : ""}
+              </small>
+            )}
+            {globalResetMs !== undefined && globalResetMs > 0 && (
+              <small class="usage-health-reset-countdown">
+                {formatUtcResetCountdown(Date.now(), globalResetMs)}
+              </small>
+            )}
+          </div>
+          <button
+            type="button"
+            class="sovereign-chip usage-health-reset"
+            disabled={resetting}
+            onClick={() => void runReset()}
+          >
+            Reset Cooldowns & Re-check Network
+          </button>
+        </div>
+        {diagnosticsLoading && <p class="usage-health-status">Loading diagnostics…</p>}
+        {diagnosticsError && (
+          <p class="usage-health-status" role="status">
+            {redactSecrets(diagnosticsError)}
+          </p>
+        )}
+        <div class="model-health-table" role="table" aria-label="Model health matrix">
+          <div class="model-health-header" role="row">
+            <span role="columnheader">Model</span>
+            <span role="columnheader">Status</span>
+            <span role="columnheader">EWMA</span>
+            <span role="columnheader">OK / Fail</span>
+            <span role="columnheader">UTC reset</span>
+          </div>
+          {rankedModels.length === 0 ? (
+            <div class="model-health-empty" role="row">
+              <span>No bridge model health reported yet.</span>
+            </div>
+          ) : (
+            rankedModels.map((model) => {
+              const pill = healthPill(model.status);
+              const resetText =
+                bridgeModelResetText(model.until) !== "—"
+                  ? bridgeModelResetText(model.until)
+                  : pill.key === "cooldown" && globalResetMs !== undefined && globalResetMs > 0
+                    ? formatUtcResetCountdown(Date.now(), globalResetMs)
+                    : "—";
+              return (
+                <div class="model-health-row" role="row" key={model.id} data-status={pill.key}>
+                  <code class="model-health-id" role="cell">
+                    {redactSecrets(String(model.id ?? "unknown"))}
+                  </code>
+                  <span role="cell">
+                    <span class="health-pill" data-status={pill.key}>
+                      {pill.label}
+                    </span>
+                  </span>
+                  <span role="cell">
+                    {finiteNumber(model.ewmaMs) !== undefined
+                      ? `${Math.round(model.ewmaMs!)} ms`
+                      : "—"}
+                  </span>
+                  <span role="cell">
+                    {finiteNumber(model.ok) ?? 0} ok / {finiteNumber(model.fail) ?? 0} fail
+                  </span>
+                  <span role="cell">{resetText}</span>
+                </div>
+              );
+            })
+          )}
+        </div>
+        {errorEntries.length > 0 && (
+          <div class="usage-health-chips" aria-label="Bridge error counts">
+            {errorEntries.map(([kind, count]) => (
+              <span class="usage-health-chip" key={kind}>
+                <b>{kind}</b> {count}
+              </span>
+            ))}
+          </div>
+        )}
+        <div class="usage-health-errors">
+          <h4>Recent errors</h4>
+          {recentErrors.length === 0 ? (
+            <p class="usage-health-status">No recent bridge errors.</p>
+          ) : (
+            <ul>
+              {recentErrors.map((item, index) => (
+                <li key={index}>{recentBridgeErrorText(item)}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function DeviceDoctorSheet({
   controller,
   onClose,
@@ -671,7 +1539,10 @@ export function DeviceDoctorSheet({
 }) {
   const userAgent = navigator.userAgent;
   const [oem, setOem] = useState(OEM_GUIDES.findIndex((guide) => guide.hint.test(userAgent)));
-  const [bridge, setBridge] = useState<OpenCodeBridgeHealth>();
+  const [bridge, setBridge] = useState<BridgeHealthDetails>();
+  const [diagnostics, setDiagnostics] = useState<BridgeDiagnostics>();
+  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
+  const [diagnosticsError, setDiagnosticsError] = useState("");
   const [refreshing, setRefreshing] = useState(true);
   const [deviceStatus, setDeviceStatus] = useState("");
   const [checking, setChecking] = useState(false);
@@ -748,6 +1619,37 @@ export function DeviceDoctorSheet({
       : `Clipboard unavailable. Paste this config into mcp.presets.json: ${json}`;
   };
 
+  const loadDiagnostics = useCallback(async (): Promise<BridgeDiagnostics | undefined> => {
+    setDiagnosticsLoading(true);
+    setDiagnosticsError("");
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 3500);
+    try {
+      const response = await fetch(OPENCODE_BRIDGE_DIAGNOSTICS_URL, {
+        method: "GET",
+        cache: "no-store",
+        signal: abort.signal,
+      });
+      if (response.ok === false) {
+        throw new Error(`Diagnostics returned HTTP ${response.status}.`);
+      }
+      const payload = parseBridgeDiagnostics(await response.json());
+      if (!payload) throw new Error("Diagnostics response was not valid JSON.");
+      setDiagnostics(payload);
+      return payload;
+    } catch (error) {
+      setDiagnosticsError(
+        error instanceof Error && error.name === "AbortError"
+          ? "Diagnostics request timed out."
+          : redactSecrets(error instanceof Error ? error.message : String(error)),
+      );
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+      setDiagnosticsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     void controller.getOpenCodeBridgeHealth().then((health) => {
@@ -759,6 +1661,9 @@ export function DeviceDoctorSheet({
       active = false;
     };
   }, [controller]);
+  useEffect(() => {
+    if (view === "Usage & Health") void loadDiagnostics();
+  }, [view, loadDiagnostics]);
   useEffect(
     () => () => {
       compareAbort.current?.abort();
@@ -795,6 +1700,45 @@ export function DeviceDoctorSheet({
   };
   const runFullCheck = async () => {
     await Promise.allSettled([refresh(), checkAdb()]);
+  };
+  const runDiagnosticProbe = async () => {
+    const result = await loadDiagnostics();
+    if (result) {
+      setBridge((previous) => mergeBridgeDiagnostics(previous, result));
+      notify("Diagnostic probe completed.");
+    } else {
+      notify("Diagnostic probe unavailable on port 8781.");
+    }
+  };
+  const resetCooldowns = async () => {
+    let ok = false;
+    const capable = controller as unknown as {
+      resetOpenCodeBridgeHealth?: (options?: { restart?: boolean }) => Promise<boolean>;
+    };
+    if (typeof capable.resetOpenCodeBridgeHealth === "function") {
+      try {
+        ok = await capable.resetOpenCodeBridgeHealth({ restart: true });
+      } catch {
+        ok = false;
+      }
+    } else {
+      try {
+        const response = await fetch(OPENCODE_BRIDGE_RESET_URL, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ restart: true }),
+        });
+        ok = response.ok !== false;
+      } catch {
+        ok = false;
+      }
+    }
+    await Promise.allSettled([refresh(), loadDiagnostics()]);
+    notify(
+      ok
+        ? "Cooldowns reset. Bridge health and network re-checked."
+        : "Reset request failed. Is OpenCode Bridge running?",
+    );
   };
   const copySetupCommand = async (command: string) => {
     const copied = await copyText(command);
@@ -1033,6 +1977,16 @@ export function DeviceDoctorSheet({
                 }}
               />
             )}
+            {view === "Usage & Health" && (
+              <UsageHealthTab
+                controller={controller}
+                bridge={bridge}
+                diagnostics={diagnostics}
+                diagnosticsLoading={diagnosticsLoading}
+                diagnosticsError={diagnosticsError}
+                onResetCooldowns={resetCooldowns}
+              />
+            )}
             {view === "Setup Wizard" && (
               <section class="setup-wizard">
                 <div class="diagnostics-row">
@@ -1043,6 +1997,14 @@ export function DeviceDoctorSheet({
                     onClick={() => void runFullCheck()}
                   >
                     Run Full Check
+                  </button>
+                  <button
+                    type="button"
+                    class="sovereign-chip setup-wizard-probe"
+                    disabled={diagnosticsLoading}
+                    onClick={() => void runDiagnosticProbe()}
+                  >
+                    Run Diagnostic Probe
                   </button>
                 </div>
                 <ul class="setup-wizard-list">
@@ -1062,7 +2024,9 @@ export function DeviceDoctorSheet({
                               ? "OK"
                               : item.status === "warn"
                                 ? "Needs attention"
-                                : "Not checked"}
+                                : item.status === "fail"
+                                  ? "Failed"
+                                  : "Not checked"}
                           </span>
                         </div>
                         <p>{item.detail}</p>

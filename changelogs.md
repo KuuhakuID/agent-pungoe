@@ -1,3 +1,15 @@
+# 2.2.0
+
+Reliability and observability upgrade: **OpenCode Bridge v1.3.0** fixes network-switch cooldown handling, tracks per-network model health, adds diagnostics and error taxonomy, plus Unicode Context Guard, opt-in BYOK failover, a local Usage & Health dashboard, and Doctor v2.
+
+- **Network-switch cooldown fix (Bugs #1-#4)**: Clears per-model cooldowns before `readyModels()` when the egress block changes, resets stale working-model and session state, increments `egressGeneration`, and returns `x-agent-pungoe-egress-gen` on chat responses.
+- **OpenCode Bridge `v1.3.0`**: Hashes per-network egress blocks to a 16-hex SHA-256 key (`/32` IPv4, `/64` IPv6, raw IPs never exposed) and persists EWMA model health (`model-health.json`) with slow/failed/quarantined ranking, exponential quarantine backoff, `/v1/diagnostics`, preflight `level=ERROR` log filtering, and `BRIDGE_TOKEN`-guarded `POST /v1/health/reset`.
+- **Unicode Context Guard**: Adds Unicode-aware token estimation (ASCII vs CJK/Indonesian/emoji), message and budget fitting that preserves the anchor and newest turns with an elision marker, single oversized tail-keep, proactive compaction checks, overflow detection, and bounded auto-resume guards.
+- **Error Taxonomy + UTC reset countdown**: Classifies `region-blocked`, `client-outdated`, `auth-required`, `shape-rejected`, `context-overflow`, `network-offline`, and `rate-limit` errors with actionable advice, formats UTC reset countdowns, and gives OpenCode Zen specific 429/403/426/401 guidance.
+- **Opt-in BYOK failover**: `buildFailoverChain` includes free BYOK routes automatically while paid routes remain behind `autoFailoverToByok` (default `false`).
+- **Local Usage & Health dashboard**: Adds pure local usage analytics (24h/7d/30d/all windows, cache-hit rate, average tokens/sec, streaks, peak hour, and per-model breakdowns) alongside local model-health visibility.
+- **Doctor v2**: Improves local diagnostics with clearer bridge, network-switch, model-health, and device-recovery checks.
+
 # 2.1.3
 
 Refines OpenCode fallback rotation timing and placeholder filtering (`vivo V2158` live verification).

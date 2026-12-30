@@ -302,7 +302,7 @@ test("gear edits role chains, numeric limits and toggles while saved pool keys s
   );
   const form = root.querySelector<HTMLFormElement>("form.sovereign-settings")!;
   const input = (name: string) => form.querySelector<HTMLInputElement>('[name="' + name + '"]')!;
-  expect(form.querySelectorAll('input[type="checkbox"]')).toHaveLength(6);
+  expect(form.querySelectorAll('input[type="checkbox"]')).toHaveLength(7);
   expect(input("pool0").type).toBe("password");
   expect(input("pool0").value.length).toBe(0);
   input("crossFolderAccess").checked = true;

@@ -35,6 +35,8 @@ export type SovereignSettings = {
   /** Minimum hours between automatic catalog refreshes (manual sync ignores this). */
   catalogRefreshHours: number;
   catalogMaxModels: number;
+  /** Automatically fail over from free routes to paid BYOK routes when free models are unavailable. */
+  autoFailoverToByok: boolean;
 };
 
 export const DEFAULT_SOVEREIGN_SETTINGS: SovereignSettings = {
@@ -54,6 +56,7 @@ export const DEFAULT_SOVEREIGN_SETTINGS: SovereignSettings = {
   autoRefreshCatalogs: true,
   catalogRefreshHours: 6,
   catalogMaxModels: 50,
+  autoFailoverToByok: false,
 };
 
 const STORAGE_KEY = "acode.sovereign.settings.v1";
@@ -170,6 +173,9 @@ export function parseSovereignSettings(value: unknown): SovereignSettings {
       168,
       DEFAULT_SOVEREIGN_SETTINGS.catalogRefreshHours,
     )(input.catalogRefreshHours),
+    autoFailoverToByok: flag(DEFAULT_SOVEREIGN_SETTINGS.autoFailoverToByok)(
+      input.autoFailoverToByok,
+    ),
   };
 }
 

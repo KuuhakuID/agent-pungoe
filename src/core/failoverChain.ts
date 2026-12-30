@@ -90,3 +90,40 @@ export function pickNextCandidate(
 function priority(candidate: FailoverCandidate): number {
   return Number.isFinite(candidate.priority) ? (candidate.priority ?? 0) : 0;
 }
+
+/**
+ * Build an ordered failover chain: active and free candidates first, then (only when paid
+ * fallback is explicitly allowed) non-free BYOK candidates. Duplicate candidates are skipped.
+ */
+export function buildFailoverChain(
+  active: FailoverCandidate | readonly FailoverCandidate[] | undefined,
+  configuredByok: readonly FailoverCandidate[] = [],
+  allowPaidFallback = false,
+): FailoverCandidate[] {
+  const activeList: readonly FailoverCandidate[] =
+    active === undefined
+      ? []
+      : Array.isArray(active)
+        ? (active as readonly FailoverCandidate[])
+        : [active as FailoverCandidate];
+  const byokList = Array.isArray(configuredByok) ? configuredByok : [];
+  const seen = new Set<string>();
+  const chain: FailoverCandidate[] = [];
+  const push = (candidate: FailoverCandidate | undefined) => {
+    if (!candidate) return;
+    const key = candidateKey(candidate);
+    if (seen.has(key)) return;
+    seen.add(key);
+    chain.push(candidate);
+  };
+  for (const candidate of activeList) push(candidate);
+  for (const candidate of byokList) {
+    if (candidate.free === true) push(candidate);
+  }
+  if (allowPaidFallback === true) {
+    for (const candidate of byokList) {
+      if (candidate.free !== true) push(candidate);
+    }
+  }
+  return chain;
+}

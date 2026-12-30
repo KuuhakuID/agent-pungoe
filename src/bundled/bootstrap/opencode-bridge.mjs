@@ -36,7 +36,7 @@ import { promisify } from "node:util";
 process.env.OPENCODE_CLIENT ||= "desktop";
 
 const execFileAsync = promisify(execFile);
-const BRIDGE_VERSION = "1.2.3";
+const BRIDGE_VERSION = "1.3.0";
 const BRIDGE_TOKEN = (process.env.OPENCODE_BRIDGE_TOKEN || "").trim();
 const OPENCODE_ENV = { ...process.env, OPENCODE_CLIENT: "desktop" };
 delete OPENCODE_ENV.OPENCODE_BRIDGE_TOKEN;
@@ -56,7 +56,12 @@ let service;
 let lookupFlight;
 let restartFlight;
 let generation = 0;
-const egress = new Map();
+let lastEgressHash;
+let activeEgressHash;
+let egressGeneration = 0;
+let lastEgressCheckedAt = 0;
+let networkSwitchPending = false;
+let lastEgressProbeFailed = false;
 let binary;
 
 async function openCodeBin() {
@@ -363,9 +368,528 @@ const ROTATE_PROBE_TIMEOUT_MS = Math.max(
   5_000,
   Math.min(RUN_TIMEOUT, Number(process.env.OPENCODE_ROTATE_PROBE_MS) || 22_000),
 );
+const SLOW_MODEL_MS = 3_500;
+const MODEL_HEALTH_FILE = path.join(CWD, ".acode", "opencode", "model-health.json");
+const MODEL_HEALTH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MODEL_HEALTH_MAX_ENTRIES = 200;
+const QUARANTINE_BASE_MS = 5 * 60 * 1000;
+const QUARANTINE_CAP_MS = 6 * 60 * 60 * 1000;
+const QUOTA_DEFAULT_MS = 60_000;
+const BRIDGE_LOG_FILE = path.join(CWD, ".acode", "opencode", "bridge.log");
+const BRIDGE_LOG_ROTATE_BYTES = 2 * 1024 * 1024;
+const RECENT_ERROR_LOG_TAIL_BYTES = 256 * 1024;
+const RECENT_ERROR_LOG_MAX = 20;
+const ERROR_KINDS = [
+  "quota",
+  "timeout",
+  "region",
+  "outdated",
+  "auth",
+  "shape",
+  "network",
+  "context",
+];
+const errorCounts = Object.fromEntries(ERROR_KINDS.map((kind) => [kind, 0]));
+let lastError = null;
+const recentErrorMemory = [];
 const modelCooldowns = new Map();
 const nonReplayableErrors = new WeakSet();
 let lastWorkingModel;
+let modelHealth;
+let modelHealthLoad;
+let modelHealthSaveQueue = Promise.resolve();
+let bridgeLogQueue = Promise.resolve();
+
+function redactText(value, limit = 1200) {
+  let text = String(value ?? "");
+  text = text.replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[redacted-ip]");
+  text = text.replace(/\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}\b/gi, "[redacted-ip]");
+  text = text.replace(
+    /\b(?:[0-9a-f]{1,4}:)+:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?\b/gi,
+    "[redacted-ip]",
+  );
+  text = text.replace(/\b::(?:[0-9a-f]{1,4}:?){0,7}[0-9a-f]{0,4}\b/gi, "[redacted-ip]");
+  text = text.replace(/(authorization\s*[:=]\s*)(?:basic|bearer)?\s*[^\s,;"']+/gi, "$1[redacted]");
+  text = text.replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{4,}/gi, "$1 [redacted]");
+  text = text.replace(
+    /\b(sk-[A-Za-z0-9_-]{6,}|gh[pousr]_[A-Za-z0-9]{10,}|xox[baprs]-[A-Za-z0-9-]+)\b/g,
+    "[redacted]",
+  );
+  text = text.replace(
+    /((?:token|password|passwd|secret|api[_-]?key|authorization|credential)["']?\s*[:=]\s*["']?)([^"'\s,;}]+)/gi,
+    "$1[redacted]",
+  );
+  return text.slice(0, limit);
+}
+
+export function classifyBridgeError(error) {
+  const text = [
+    error?.name,
+    error?.type,
+    error?.code,
+    error?.statusCode,
+    error?.message,
+    error?.data?.message,
+    error?.data?.type,
+    error?.data?.name,
+    error?.error?.message,
+  ]
+    .filter((value) => typeof value === "string")
+    .join(" ");
+  const status = Number(
+    error?.status ?? error?.statusCode ?? error?.data?.statusCode ?? error?.response?.status,
+  );
+  if (
+    quota(error) ||
+    status === 429 ||
+    /free usage limit|free[-_ ]?limit|quota|rate.?limit|too many requests/i.test(text)
+  )
+    return "quota";
+  if (
+    status === 401 ||
+    status === 403 ||
+    /unauthori[sz]ed|forbidden|authentication|auth failed|invalid.*(?:token|api[_-]?key|credential)|missing.*credential/i.test(
+      text,
+    )
+  )
+    return "auth";
+  if (
+    /context[-_ ]?(?:length|window|limit)|too many tokens|maximum context|token limit|prompt.*too long|input.*too long|context.*(?:overflow|exceed)/i.test(
+      text,
+    )
+  )
+    return "context";
+  if (
+    status === 408 ||
+    status === 504 ||
+    error?.name === "TimeoutError" ||
+    /timeout|timed out|time limit|deadline exceeded/i.test(text)
+  )
+    return "timeout";
+  if (
+    status === 451 ||
+    /region|country|geo[-_ ]?block|territory|location.*not.*(?:available|supported)|not available in your/i.test(
+      text,
+    )
+  )
+    return "region";
+  if (
+    status === 426 ||
+    /outdated|out of date|deprecated|version.*(?:not supported|unsupported|too old)|upgrade.*(?:required|opencode)|update required|please update/i.test(
+      text,
+    )
+  )
+    return "outdated";
+  if (
+    status === 400 ||
+    status === 409 ||
+    status === 422 ||
+    /invalid (?:request|json|body|param|tool|argument)|malformed|schema|validation|unexpected token|parse error|missing (?:required )?field|shape/i.test(
+      text,
+    )
+  )
+    return "shape";
+  if (
+    error?.type === "network" ||
+    status === 502 ||
+    status === 503 ||
+    /fetch failed|network|econn|etimedout|enotfound|socket|connection|offline|dns|tls|certificate|probe/i.test(
+      text,
+    )
+  )
+    return "network";
+  return Number.isFinite(status) && status >= 500 ? "network" : "shape";
+}
+
+function formatBridgeLogLine(level, fields = {}) {
+  const parts = [new Date().toISOString(), `level=${level}`];
+  if (fields.kind) parts.push(`kind=${fields.kind}`);
+  if (fields.status !== undefined && fields.status !== null) parts.push(`status=${fields.status}`);
+  if (fields.message) parts.push(`message=${JSON.stringify(redactText(fields.message, 1200))}`);
+  return parts.join(" ");
+}
+
+function appendBridgeLog(level, fields) {
+  const line = formatBridgeLogLine(level, fields);
+  if (level === "ERROR") {
+    recentErrorMemory.push(redactText(line, 2000));
+    if (recentErrorMemory.length > RECENT_ERROR_LOG_MAX)
+      recentErrorMemory.splice(0, recentErrorMemory.length - RECENT_ERROR_LOG_MAX);
+  }
+  const write = bridgeLogQueue.then(async () => {
+    try {
+      await mkdir(path.dirname(BRIDGE_LOG_FILE), { recursive: true });
+      await writeFile(BRIDGE_LOG_FILE, line + "\n", { encoding: "utf8", flag: "a" });
+    } catch {
+      // Logging must never break the bridge.
+    }
+  });
+  bridgeLogQueue = write.catch(() => {});
+  return write;
+}
+
+async function rotateBridgeLog() {
+  try {
+    const info = await stat(BRIDGE_LOG_FILE);
+    if (info?.isFile?.() && Number(info.size) > BRIDGE_LOG_ROTATE_BYTES) {
+      await unlink(BRIDGE_LOG_FILE + ".1").catch(() => {});
+      await rename(BRIDGE_LOG_FILE, BRIDGE_LOG_FILE + ".1");
+    }
+  } catch {
+    // A missing or unreadable log is equivalent to an empty log.
+  }
+}
+
+export async function readRecentErrorLogs() {
+  let raw;
+  try {
+    raw = await readFile(BRIDGE_LOG_FILE, "utf8");
+  } catch {
+    return [];
+  }
+  if (typeof raw !== "string" || !raw) return [];
+  const buffer = Buffer.from(raw, "utf8");
+  let text = raw;
+  if (buffer.length > RECENT_ERROR_LOG_TAIL_BYTES) {
+    text = buffer.subarray(buffer.length - RECENT_ERROR_LOG_TAIL_BYTES).toString("utf8");
+    const newline = text.indexOf("\n");
+    if (newline >= 0) text = text.slice(newline + 1);
+  }
+  return text
+    .split(/\r?\n/)
+    .filter((line) => /(?:^|\s)level=(?:"ERROR"|ERROR)(?:\s|$)/.test(line))
+    .slice(-RECENT_ERROR_LOG_MAX)
+    .map((line) => redactText(line, 2000));
+}
+
+async function collectRecentErrors() {
+  const fileLines = await readRecentErrorLogs();
+  const combined = [...fileLines, ...recentErrorMemory];
+  const seen = new Set();
+  const unique = [];
+  for (const line of combined) {
+    if (seen.has(line)) continue;
+    seen.add(line);
+    unique.push(line);
+  }
+  return unique.slice(-RECENT_ERROR_LOG_MAX).map((line) => redactText(line, 2000));
+}
+
+async function recordBridgeError(error, kindOverride, statusOverride) {
+  const kind = ERROR_KINDS.includes(kindOverride) ? kindOverride : classifyBridgeError(error);
+  errorCounts[kind] = (errorCounts[kind] ?? 0) + 1;
+  let status = Number(
+    statusOverride ?? error?.status ?? error?.statusCode ?? error?.data?.statusCode,
+  );
+  if (!Number.isFinite(status)) status = null;
+  const message = redactText(errorMessage(error), 600);
+  lastError = { kind, status, message, at: Date.now() };
+  await appendBridgeLog("ERROR", { kind, status, message });
+  return lastError;
+}
+
+function defaultHealthRecord() {
+  return { ok: 0, fail: 0, failures: 0, ewmaMs: 0, lastAt: 0, until: 0, reason: "" };
+}
+
+function isHealthRecord(value) {
+  return (
+    isObject(value) &&
+    ["ok", "fail", "failures", "ewmaMs", "lastAt", "until", "reason"].some((key) => key in value)
+  );
+}
+
+function normalizeHealthRecord(raw) {
+  if (!isObject(raw)) return undefined;
+  const number = (value, fallback = 0) => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  };
+  return {
+    ok: Math.max(0, Math.floor(number(raw.ok))),
+    fail: Math.max(0, Math.floor(number(raw.fail))),
+    failures: Math.max(0, Math.floor(number(raw.failures))),
+    ewmaMs: Math.max(0, number(raw.ewmaMs)),
+    lastAt: Math.max(0, number(raw.lastAt)),
+    until: Math.max(0, number(raw.until)),
+    reason: typeof raw.reason === "string" ? redactText(raw.reason, 80) : "",
+  };
+}
+
+function normalizeHealthBuckets(parsed) {
+  if (!isObject(parsed)) return {};
+  let source;
+  if (isObject(parsed.buckets)) source = parsed.buckets;
+  else if (isObject(parsed.networks)) source = parsed.networks;
+  else if (isObject(parsed.health)) source = parsed.health;
+  else {
+    const entries = Object.entries(parsed).filter(
+      ([key]) => !["version", "updatedAt"].includes(key),
+    );
+    if (entries.length && entries.every(([, value]) => isHealthRecord(value))) {
+      source = { default: parsed };
+    } else {
+      source = {};
+      for (const [key, value] of entries) {
+        if (isObject(value) && !isHealthRecord(value)) source[key] = value;
+      }
+    }
+  }
+  const buckets = {};
+  for (const [key, bucket] of Object.entries(source || {})) {
+    if (!isObject(bucket)) continue;
+    const normalized = {};
+    for (const [id, record] of Object.entries(bucket)) {
+      const value = normalizeHealthRecord(record);
+      if (value) normalized[id] = value;
+    }
+    if (Object.keys(normalized).length) buckets[key] = normalized;
+  }
+  return buckets;
+}
+
+function pruneModelHealth(now = Date.now()) {
+  if (!isObject(modelHealth)) return;
+  const entries = [];
+  for (const [key, bucket] of Object.entries(modelHealth)) {
+    if (!isObject(bucket)) {
+      delete modelHealth[key];
+      continue;
+    }
+    for (const [id, record] of Object.entries(bucket)) {
+      if (
+        !isObject(record) ||
+        !Number.isFinite(record.lastAt) ||
+        record.lastAt <= 0 ||
+        now - record.lastAt > MODEL_HEALTH_TTL_MS
+      ) {
+        delete bucket[id];
+        continue;
+      }
+      entries.push({ key, id, lastAt: record.lastAt });
+    }
+    if (!Object.keys(bucket).length) delete modelHealth[key];
+  }
+  if (entries.length > MODEL_HEALTH_MAX_ENTRIES) {
+    entries.sort(
+      (a, b) => a.lastAt - b.lastAt || a.key.localeCompare(b.key) || a.id.localeCompare(b.id),
+    );
+    for (const entry of entries.slice(0, entries.length - MODEL_HEALTH_MAX_ENTRIES)) {
+      const bucket = modelHealth[entry.key];
+      if (!bucket) continue;
+      delete bucket[entry.id];
+      if (!Object.keys(bucket).length) delete modelHealth[entry.key];
+    }
+  }
+}
+
+async function loadModelHealth() {
+  if (modelHealth) return modelHealth;
+  if (modelHealthLoad) return modelHealthLoad;
+  modelHealthLoad = (async () => {
+    let buckets = {};
+    try {
+      buckets = normalizeHealthBuckets(JSON.parse(await readFile(MODEL_HEALTH_FILE, "utf8")));
+    } catch {
+      buckets = {};
+    }
+    modelHealth = buckets;
+    pruneModelHealth(Date.now());
+    return modelHealth;
+  })().finally(() => {
+    modelHealthLoad = undefined;
+  });
+  return modelHealthLoad;
+}
+
+function activeHealthKey() {
+  return activeEgressHash || lastEgressHash || "default";
+}
+
+function healthBucketFor(key = activeHealthKey(), create = false) {
+  if (!isObject(modelHealth)) modelHealth = {};
+  if (!isObject(modelHealth[key]) && create) modelHealth[key] = {};
+  return isObject(modelHealth[key]) ? modelHealth[key] : undefined;
+}
+
+function getHealthRecord(id, now = Date.now(), key = activeHealthKey()) {
+  if (!isObject(modelHealth)) return undefined;
+  const bucket = modelHealth[key];
+  const record = bucket?.[id];
+  if (!isObject(record)) return undefined;
+  if (
+    !Number.isFinite(record.lastAt) ||
+    record.lastAt <= 0 ||
+    now - record.lastAt > MODEL_HEALTH_TTL_MS
+  ) {
+    delete bucket[id];
+    if (!Object.keys(bucket).length) delete modelHealth[key];
+    return undefined;
+  }
+  return record;
+}
+
+async function saveModelHealth() {
+  pruneModelHealth(Date.now());
+  const run = modelHealthSaveQueue.then(async () => {
+    pruneModelHealth(Date.now());
+    const temp = MODEL_HEALTH_FILE + "." + randomUUID() + ".tmp";
+    try {
+      await mkdir(path.dirname(MODEL_HEALTH_FILE), { recursive: true });
+      await writeFile(temp, JSON.stringify(modelHealth ?? {}, null, 2), {
+        encoding: "utf8",
+        flag: "wx",
+      });
+      await rename(temp, MODEL_HEALTH_FILE);
+    } catch {
+      await unlink(temp).catch(() => {});
+    }
+  });
+  modelHealthSaveQueue = run.catch(() => {});
+  return run;
+}
+
+async function recordModelSuccess(id, durationMs) {
+  await loadModelHealth();
+  const now = Date.now();
+  const bucket = healthBucketFor(activeHealthKey(), true);
+  const previous = bucket[id];
+  const ms = Math.max(0, Math.round(Number.isFinite(durationMs) ? durationMs : 0));
+  const previousEwma =
+    previous && Number.isFinite(previous.ewmaMs) && previous.ewmaMs > 0
+      ? previous.ewmaMs
+      : undefined;
+  const ewmaMs = previousEwma !== undefined ? Math.round((previousEwma * 2 + ms) / 3) : ms;
+  bucket[id] = {
+    ok: (Number.isFinite(previous?.ok) ? previous.ok : 0) + 1,
+    fail: Number.isFinite(previous?.fail) ? previous.fail : 0,
+    failures: 0,
+    ewmaMs,
+    lastAt: now,
+    until: 0,
+    reason: "",
+  };
+  await saveModelHealth();
+}
+
+async function recordModelFailure(id, cause, durationMs, options = {}) {
+  await loadModelHealth();
+  const now = Date.now();
+  const bucket = healthBucketFor(activeHealthKey(), true);
+  const previous = bucket[id] ?? defaultHealthRecord();
+  const kind = options.kind ?? classifyBridgeError(cause);
+  const isQuota = kind === "quota" || quota(cause);
+  let failures = Number.isFinite(previous.failures) ? previous.failures : 0;
+  let until = 0;
+  let reason;
+  if (isQuota) {
+    const hint = Number(
+      cause?.retryAfterMs ?? freeLimitRetryAfter(cause) ?? retryDelay(undefined, cause),
+    );
+    const wait = Number.isFinite(hint) && hint >= 0 ? hint : QUOTA_DEFAULT_MS;
+    failures = 0;
+    until = now + Math.max(0, Math.round(wait));
+    reason = "quota";
+  } else {
+    failures += 1;
+    until =
+      failures >= 2
+        ? now + Math.min(QUARANTINE_BASE_MS * 2 ** (failures - 2), QUARANTINE_CAP_MS)
+        : 0;
+    reason = kind;
+  }
+  bucket[id] = {
+    ok: Number.isFinite(previous.ok) ? previous.ok : 0,
+    fail: (Number.isFinite(previous.fail) ? previous.fail : 0) + 1,
+    failures,
+    ewmaMs: Number.isFinite(previous.ewmaMs) ? previous.ewmaMs : 0,
+    lastAt: now,
+    until,
+    reason,
+  };
+  await saveModelHealth();
+}
+
+async function resetActiveModelHealth() {
+  await loadModelHealth();
+  const key = activeHealthKey();
+  if (modelHealth && modelHealth[key]) {
+    delete modelHealth[key];
+    await saveModelHealth();
+  }
+}
+
+function modelHealthStatus(id, now = Date.now(), key = activeHealthKey()) {
+  const record = getHealthRecord(id, now, key);
+  const cooldownUntil = modelCooldowns.get(id) ?? 0;
+  const healthUntil = record?.until ?? 0;
+  const activeUntil = Math.max(
+    cooldownUntil > now ? cooldownUntil : 0,
+    healthUntil > now ? healthUntil : 0,
+  );
+  if (healthUntil > now) {
+    const status = record?.reason === "quota" || cooldownUntil > now ? "cooldown" : "quarantined";
+    return { status, rank: 4, record, until: activeUntil };
+  }
+  if (cooldownUntil > now) return { status: "cooldown", rank: 4, record, until: activeUntil };
+  if (!record || ((record.ok ?? 0) === 0 && (record.fail ?? 0) === 0)) {
+    return { status: "untested", rank: 1, record, until: 0 };
+  }
+  if ((record.failures ?? 0) > 0 || ((record.fail ?? 0) > 0 && (record.ok ?? 0) === 0)) {
+    return { status: "failed", rank: 3, record, until: 0 };
+  }
+  if ((record.ok ?? 0) > 0) {
+    const slow = (record.ewmaMs ?? 0) > SLOW_MODEL_MS;
+    return { status: slow ? "slow" : "healthy", rank: slow ? 2 : 0, record, until: 0 };
+  }
+  return { status: "untested", rank: 1, record, until: 0 };
+}
+
+function modelHealthOverview(now = Date.now()) {
+  pruneModelHealth(now);
+  const bucket = modelHealth?.[activeHealthKey()];
+  const list = [
+    ...new Set(
+      [
+        ...(models.length ? models : FALLBACK_FREE_MODELS),
+        ...(isObject(bucket) ? Object.keys(bucket) : []),
+        ...(lastWorkingModel ? [lastWorkingModel] : []),
+      ].filter(Boolean),
+    ),
+  ];
+  const entries = list.map((id, index) => {
+    const info = modelHealthStatus(id, now);
+    const record = info.record;
+    return {
+      id,
+      status: info.status,
+      ewmaMs: Number.isFinite(record?.ewmaMs) ? record.ewmaMs : 0,
+      ok: Number.isFinite(record?.ok) ? record.ok : 0,
+      fail: Number.isFinite(record?.fail) ? record.fail : 0,
+      until: Math.max(0, info.until || 0),
+      rank: info.rank,
+      index,
+    };
+  });
+  entries.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  const rankedModels = entries.map(({ rank: _rank, index: _index, ...entry }) => entry);
+  const healthyCount = rankedModels.filter((entry) => entry.status === "healthy").length;
+  const slowCount = rankedModels.filter((entry) => entry.status === "slow").length;
+  const cooldowns = cooldownState(now);
+  return {
+    rankedModels,
+    healthyCount,
+    slowCount,
+    cooldownCount: cooldowns.cooldownCount,
+    nextResetMs: cooldowns.nextResetMs,
+  };
+}
+
+function utcResetCountdownMs(now = Date.now()) {
+  const date = new Date(now);
+  const next = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1);
+  return Math.max(0, next - now);
+}
 
 function freeLimitRetryAfter(error) {
   const hint = retryDelay(undefined, error);
@@ -380,13 +904,23 @@ function coolModel(id, error) {
 }
 
 function cooldownState(now = Date.now()) {
-  let cooldownCount = 0;
-  let nextResetMs = 0;
+  const active = new Map();
   for (const [id, until] of modelCooldowns) {
     if (!(until > now)) {
       modelCooldowns.delete(id);
       continue;
     }
+    active.set(id, until);
+  }
+  const bucket = modelHealth?.[activeHealthKey()];
+  if (isObject(bucket)) {
+    for (const [id, record] of Object.entries(bucket)) {
+      if (record?.until > now) active.set(id, Math.max(active.get(id) ?? 0, record.until));
+    }
+  }
+  let cooldownCount = 0;
+  let nextResetMs = 0;
+  for (const until of active.values()) {
     cooldownCount += 1;
     const remaining = Math.max(0, until - now);
     if (!nextResetMs || remaining < nextResetMs) nextResetMs = Math.ceil(remaining);
@@ -412,19 +946,46 @@ function modelOrder(preferred, list) {
 function readyModels(preferred, list) {
   const ordered = modelOrder(preferred, list);
   const now = Date.now();
-  const ready = [];
+  const available = [];
   for (const id of ordered) {
     const until = modelCooldowns.get(id) ?? 0;
     if (until > now) continue;
     if (until) modelCooldowns.delete(id);
-    ready.push(id);
+    const record = getHealthRecord(id, now);
+    if (record?.until > now) continue;
+    available.push(id);
   }
-  return { ordered, ready };
+  const result = [];
+  const remaining = [...available];
+  const take = (id) => {
+    const index = remaining.indexOf(id);
+    if (index < 0) return false;
+    remaining.splice(index, 1);
+    result.push(id);
+    return true;
+  };
+  const preferredId = ordered[0];
+  if (preferredId && available.includes(preferredId)) take(preferredId);
+  if (
+    lastWorkingModel &&
+    lastWorkingModel !== preferredId &&
+    remaining.includes(lastWorkingModel)
+  ) {
+    const status = modelHealthStatus(lastWorkingModel, now).status;
+    if (status === "healthy" || status === "untested") take(lastWorkingModel);
+  }
+  const ranked = remaining
+    .map((id, index) => ({ id, index, info: modelHealthStatus(id, now) }))
+    .sort((a, b) => a.info.rank - b.info.rank || a.index - b.index)
+    .map((entry) => entry.id);
+  return { ordered, ready: [...result, ...ranked] };
 }
 
 function freeLimitError(ordered, fallback) {
   const now = Date.now();
-  const untils = ordered.map((id) => modelCooldowns.get(id) ?? 0).filter((until) => until > now);
+  const untils = ordered
+    .map((id) => Math.max(modelCooldowns.get(id) ?? 0, getHealthRecord(id, now)?.until ?? 0))
+    .filter((until) => until > now);
   const hinted = freeLimitRetryAfter(fallback);
   const retryAfterMs = untils.length ? Math.min(...untils) - now : hinted;
   return Object.assign(
@@ -549,6 +1110,26 @@ function updateSessionMapping(id, entry) {
       await rename(temp, SESSION_MAP_FILE);
     } catch {
       // The map is a cache. Preserve the last valid file on disk.
+      await unlink(temp).catch(() => {});
+    }
+  });
+  mapQueue = update.catch(() => {});
+  return update;
+}
+
+function resetSessionMap() {
+  const update = mapQueue.then(async () => {
+    sessionMap = {};
+    const temp = SESSION_MAP_FILE + "." + randomUUID() + ".tmp";
+    try {
+      await mkdir(path.dirname(SESSION_MAP_FILE), { recursive: true });
+      await writeFile(
+        temp,
+        JSON.stringify({ version: SESSION_MAP_VERSION, sessions: {} }, null, 2),
+        { encoding: "utf8", flag: "wx" },
+      );
+      await rename(temp, SESSION_MAP_FILE);
+    } catch {
       await unlink(temp).catch(() => {});
     }
   });
@@ -713,9 +1294,7 @@ function textOfContent(content) {
 
 function buildPrompt(messages) {
   const system = [];
-  const transcript = [];
-  const inputs = [];
-  const inputOffsets = [];
+  const entries = [];
   let firstUser;
   for (const message of messages) {
     const role = message?.role;
@@ -728,14 +1307,62 @@ function buildPrompt(messages) {
     const line = `${role}: ${content}`;
     if (role === "system" || role === "developer") system.push(line);
     if (role === "user") firstUser ??= content;
-    if (role === "user" || role === "tool") {
-      inputOffsets.push(transcript.length);
-      inputs.push(line);
+    if (["user", "assistant", "tool"].includes(role)) {
+      entries.push({ line, role, isInput: role === "user" || role === "tool" });
     }
-    if (["user", "assistant", "tool"].includes(role)) transcript.push(line);
   }
-  if (!inputs.length) return;
+  if (!entries.some((entry) => entry.isInput)) return;
   const context = system.join("\n\n");
+  const rawBudget = Number(process.env.OPENCODE_CONTEXT_LIMIT);
+  const budget = Number.isInteger(rawBudget) && rawBudget > 0 ? rawBudget : 120_000;
+  let selected = entries;
+  const fullText = [context, ...entries.map((entry) => entry.line)].filter(Boolean).join("\n\n");
+  if (fullText.length > budget && entries.length > 1) {
+    const markerFor = (count) =>
+      `[context-guard: ${count} older messages elided to fit context window]`;
+    const render = (kept, elided) => {
+      const lines = [];
+      let inserted = false;
+      for (let index = 0; index < entries.length; index += 1) {
+        if (kept.has(index)) lines.push(entries[index].line);
+        else if (!inserted) {
+          lines.push(markerFor(elided));
+          inserted = true;
+        }
+      }
+      return [context, ...lines].filter(Boolean).join("\n\n");
+    };
+    const anchorIndex = entries.findIndex((entry) => entry.role === "user");
+    const kept = new Set([anchorIndex >= 0 ? anchorIndex : 0]);
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      if (kept.has(index)) continue;
+      const candidate = new Set(kept);
+      candidate.add(index);
+      if (render(candidate, entries.length - candidate.size).length <= budget) kept.add(index);
+      else break;
+    }
+    const elided = entries.length - kept.size;
+    if (elided > 0) {
+      selected = [];
+      let inserted = false;
+      for (let index = 0; index < entries.length; index += 1) {
+        if (kept.has(index)) selected.push(entries[index]);
+        else if (!inserted) {
+          selected.push({ line: markerFor(elided), role: "__context_guard__", isInput: false });
+          inserted = true;
+        }
+      }
+    }
+  }
+  const transcript = selected.map((entry) => entry.line);
+  const inputs = [];
+  const inputOffsets = [];
+  selected.forEach((entry, index) => {
+    if (!entry.isInput) return;
+    inputOffsets.push(index);
+    inputs.push(entry.line);
+  });
+  if (!inputs.length) return;
   const systemHash = createHash("sha256").update(context).digest("hex");
   const fingerprint = (lines) =>
     createHash("sha256").update(JSON.stringify(lines)).digest("hex").slice(0, 24);
@@ -776,7 +1403,58 @@ function isRetryableError(error) {
   );
 }
 
-// Race both probes, but compare only answers from the same source and address family.
+// Compare normalized egress blocks across probe sources and address families.
+const EGRESS_CHECK_INTERVAL_MS = 10_000;
+
+function expandIPv6(ip) {
+  let input = ip.toLowerCase();
+  const lastColon = input.lastIndexOf(":");
+  const tail = input.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    const octets = tail.split(".").map(Number);
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255))
+      return undefined;
+    const high = ((octets[0] << 8) | octets[1]).toString(16);
+    const low = ((octets[2] << 8) | octets[3]).toString(16);
+    input = input.slice(0, lastColon + 1) + high + ":" + low;
+  }
+  const [head, rest] = input.split("::");
+  const headParts = head ? head.split(":") : [];
+  const restParts = rest !== undefined && rest !== "" ? rest.split(":") : [];
+  const valid = (parts) => parts.every((part) => /^[0-9a-f]{1,4}$/.test(part));
+  if (!valid(headParts) || !valid(restParts)) return undefined;
+  let groups;
+  if (rest !== undefined) {
+    const missing = 8 - headParts.length - restParts.length;
+    if (missing < 0) return undefined;
+    groups = [...headParts, ...Array(missing).fill("0"), ...restParts];
+  } else {
+    if (headParts.length !== 8) return undefined;
+    groups = headParts;
+  }
+  if (groups.length !== 8) return undefined;
+  return groups.map((group) => parseInt(group, 16).toString(16));
+}
+
+export function egressBlockKey(ip) {
+  if (typeof ip !== "string") return undefined;
+  const cleaned = ip.trim().toLowerCase();
+  const family = isIP(cleaned);
+  let normalized;
+  if (family === 4) {
+    const octets = cleaned.split(".").map(Number);
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255))
+      return undefined;
+    normalized = `${octets.join(".")}/32`;
+  } else if (family === 6) {
+    const groups = expandIPv6(cleaned);
+    if (!groups) return undefined;
+    normalized = `${groups.slice(0, 4).join(":")}/64`;
+  } else {
+    return undefined;
+  }
+  return createHash("sha256").update(normalized).digest("hex").slice(0, 16);
+}
 
 async function egressIP(signal) {
   const done = new AbortController();
@@ -791,7 +1469,7 @@ async function egressIP(signal) {
     if (text.includes("<")) throw new Error();
     const ip = trace ? /^ip=([^\s]+)\r?$/m.exec(text)?.[1] : JSON.parse(text)?.ip;
     if (typeof ip !== "string" || ip.includes("%") || !isIP(ip)) throw new Error();
-    return { key: (trace ? "cf" : "ipify") + isIP(ip), ip };
+    return { ip };
   }
   try {
     return await Promise.any([
@@ -812,6 +1490,63 @@ async function egressIP(signal) {
   } finally {
     done.abort();
   }
+}
+
+export async function checkNetworkChange(signal, force = false) {
+  if (process.env.OPENCODE_BRIDGE_CHECK_EGRESS === "0") {
+    return { changed: false, hash: lastEgressHash, skipped: true };
+  }
+  const activeSignal = signal ?? new AbortController().signal;
+  const now = Date.now();
+  if (!force && lastEgressCheckedAt && now - lastEgressCheckedAt < EGRESS_CHECK_INTERVAL_MS) {
+    return {
+      changed: false,
+      hash: lastEgressHash,
+      cached: true,
+      probeFailed: lastEgressProbeFailed,
+    };
+  }
+  let probe;
+  try {
+    probe = await egressIP(activeSignal);
+  } catch (cause) {
+    activeSignal.throwIfAborted();
+    lastEgressProbeFailed = true;
+    lastEgressCheckedAt = Date.now();
+    const error =
+      cause?.type === "network"
+        ? cause
+        : Object.assign(
+            new Error(
+              "No internet connection detected (network probes failed). Check Wi-Fi, mobile data, or captive portal login.",
+            ),
+            { type: "network", status: 503 },
+          );
+    await recordBridgeError(error, "network", 503);
+    return {
+      changed: false,
+      hash: lastEgressHash,
+      probeFailed: true,
+    };
+  }
+  const hash = egressBlockKey(probe.ip);
+  lastEgressProbeFailed = false;
+  lastEgressCheckedAt = Date.now();
+  if (!hash) {
+    return { changed: false, hash: lastEgressHash, probeFailed: false };
+  }
+  const previous = lastEgressHash;
+  const changed = previous !== undefined && previous !== hash;
+  lastEgressHash = hash;
+  activeEgressHash = hash;
+  if (changed) {
+    egressGeneration += 1;
+    networkSwitchPending = true;
+    modelCooldowns.clear();
+    lastWorkingModel = undefined;
+    await resetSessionMap();
+  }
+  return { changed, hash, previous, probeFailed: false };
 }
 
 const isTool = (item) => /^tool(?:[-_]?(?:call|result))?$/i.test(item?.type);
@@ -1010,17 +1745,16 @@ function buildWebSearchFormAnswer(form) {
 async function runOpenCode(model, prompt, session, opts) {
   const { signal, onDelta, onStart, autoApprove, allowEdits, structuredTools } = opts;
   const modelID = model.replace(/^opencode\//, "");
-  let changed = false;
-  if (process.env.OPENCODE_BRIDGE_CHECK_EGRESS !== "0") {
-    const { key, ip } = await egressIP(signal);
-    changed = egress.has(key) && egress.get(key) !== ip;
-    egress.set(key, ip);
-  }
+  let pendingSwitch = networkSwitchPending;
   let expected = generation;
   for (let attempt = 0; attempt < 2; attempt++) {
     signal.throwIfAborted();
-    if (attempt || changed) {
+    if (attempt || pendingSwitch) {
       await Promise.all([updateSessionMapping(session), restartService(signal, expected)]);
+      if (pendingSwitch) {
+        pendingSwitch = false;
+        networkSwitchPending = false;
+      }
     }
     expected = generation;
     const run = { noReplay: false };
@@ -1296,6 +2030,17 @@ function tokenMatches(token) {
   return received.length === expected.length && timingSafeEqual(received, expected);
 }
 
+function extractBridgeToken(req, payload) {
+  const header = req.headers["x-acode-bridge-token"];
+  if (typeof header === "string") return header;
+  const authorization = req.headers.authorization;
+  if (typeof authorization === "string") {
+    const match = /^Bearer\s+(.+)$/i.exec(authorization.trim());
+    if (match) return match[1].trim();
+  }
+  return payload?.token ?? payload?.acode_bridge?.token;
+}
+
 async function workspaceCwd(candidate, trusted) {
   const root = await realpath(CWD);
   if ((BRIDGE_TOKEN && !trusted) || typeof candidate !== "string" || !path.isAbsolute(candidate))
@@ -1379,7 +2124,7 @@ const server = createServer(async (req, res) => {
   );
   res.setHeader(
     "access-control-expose-headers",
-    "x-agent-pungoe-model, x-agent-pungoe-rotated-from, retry-after-ms, retry-after",
+    "x-agent-pungoe-model, x-agent-pungoe-rotated-from, x-agent-pungoe-egress-gen, retry-after-ms, retry-after",
   );
   res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
   if (req.method === "OPTIONS") {
@@ -1394,18 +2139,82 @@ const server = createServer(async (req, res) => {
   });
   const closed = () => signal.aborted || res.destroyed || res.writableEnded;
   let heartbeat;
+  let egressProbeFailed = false;
   try {
     if (req.method === "GET" && (req.url === "/health" || req.url === "/")) {
       const token = req.headers["x-acode-bridge-token"];
       if (token !== undefined && (!BRIDGE_TOKEN || !tokenMatches(token)))
         return json(res, 403, { ok: false });
-      const cooldowns = cooldownState();
+      await loadModelHealth();
+      const overview = modelHealthOverview();
       return json(res, 200, {
         ok: true,
         version: BRIDGE_VERSION,
         models: models.length,
-        cooldownCount: cooldowns.cooldownCount,
-        nextResetMs: cooldowns.nextResetMs,
+        healthyCount: overview.healthyCount,
+        slowCount: overview.slowCount,
+        cooldownCount: overview.cooldownCount,
+        nextResetMs: overview.nextResetMs,
+        egressGeneration,
+        egressHash: lastEgressHash ?? null,
+        lastWorkingModel: lastWorkingModel ?? null,
+        errorCounts: { ...errorCounts },
+        rankedModels: overview.rankedModels,
+      });
+    }
+    if (req.method === "GET" && req.url?.split("?")[0] === "/v1/diagnostics") {
+      const token = req.headers["x-acode-bridge-token"];
+      if (token !== undefined && (!BRIDGE_TOKEN || !tokenMatches(token)))
+        return json(res, 403, { ok: false });
+      await loadModelHealth();
+      const overview = modelHealthOverview();
+      const recentErrors = await collectRecentErrors();
+      return json(res, 200, {
+        ok: true,
+        version: BRIDGE_VERSION,
+        egressGeneration,
+        egressHash: lastEgressHash ?? null,
+        lastWorkingModel: lastWorkingModel ?? null,
+        errorCounts: { ...errorCounts },
+        lastError: lastError ?? null,
+        rankedModels: overview.rankedModels,
+        recentErrors,
+        utcResetCountdownMs: utcResetCountdownMs(),
+      });
+    }
+    if (req.method === "POST" && req.url?.split("?")[0] === "/v1/health/reset") {
+      req.setEncoding("utf8");
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      let payload = {};
+      try {
+        payload = JSON.parse(body || "{}");
+      } catch {
+        payload = {};
+      }
+      if (closed()) return;
+      if (BRIDGE_TOKEN && !tokenMatches(extractBridgeToken(req, payload)))
+        return json(res, 403, { ok: false });
+      modelCooldowns.clear();
+      await resetActiveModelHealth();
+      lastWorkingModel = undefined;
+      let restarted = false;
+      if (payload?.restart === true) {
+        await resetSessionMap();
+        try {
+          await restartService(signal, generation);
+          restarted = true;
+          networkSwitchPending = false;
+        } catch {
+          restarted = false;
+        }
+      }
+      if (closed()) return;
+      return json(res, 200, {
+        ok: true,
+        cleared: true,
+        egressGeneration,
+        restarted,
       });
     }
     if (req.method === "GET" && req.url?.startsWith("/v1/models")) {
@@ -1425,6 +2234,25 @@ const server = createServer(async (req, res) => {
       const requested = String(payload.model ?? "").trim();
       const list = models.length ? models : await loadModels();
       if (closed()) return;
+      if (process.env.OPENCODE_BRIDGE_CHECK_EGRESS !== "0") {
+        const network = await checkNetworkChange(signal, false);
+        egressProbeFailed = Boolean(network?.probeFailed);
+        if (closed()) return;
+        if (egressProbeFailed && !lastEgressHash) {
+          throw Object.assign(
+            new Error(
+              "No internet connection detected (network probes failed). Check Wi-Fi, mobile data, or captive portal login.",
+            ),
+            { type: "network", status: 503 },
+          );
+        }
+      }
+      try {
+        res.setHeader("x-agent-pungoe-egress-gen", String(egressGeneration));
+      } catch {
+        // Response headers were already flushed by an earlier stream.
+      }
+      await loadModelHealth();
       const model =
         (list.includes(requested) && requested) ||
         (requested && list.find((id) => id.endsWith(requested) || requested.endsWith(id))) ||
@@ -1471,6 +2299,7 @@ const server = createServer(async (req, res) => {
             }
           }, ROTATE_PROBE_TIMEOUT_MS);
         }
+        const startedAt = Date.now();
         try {
           const text = await runOpenCode(candidate, prompt, session, {
             ...bridgeOpts,
@@ -1501,11 +2330,32 @@ const server = createServer(async (req, res) => {
             !res.headersSent &&
             (probeTimedOut || !trimmed || trimmed === "(OpenCode finished with no text response)")
           ) {
+            const stallError = Object.assign(
+              new Error(
+                probeTimedOut
+                  ? "Fallback model timed out."
+                  : "OpenCode finished with no text response.",
+              ),
+              {
+                name: probeTimedOut ? "TimeoutError" : "provider.error",
+                type: "provider.error",
+                status: probeTimedOut ? 504 : 502,
+              },
+            );
+            await recordModelFailure(candidate, stallError, Date.now() - startedAt, {
+              kind: probeTimedOut ? "timeout" : "shape",
+            });
+            await recordBridgeError(
+              stallError,
+              probeTimedOut ? "timeout" : "shape",
+              stallError.status,
+            );
             modelCooldowns.set(candidate, Date.now() + FALLBACK_STALL_COOLDOWN_MS);
             continue;
           }
           modelCooldowns.delete(candidate);
           lastWorkingModel = candidate;
+          await recordModelSuccess(candidate, Date.now() - startedAt);
           if (!chunk) return json(res, 200, completionResponse(candidate, text));
           res.write(chunk({}, "stop"));
           return res.end("data: [DONE]\n\n");
@@ -1515,40 +2365,69 @@ const server = createServer(async (req, res) => {
             cause && typeof cause === "object" && nonReplayableErrors.has(cause),
           );
           if (probeTimedOut && !nonReplayable && !emitted && !chunk && !res.headersSent) {
+            const stallError = Object.assign(new Error("Fallback model timed out."), {
+              name: "TimeoutError",
+              type: "provider.error",
+              status: 504,
+            });
+            await recordModelFailure(candidate, stallError, Date.now() - startedAt, {
+              kind: "timeout",
+            });
+            await recordBridgeError(stallError, "timeout", 504);
             modelCooldowns.set(candidate, Date.now() + FALLBACK_STALL_COOLDOWN_MS);
             continue;
           }
-          if (!quota(cause) || nonReplayable || emitted || chunk || res.headersSent) throw cause;
+          if (!quota(cause) || nonReplayable || emitted || chunk || res.headersSent) {
+            await recordModelFailure(candidate, cause, Date.now() - startedAt);
+            throw cause;
+          }
           coolModel(candidate, cause);
+          await recordModelFailure(candidate, cause, Date.now() - startedAt, { kind: "quota" });
           if (bridgeOpts.noRotate) throw cause;
+          await recordBridgeError(cause, "quota", 429);
           lastQuotaError ??= cause;
         } finally {
           clearTimeout(probeTimer);
           signal.removeEventListener("abort", onParentAbort);
         }
       }
-      throw freeLimitError(ordered, lastQuotaError);
+      const limitError = freeLimitError(ordered, lastQuotaError);
+      if (lastQuotaError) limitError.__recorded = true;
+      throw limitError;
     }
     return json(res, 404, { error: { message: "Not found" } });
   } catch (cause) {
     if (closed()) return;
-    const limited = quota(cause);
-    const code = Number(cause?.status ?? cause?.statusCode ?? cause?.data?.statusCode);
+    let finalCause = cause;
+    if (egressProbeFailed && !quota(finalCause) && classifyBridgeError(finalCause) === "network") {
+      finalCause = Object.assign(
+        new Error(
+          "No internet connection detected (network probes failed). Check Wi-Fi, mobile data, or captive portal login.",
+        ),
+        { type: "network", status: 503 },
+      );
+    }
+    const limited = quota(finalCause);
+    const code = Number(
+      finalCause?.status ?? finalCause?.statusCode ?? finalCause?.data?.statusCode,
+    );
     const status = limited
       ? 429
       : Number.isInteger(code) && code >= 400 && code < 600
         ? code
-        : /rate.?limit/i.test(cause?.type)
+        : /rate.?limit/i.test(finalCause?.type)
           ? 429
-          : cause?.name === "TimeoutError"
+          : finalCause?.name === "TimeoutError"
             ? 504
             : 500;
-    const retryAfterMs = retryDelay(undefined, cause);
+    if (!finalCause?.__recorded)
+      await recordBridgeError(finalCause, limited ? "quota" : undefined, status);
+    const retryAfterMs = retryDelay(undefined, finalCause);
     const error = {
-      type: limited ? "provider.free-limit" : (cause?.type ?? "bridge.error"),
+      type: limited ? "provider.free-limit" : (finalCause?.type ?? "bridge.error"),
       message: limited
         ? "OpenCode free usage limit reached. Retry after quota resets or switch models."
-        : errorMessage(cause),
+        : errorMessage(finalCause),
       status,
       retryAfterMs,
     };
@@ -1601,9 +2480,29 @@ async function stopWorkspaceBridge() {
   }
 }
 
+function startParentWatchdog() {
+  const raw = String(process.env.OPENCODE_PARENT_PID ?? "").trim();
+  if (!/^[1-9]\d*$/.test(raw)) return;
+  const parentPid = Number(raw);
+  const check = () => {
+    try {
+      process.kill(parentPid, 0);
+    } catch (error) {
+      if (error?.code === "ESRCH") {
+        console.error(`opencode-bridge: parent process ${parentPid} is gone, exiting.`);
+        process.exit(0);
+      }
+    }
+  };
+  const timer = setInterval(check, 5000);
+  timer.unref?.();
+}
+
 if (process.argv[2] === "--stop") {
   await stopWorkspaceBridge();
 } else {
+  await rotateBridgeLog();
+  startParentWatchdog();
   server.listen(PORT, "127.0.0.1", async () => {
     console.log(`opencode-bridge listening on http://127.0.0.1:${PORT}/v1 (cwd ${CWD})`);
     await loadModels(true).catch((error) => console.error("models:", error?.message ?? error));

@@ -15,16 +15,16 @@
 
 **Agent Pungoe** (`id.kuuhakuid.pungoe`) is an **Omni-Harness AI coding agent plugin for [Acode](https://acode.app)** built for **non-root Android developers** by **KuuhakuID**. It is an MIT-licensed fork of [Acode-Foundation/acode-ai-agent](https://github.com/Acode-Foundation/acode-ai-agent) — both plugins use separate IDs, so you can install them side by side.
 
-**v2.1.3** ships **OpenCode Bridge v1.2.3** (smart per-model 429 + stalled/empty fallback auto-rotation + verified live Web Search consent handling), **10/10 self-healing bundled skills**, lazy **`google-genai-api.js`** SDK offloading (`~469 KB` slimmer `dist/main.js`), **Live Dual-Model A/B Compare**, **1-Tap Non-Root `uid=2000` Setup Wizard**, dark-mode **Snippet Vault**, English **MCP Preset Store**, and all **110 roadmap features** with **250+ deterministic resilience tests**. See [FEATURES.md](FEATURES.md) for the full `#1`–`#110` status matrix and [docs/DEVICE_COMPATIBILITY.md](docs/DEVICE_COMPATIBILITY.md) for tested Android OEM notes.
+**v2.2.0** ships **OpenCode Bridge v1.3.0** with the network-switch cooldown fix (Bugs #1-#4), per-network SHA-256 egress block hashes, persistent EWMA model health, `/v1/diagnostics`, and token-guarded health reset, plus **Unicode Context Guard**, expanded **Error Taxonomy** with UTC reset countdowns, opt-in **BYOK failover**, the local **Usage & Health dashboard**, **Doctor v2**, and all **110 roadmap features** with **250+ deterministic resilience tests**. See [FEATURES.md](FEATURES.md) for the full `#1`–`#110` status matrix and [docs/DEVICE_COMPATIBILITY.md](docs/DEVICE_COMPATIBILITY.md) for tested Android OEM notes.
 
-### New in v2.1.3
+### New in v2.2.0
 
-- **OpenCode Bridge v1.2.3 (Smart 429 + Stall Auto-Rotation)**: tracks per-model rate-limit cooldowns (`Retry-After` / `retryAfterMs`) and applies a bounded `22s` probe timeout (`OPENCODE_ROTATE_PROBE_MS`) so stalled or empty fallback models are cooled down (`120s`) and skipped automatically — eliminating `"limit reached"` and silent-hang dead-ends when individual free models hit hourly quotas or stall. Exposes `x-agent-pungoe-model` / `x-agent-pungoe-rotated-from` headers and supports strict opt-out (`x-opencode-no-rotate: 1`) for fair A/B comparisons.
-- **Verified Live Web Search on Non-Root Android 14**: OpenCode `websearch` consent forms auto-resolve with zero `"form reply required"` aborts (live-verified on `vivo V2158`).
-- **10/10 Self-Healing Bundled Skills**: strips UTF-8 BOM & leading blank lines during frontmatter parsing and automatically repairs corrupted or legacy `SKILL.md` files on upgrade.
-- **~450 KB Slimmer `dist/main.js` (Faster Cold Start)**: offloads `@google/genai` into an on-demand `google-genai-api.js` sidecar with Chrome 90 Blob URL fallback, plus adaptive Shadow Git pre-tool snapshot timing.
-- **Live Dual-Model A/B Compare & 1-Tap Setup Wizard**: run parallel text-only prompts across OpenCode Bridge or OpenAI-compatible endpoints with exact latency & token counts (`Pick A` / `Pick B` / `Merge`), and check Bridge, `uid=2000` ADB/Shizuku, and post-reboot reconnect commands in one tap.
-- **Dark-Mode Snippet Vault & English MCP Preset Store**: full dark-mode mobile stacking for Snippet Vault, responsive A/B Compare grid, and crisp English MCP preset descriptions.
+- **OpenCode Bridge v1.3.0 — Network-Switch Cooldown Fix (Bugs #1-#4)**: clears model cooldowns before ready-model selection after an egress block change, resets stale working-model and session state, increments `egressGeneration`, and exposes `x-agent-pungoe-egress-gen` on chat responses.
+- **Per-Network Egress Hash & Persistent EWMA Model Health**: normalizes IPv4 `/32` and IPv6 `/64` egress blocks to a 16-hex SHA-256 key without exposing raw IPs, persists EWMA health across restarts with slow/failed/quarantined ranking and exponential quarantine backoff, and adds `/v1/diagnostics`, preflight `level=ERROR` log filtering, and token-guarded `POST /v1/health/reset`.
+- **Unicode Context Guard**: Unicode-aware token estimation for ASCII vs CJK/Indonesian/emoji, budget fitting that keeps the anchor and newest turns with an elision marker, single oversized tail-keep, proactive compaction, overflow detection, and bounded auto-resume.
+- **Error Taxonomy + UTC Reset Countdown**: classifies `region-blocked`, `client-outdated`, `auth-required`, `shape-rejected`, `context-overflow`, `network-offline`, and `rate-limit` failures with UTC reset countdowns and OpenCode Zen 429/403/426/401 guidance.
+- **Opt-In BYOK Failover**: paid BYOK routes join failover only when `autoFailoverToByok` is enabled (default `false`); free BYOK routes still join automatically.
+- **Local Usage & Health Dashboard + Doctor v2**: local analytics cover 24h/7d/30d/all windows with cache-hit rate, average tokens/sec, streaks, peak hour, and per-model breakdowns; Doctor v2 adds clearer bridge, network-switch, model-health, and device-recovery diagnostics.
 
 ### Architecture
 
@@ -38,7 +38,7 @@ flowchart LR
     UI --> HR["Hermes Memory & 10 Self-Healing Skills"]
   end
   subgraph PRoot["Alpine PRoot Sandbox"]
-    BR["OpenCode Bridge v1.2.0 (:8781)<br/>Auto-Rotation · Web Search Consent"]
+    BR["OpenCode Bridge v1.3.0 (:8781)<br/>Egress Hash · EWMA Health · Auto-Rotation"]
     MCP["MCP Bridge Daemon (:8780)"]
   end
   subgraph Device["Non-Root uid=2000 Shell"]
@@ -50,7 +50,7 @@ flowchart LR
   UI --> ADB
 ```
 
-> Real screenshots below were captured directly on a **non-root Android 14 device (`vivo V2158`)** running Agent Pungoe — status bar and navigation bar cropped only to remove personal notifications.
+> Real screenshots below were captured directly on a **non-root Android 14 device** running Agent Pungoe — status bar and navigation bar cropped only to remove personal notifications.
 
 ---
 
@@ -204,7 +204,7 @@ For best post-reboot resilience, enable **Start on boot** inside Shizuku and dis
 - **Role Router & Profile Isolation**: `architect` / `coder` / `worker` / `vision` role models, fallback chains (`429` / `5xx` / timeout), multi-key pools, and strict **Official / Proxy / Local** isolation so official credentials never pass through third-party proxies.
 - **Auto-Sync Model Catalog**: Merges newly published models from active `GET /v1/models` endpoints on boot and provider selection (6-hour throttle; manual **Sync** chip on the Sovereign bar).
 - **MCP Omni-Client**: HTTP/LAN, legacy HTTP+SSE transport, and an **Alpine stdio bridge daemon** (`127.0.0.1:8780`) exposing deferred `mcp_list_tools` and `mcp_call` tools.
-- **Zero-Setup OpenCode Zen & Bridge GUI Panel**: Fresh installs automatically enable **OpenCode Zen (Free)** (`deepseek-v4.1-flash-free` + 9 more live free models — no Terminal, Node, CLI install, or API key required, rate-limited per network per day). Power users can also switch to the optional local **OpenCode CLI Bridge** on Terminal-backed folders with live tool-call traces in the WorkLog. The bundled **Zero-Abort OpenCode Bridge v1.1.0** adds automatic Web Search form handling, clean non-blocking recovery for interactive forms, and the `limit=100` overflow fix.
+- **Zero-Setup OpenCode Zen & Bridge GUI Panel**: Fresh installs automatically enable **OpenCode Zen (Free)** (`deepseek-v4.1-flash-free` + 9 more live free models — no Terminal, Node, CLI install, or API key required, rate-limited per network per day). Power users can also switch to the optional local **OpenCode CLI Bridge** on Terminal-backed folders with live tool-call traces in the WorkLog. The bundled **OpenCode Bridge v1.3.0** adds network-switch cooldown recovery, per-network SHA-256 egress hashes, persistent EWMA model health, `/v1/diagnostics`, token-guarded health reset, automatic Web Search form handling, and clean non-blocking recovery for interactive forms.
 - **Lifecycle Hooks & Zero-Setup Seed**: Ships `AGENTS.md`, `TASTE.md`, `MEMORY.md`, `USER.md`, `hooks.json`, `mcp.presets.json`, `.acode-shadow-ignore`, **10 bundled skills**, **6 prompt templates** (`/plan`, `/god`, `/audit`, `/craft-skill`, `/device`, `/rollback`), `setup-sovereign-env.sh`, and `adb-reconnect.sh`.
 
 ### Bundled Skills (10)
