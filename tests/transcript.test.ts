@@ -45,7 +45,7 @@ function assistant(
 
 const bridgeTool = { id: "call-1", name: "shell" };
 const bridgeArgs = { command: 'echo "]]"', nested: { list: [[1]] } };
-const start = `\n[[ACODE_TOOL_START:${JSON.stringify({ ...bridgeTool, args: bridgeArgs })}]]\n`;
+const start = `\n[[PUNGOE_TOOL_START:${JSON.stringify({ ...bridgeTool, args: bridgeArgs })}]]\n`;
 
 test.each(["done", "error"])(
   "projects streaming tool markers into a single %s work row",
@@ -53,7 +53,7 @@ test.each(["done", "error"])(
     const output = 'first\n}]] "quoted" \\ ]]';
     const error = status === "error" ? "failure ]]" : "";
     const result = { ...bridgeTool, status, output, error, durationMs: 543 };
-    const end = `\n[[ACODE_TOOL_END:${JSON.stringify(result)}]]\n`;
+    const end = `\n[[PUNGOE_TOOL_END:${JSON.stringify(result)}]]\n`;
     const text = "Before" + start + end + "After";
     expect(parseStructuredToolText(text)).toEqual([
       { kind: "text", text: "Before" },
@@ -67,7 +67,11 @@ test.each(["done", "error"])(
       },
       { kind: "text", text: "After" },
     ]);
-    const live = assistant([{ type: "text", text: start + end.slice(0, -3) }], 2, "opencode-acode");
+    const live = assistant(
+      [{ type: "text", text: start + end.slice(0, -3) }],
+      2,
+      "opencode-pungoe",
+    );
     const turn = buildTurns([user("run")], live, [], true)[0]!;
     expect(turn.answer).toBeUndefined();
     expect(turn.work).toMatchObject([
@@ -75,7 +79,7 @@ test.each(["done", "error"])(
     ]);
     const finished = buildTurns([
       user("run"),
-      assistant([{ type: "text", text }], 2, "opencode-acode"),
+      assistant([{ type: "text", text }], 2, "opencode-pungoe"),
     ])[0]!;
     expect(finished.answer).toBe("After");
     expect(finished.work).toMatchObject([
@@ -93,18 +97,18 @@ test.each(["done", "error"])(
 );
 
 test("hides unfinished markers and preserves malformed closed markers as prose", () => {
-  for (let n = "\n[[ACODE".length; n < start.length - 1; n++) {
+  for (let n = "\n[[PUNGOE".length; n < start.length - 1; n++) {
     const text = "ready" + start.slice(0, n);
-    const live = assistant([{ type: "text", text }], 2, "opencode-acode");
+    const live = assistant([{ type: "text", text }], 2, "opencode-pungoe");
     expect(buildTurns([user("run")], live, [], true)[0]?.answer).toBe("ready");
   }
   const bad =
-    'Oops [[ACODE_TOOL_START:{invalid}]] and [[ACODE_TOOL_END:{"id":2}]] [[ACODE_TOOL_END:{bad]]';
+    'Oops [[PUNGOE_TOOL_START:{invalid}]] and [[PUNGOE_TOOL_END:{"id":2}]] [[PUNGOE_TOOL_END:{bad]]';
   expect(parseStructuredToolText(bad)).toEqual([{ kind: "text", text: bad }]);
 });
 
 test("leaves marker-shaped prose and partial markers visible for other providers", () => {
-  const text = "Before" + start + "After [[ACODE_TOOL";
+  const text = "Before" + start + "After [[PUNGOE_TOOL";
   const live = assistant([{ type: "text", text }]);
   const turn = buildTurns([user("run")], live, [], true)[0]!;
   expect(turn.answer).toBe(text);

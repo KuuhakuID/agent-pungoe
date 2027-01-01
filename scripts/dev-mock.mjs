@@ -15,8 +15,8 @@ import { fileURLToPath } from "node:url";
 export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_PORT = 4173;
 export const HEALTH_PATH = "/__health";
-export const MOCK_SCRIPT_PATH = "/__mock__/acode.js";
-export const MOCK_SCRIPT_ALIAS_PATH = "/mock-acode.js";
+export const MOCK_SCRIPT_PATH = "/__mock__/host.js";
+export const MOCK_SCRIPT_ALIAS_PATH = "/mock-host.js";
 export const DEFAULT_DIST_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -35,7 +35,7 @@ Options:
 
 Routes:
   /                   Dev mock harness (stubs window.acode)
-  /__mock__/acode.js  In-memory Acode API stub script
+  /__mock__/host.js  In-memory Acode API stub script
   /__health           JSON health check
   /<file>             Static files from dist/ (no directory listing)
 
@@ -174,7 +174,7 @@ export function resolveDevMockConfig({ env = process.env, argv = process.argv.sl
   };
 }
 
-function mockAcodeBootstrap() {
+function mockHostBootstrap() {
   var root =
     typeof window !== "undefined" ? window : typeof globalThis !== "undefined" ? globalThis : null;
   if (!root) return;
@@ -637,8 +637,8 @@ function mockAcodeBootstrap() {
       store.toasts.push(text);
       log("info", ["[acode.toast]", text]);
       try {
-        if (typeof root.__acodeDevMockOnToast === "function") {
-          root.__acodeDevMockOnToast(text);
+        if (typeof root.__hostDevMockOnToast === "function") {
+          root.__hostDevMockOnToast(text);
         }
       } catch {
         // Optional harness callback.
@@ -652,7 +652,7 @@ function mockAcodeBootstrap() {
         options: options || {},
       };
       store.notifications.push(entry);
-      log("info", ["[acode.notification]", entry.title, entry.message]);
+      log("info", ["[pungoe.notification]", entry.title, entry.message]);
       return undefined;
     },
     define: function (name, value) {
@@ -695,8 +695,8 @@ function mockAcodeBootstrap() {
   };
 
   root.acode = acode;
-  root.__ACODE_DEV_MOCK__ = true;
-  root.__mockAcode = {
+  root.__PUNGOE_DEV_MOCK__ = true;
+  root.__mockHost = {
     store: store,
     files: store.files,
     dirs: store.dirs,
@@ -718,7 +718,7 @@ function mockAcodeBootstrap() {
   };
 }
 
-export const MOCK_ACODE_JS = `(${mockAcodeBootstrap.toString()})();\n`;
+export const MOCK_HOST_JS = `(${mockHostBootstrap.toString()})();\n`;
 
 function harnessInlineScript() {
   function setStatus(message, isError) {
@@ -746,11 +746,11 @@ function harnessInlineScript() {
       "window.acode stub version: " + String(acode.version || "dev-mock"),
       "plugin: " + String(plugin.id || "unknown") + " / " + String(plugin.name || "Agent Pungoe"),
       "methods: " + Object.keys(acode).sort().join(", "),
-      "in-memory files: " + String(window.__mockAcode ? window.__mockAcode.files.size : 0),
+      "in-memory files: " + String(window.__mockHost ? window.__mockHost.files.size : 0),
     ].join("\n");
   }
 
-  window.__acodeDevMockOnToast = function (message) {
+  window.__hostDevMockOnToast = function (message) {
     setStatus("acode.toast: " + String(message), false);
   };
 
@@ -834,7 +834,7 @@ const HARNESS_HTML = `<!doctype html>
 
   <div class="panel">
     <strong>1. Acode API stub</strong>
-    <p>The stub is loaded from <a href="/__mock__/acode.js"><code>/__mock__/acode.js</code></a> before any asset runs. It provides <code>acode.require</code>, <code>acode.fsOperation</code>, <code>acode.joinUrl</code>, <code>acode.toast</code>, <code>acode.define</code>, <code>acode.register</code>, <code>acode.plugin</code> and related no-op modules backed by memory.</p>
+    <p>The stub is loaded from <a href="/__mock__/host.js"><code>/__mock__/host.js</code></a> before any asset runs. It provides <code>acode.require</code>, <code>acode.fsOperation</code>, <code>acode.joinUrl</code>, <code>acode.toast</code>, <code>acode.define</code>, <code>acode.register</code>, <code>acode.plugin</code> and related no-op modules backed by memory.</p>
     <div class="actions">
       <button type="button" id="show-api">Show stub API</button>
       <button type="button" id="toast-test">Test acode.toast</button>
@@ -857,7 +857,7 @@ const HARNESS_HTML = `<!doctype html>
     <pre id="health">Checking...</pre>
   </div>
 
-  <script src="/__mock__/acode.js"></script>
+  <script src="/__mock__/host.js"></script>
   <script>(${harnessInlineScript.toString()})();</script>
 </body>
 </html>
@@ -936,7 +936,7 @@ function serveMockScript(res, method) {
   sendText(
     res,
     200,
-    MOCK_ACODE_JS,
+    MOCK_HOST_JS,
     { "Content-Type": "text/javascript; charset=utf-8" },
     method === "HEAD",
   );

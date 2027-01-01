@@ -1157,7 +1157,7 @@ async function findEntitledSource(signal, effectiveCwd) {
     (item) =>
       item?.model?.providerID === "opencode" &&
       (item.location?.directory ?? item.directory ?? CWD) === effectiveCwd &&
-      !item.id?.startsWith("ses_acode_") &&
+      !item.id?.startsWith("ses_pungoe_") &&
       !item.permissions?.some?.((rule) => rule?.effect === "allow" && rule.action === "*") &&
       isFreeID(item.model.id) &&
       (item.outcome === "succeeded" || (!item.outcome && (item.tokens?.output ?? 0) > 0)),
@@ -1632,7 +1632,7 @@ function assistantOutput(structuredTools, onDelta) {
       const preview =
         typeof command === "string" ? " — " + command.replace(/\s+/g, " ").slice(0, 160) : "";
       emitted += structuredTools
-        ? `\n[[ACODE_TOOL_START:${JSON.stringify({ id, name, args })}]]\n`
+        ? `\n[[PUNGOE_TOOL_START:${JSON.stringify({ id, name, args })}]]\n`
         : `\n> **${name}**${preview}\n`;
     }
     if (!finished) return;
@@ -1656,7 +1656,7 @@ function assistantOutput(structuredTools, onDelta) {
         error,
         durationMs,
       };
-      emitted += `\n[[ACODE_TOOL_END:${JSON.stringify(result)}]]\n`;
+      emitted += `\n[[PUNGOE_TOOL_END:${JSON.stringify(result)}]]\n`;
     } else if (error || output) {
       emitted += `\n> ${status === "error" ? "Error: " : ""}${(error || output).replace(/\s+/g, " ").slice(0, 300)}\n`;
     }
@@ -2078,14 +2078,14 @@ function tokenMatches(token) {
 }
 
 function extractBridgeToken(req, payload) {
-  const header = req.headers["x-acode-bridge-token"];
+  const header = req.headers["x-pungoe-bridge-token"];
   if (typeof header === "string") return header;
   const authorization = req.headers.authorization;
   if (typeof authorization === "string") {
     const match = /^Bearer\s+(.+)$/i.exec(authorization.trim());
     if (match) return match[1].trim();
   }
-  return payload?.token ?? payload?.acode_bridge?.token;
+  return payload?.token ?? payload?.pungoe_bridge?.token;
 }
 
 async function workspaceCwd(candidate, trusted) {
@@ -2109,32 +2109,32 @@ async function workspaceCwd(candidate, trusted) {
 }
 
 async function bridgeOptions(payload, headers) {
-  const opts = isObject(payload.acode_bridge) ? payload.acode_bridge : {};
+  const opts = isObject(payload.pungoe_bridge) ? payload.pungoe_bridge : {};
   const trusted =
     BRIDGE_TOKEN.length > 0 &&
-    (tokenMatches(opts.token) || tokenMatches(headers["x-acode-bridge-token"]));
+    (tokenMatches(opts.token) || tokenMatches(headers["x-pungoe-bridge-token"]));
   const permissionMode = trusted
-    ? opts.permissionMode || headers["x-acode-permission-mode"] || "ask"
+    ? opts.permissionMode || headers["x-pungoe-permission-mode"] || "ask"
     : "ask";
-  const godMode = trusted && (opts.godMode === true || headers["x-acode-god-mode"] === "true");
+  const godMode = trusted && (opts.godMode === true || headers["x-pungoe-god-mode"] === "true");
   const fullAuto = Boolean(godMode || permissionMode === "full-access");
   const candidate =
-    typeof opts.cwd === "string" && opts.cwd.trim() ? opts.cwd : headers["x-acode-cwd"];
+    typeof opts.cwd === "string" && opts.cwd.trim() ? opts.cwd : headers["x-pungoe-cwd"];
   const noRotate =
     opts.noRotate === true ||
     /^(?:1|true)$/i.test(String(headers["x-opencode-no-rotate"] ?? "").trim());
   return {
-    clientSession: opts.sessionId || headers["x-acode-session"] || headers["x-opencode-session"],
+    clientSession: opts.sessionId || headers["x-pungoe-session"] || headers["x-opencode-session"],
     autoApprove: fullAuto,
     allowEdits: !fullAuto && permissionMode === "allow-edits",
-    structuredTools: opts.structuredTools === true || headers["x-acode-structured-tools"] === "1",
+    structuredTools: opts.structuredTools === true || headers["x-pungoe-structured-tools"] === "1",
     noRotate,
     effectiveCwd: await workspaceCwd(candidate, trusted),
   };
 }
 
 function sessionId(model, firstUser, headers, effectiveCwd, clientSession) {
-  const client = [clientSession, headers["x-acode-session"], headers["x-opencode-session"]].find(
+  const client = [clientSession, headers["x-pungoe-session"], headers["x-opencode-session"]].find(
     (value) => typeof value === "string" && value.trim(),
   );
   const key = JSON.stringify([
@@ -2144,7 +2144,7 @@ function sessionId(model, firstUser, headers, effectiveCwd, clientSession) {
     client ? null : firstUser,
   ]);
   const hash = createHash("sha1").update(key).digest("hex").slice(0, 24);
-  return `ses_acode_${hash}`;
+  return `ses_pungoe_${hash}`;
 }
 
 const server = createServer(async (req, res) => {
@@ -2166,8 +2166,8 @@ const server = createServer(async (req, res) => {
   }
   res.setHeader(
     "access-control-allow-headers",
-    "authorization, content-type, x-acode-session, x-opencode-session, " +
-      "x-acode-permission-mode, x-acode-god-mode, x-acode-cwd, x-acode-structured-tools, x-acode-bridge-token, x-opencode-no-rotate",
+    "authorization, content-type, x-pungoe-session, x-opencode-session, " +
+      "x-pungoe-permission-mode, x-pungoe-god-mode, x-pungoe-cwd, x-pungoe-structured-tools, x-pungoe-bridge-token, x-opencode-no-rotate",
   );
   res.setHeader(
     "access-control-expose-headers",
@@ -2189,7 +2189,7 @@ const server = createServer(async (req, res) => {
   let egressProbeFailed = false;
   try {
     if (req.method === "GET" && (req.url === "/health" || req.url === "/")) {
-      const token = req.headers["x-acode-bridge-token"];
+      const token = req.headers["x-pungoe-bridge-token"];
       if (token !== undefined && (!BRIDGE_TOKEN || !tokenMatches(token)))
         return json(res, 403, { ok: false });
       await loadModelHealth();
@@ -2211,7 +2211,7 @@ const server = createServer(async (req, res) => {
       });
     }
     if (req.method === "GET" && req.url?.split("?")[0] === "/v1/diagnostics") {
-      const token = req.headers["x-acode-bridge-token"];
+      const token = req.headers["x-pungoe-bridge-token"];
       if (token !== undefined && (!BRIDGE_TOKEN || !tokenMatches(token)))
         return json(res, 403, { ok: false });
       await loadModelHealth();

@@ -9,7 +9,7 @@ import {
   syncDeferredTools,
   toolsInUse,
 } from "../src/tools/toolSearch";
-import type { AcodeWorkspace } from "../src/workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../src/workspace/pungoeWorkspace";
 
 function tool(name: string, description: string): ToolRegistration {
   return defineTool({
@@ -48,7 +48,7 @@ describe("findTools", () => {
 function fakeTx(agent: Record<string, unknown> = {}) {
   const docs: Record<string, Record<string, unknown>> = {
     [AgentDoc.definition.kind]: agent,
-    "acode.deferred-tools": { known: [] },
+    "agent-pungoe.deferred-tools": { known: [] },
   };
   return {
     tx: {
@@ -129,7 +129,7 @@ describe("tool_search", () => {
 });
 
 test("the system prompt names deferred tools", () => {
-  const workspace = { info: { name: "demo", remote: false, scheme: "file" } } as AcodeWorkspace;
+  const workspace = { info: { name: "demo", remote: false, scheme: "file" } } as PungoeWorkspace;
   expect(
     preamble(workspace, { deferred: ["move_path", "ask_user_question"], codemode: true }),
   ).toContain(
@@ -176,9 +176,9 @@ test("toolsInUse keeps tools that another tool's result loaded", () => {
     {
       role: "toolResult",
       toolCallId: "1",
-      toolName: "acode_settings",
+      toolName: "pungoe_settings",
       content: [{ type: "text", text: "tabSize = 2" }],
-      details: { operation: "settings", loaded: ["acode_update_settings"] },
+      details: { operation: "settings", loaded: ["pungoe_update_settings"] },
       isError: false,
       timestamp: 1,
     },
@@ -191,5 +191,5 @@ test("toolsInUse keeps tools that another tool's result loaded", () => {
       timestamp: 1,
     },
   ]);
-  expect([...used]).toEqual(["acode_update_settings"]);
+  expect([...used]).toEqual(["pungoe_update_settings"]);
 });

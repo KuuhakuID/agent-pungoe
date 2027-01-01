@@ -15,7 +15,7 @@ export function redactSecrets(text: string): string {
     .replace(/\bBearer[ \t]+[A-Za-z0-9._~+/=-]{12,}/gi, "Bearer [REDACTED]")
     .replace(/\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "[REDACTED_JWT]")
     .replace(
-      /((?:^|[^\w./-])(?:acode_bridge\.token|x-acode-bridge-token|(?:[\w]+[-_])*(?:SECRET(?:[-_]KEY)?|TOKEN|API[-_]?KEY|PASSWORD)|\w+(?:ApiKey|Secret|Password|Token))["']?[ \t]*(?:=|:[ \t]+|:(?=["']))[ \t]*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?!\[REDACTED)[^\s"',;#&}\]]+)/gim,
+      /((?:^|[^\w./-])(?:pungoe_bridge\.token|x-pungoe-bridge-token|(?:[\w]+[-_])*(?:SECRET(?:[-_]KEY)?|TOKEN|API[-_]?KEY|PASSWORD)|\w+(?:ApiKey|Secret|Password|Token))["']?[ \t]*(?:=|:[ \t]+|:(?=["']))[ \t]*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?!\[REDACTED)[^\s"',;#&}\]]+)/gim,
       redactValue,
     )
     .replace(/\b(sk-[A-Za-z0-9_-]{12,})\b/g, "[REDACTED_API_KEY]")
@@ -24,7 +24,7 @@ export function redactSecrets(text: string): string {
     .replace(/\b(xai-[A-Za-z0-9_-]{12,})\b/gi, "[REDACTED_API_KEY]")
     .replace(/\b(AIza[A-Za-z0-9_-]{20,})\b/g, "[REDACTED_API_KEY]")
     .replace(
-      /\b(?:(?:gh[pousr]_|github_pat_|acode[-_](?:sk[-_]|(?:api[-_])?key[-_]))[A-Za-z0-9_-]{20,}|acode_[A-Za-z0-9]{24,})\b/g,
+      /\b(?:(?:gh[pousr]_|github_pat_|(?:pungoe|acode)[-_](?:sk[-_]|(?:api[-_])?key[-_]))[A-Za-z0-9_-]{20,}|(?:pungoe|acode)_[A-Za-z0-9]{24,})\b/g,
       "[REDACTED_API_KEY]",
     );
 }

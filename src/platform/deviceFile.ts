@@ -19,9 +19,7 @@ export async function attachmentFromMediaFile(
   );
 }
 
-export async function pickAcodeFile(
-  autoResize = true,
-): Promise<DraftFile | DraftImage | undefined> {
+export async function pickHostFile(autoResize = true): Promise<DraftFile | DraftImage | undefined> {
   try {
     const browser = acode.require("fileBrowser") as FileBrowser | undefined;
     if (typeof browser !== "function") throw new Error("Acode's file picker is unavailable.");

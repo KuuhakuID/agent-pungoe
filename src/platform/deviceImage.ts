@@ -50,21 +50,21 @@ export async function pickDeviceImage(autoResize = true): Promise<DraftImage | u
   return { ...image, id: newId(), name: picked.name, uri: picked.uri };
 }
 
-export async function previewImageInAcode(image: {
+export async function previewImageInHost(image: {
   name: string;
   data: string;
   mimeType: string;
   uri?: string;
 }): Promise<void> {
   if (image.uri) {
-    await openAcodeUri(image.uri, image.name);
+    await openEditorUri(image.uri, image.name);
     return;
   }
   const uri = await writeCacheImage(image);
-  await openAcodeUri(uri, image.name);
+  await openEditorUri(uri, image.name);
 }
 
-export async function openAcodeUri(uri: string, name = fileNameFromUri(uri)): Promise<void> {
+export async function openEditorUri(uri: string, name = fileNameFromUri(uri)): Promise<void> {
   const existing = editorManager.getFile(uri, "uri");
   if (existing) {
     existing.makeActive();

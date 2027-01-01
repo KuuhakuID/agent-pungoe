@@ -1,8 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  OPENCODE_BRIDGE_VERSION,
-  type OpenCodeBridgeHealth,
-} from "../src/opencode/bridgeSource";
+import { OPENCODE_BRIDGE_VERSION, type OpenCodeBridgeHealth } from "../src/opencode/bridgeSource";
 import {
   BRIDGE_CLI_PROBE_COMMAND,
   BRIDGE_NETSTAT_LISTENER_COMMAND,
@@ -24,9 +21,8 @@ const SS_HEADER = "State Recv-Q Send-Q Local Address:Port Peer Address:Port Proc
 const NETSTAT_HEADER =
   "Active Internet connections (only servers)\nProto Recv-Q Send-Q Local Address Foreign Address State\n";
 const SS_LISTENER_8781 =
-  SS_HEADER + "LISTEN 0 128 127.0.0.1:8781 0.0.0.0:* users:((\"node\",pid=42,fd=21))\n";
-const NETSTAT_LISTENER_8781 =
-  NETSTAT_HEADER + "tcp 0 0 :::8781 :::* LISTEN 0 0 12345/node\n";
+  SS_HEADER + 'LISTEN 0 128 127.0.0.1:8781 0.0.0.0:* users:(("node",pid=42,fd=21))\n';
+const NETSTAT_LISTENER_8781 = NETSTAT_HEADER + "tcp 0 0 :::8781 :::* LISTEN 0 0 12345/node\n";
 const NODE_LISTENER_COMMAND = buildBridgeNodeListenerCommand();
 
 type ShellStep = string | Error;
@@ -44,7 +40,8 @@ function fakeShell(overrides: ShellOverrides = {}) {
     if (command === BRIDGE_NODE_PROBE_COMMAND) step = overrides.node ?? "/usr/local/bin/node";
     else if (command === BRIDGE_CLI_PROBE_COMMAND) step = overrides.cli ?? "OPENCODE_OK";
     else if (command === BRIDGE_SS_LISTENER_COMMAND) step = overrides.ss ?? SS_HEADER;
-    else if (command === BRIDGE_NETSTAT_LISTENER_COMMAND) step = overrides.netstat ?? NETSTAT_HEADER;
+    else if (command === BRIDGE_NETSTAT_LISTENER_COMMAND)
+      step = overrides.netstat ?? NETSTAT_HEADER;
     else if (command === NODE_LISTENER_COMMAND) step = overrides.nodeListener ?? "NO_LISTENER\n";
     else throw new Error(`unexpected shell command: ${command}`);
     if (step instanceof Error) throw step;
@@ -143,7 +140,9 @@ describe("preflightBridge prerequisites", () => {
       expect(BRIDGE_CLI_PROBE_COMMAND).toContain(candidate);
     }
     for (const command of commands) {
-      expect(command).not.toMatch(/\b(?:apk|apt|npm|pnpm|curl|wget|kill|pkill|sudo|rm|chmod|chown)\b/);
+      expect(command).not.toMatch(
+        /\b(?:apk|apt|npm|pnpm|curl|wget|kill|pkill|sudo|rm|chmod|chown)\b/,
+      );
     }
   });
 });
@@ -267,7 +266,12 @@ describe("preflightBridge health classification", () => {
     ],
     [
       "health.error with unauthorized",
-      { ok: true, models: ["opencode/big-pickle"], version: OPENCODE_BRIDGE_VERSION, error: "Unauthorized" },
+      {
+        ok: true,
+        models: ["opencode/big-pickle"],
+        version: OPENCODE_BRIDGE_VERSION,
+        error: "Unauthorized",
+      },
     ],
     [
       "a bad token reported as 403",
@@ -275,7 +279,12 @@ describe("preflightBridge health classification", () => {
     ],
     [
       "the probe authFailed flag",
-      { ok: true, models: ["opencode/big-pickle"], version: OPENCODE_BRIDGE_VERSION, authFailed: true },
+      {
+        ok: true,
+        models: ["opencode/big-pickle"],
+        version: OPENCODE_BRIDGE_VERSION,
+        authFailed: true,
+      },
       // An auth failure wins over an otherwise healthy-looking payload.
     ],
   ] as Array<[string, OpenCodeBridgeHealth]>)(
@@ -547,7 +556,7 @@ describe("bridge preflight pure helpers", () => {
   it("builds a loopback connect probe that never opens a listener", () => {
     const command = buildBridgeNodeListenerCommand();
     expect(command).toContain(`port:${8781}`);
-    expect(command).toContain("net\").connect");
+    expect(command).toContain('net").connect');
     expect(command).not.toMatch(/\.listen\s*\(/);
     expect(command).not.toMatch(/kill|pkill|sudo/);
     // Invalid ports fall back to the bridge port instead of being interpolated.
@@ -589,7 +598,11 @@ describe("bridge preflight pure helpers", () => {
       ),
     ).toMatchObject({ code: "no_models", ok: false });
     expect(
-      classifyBridgeHealth({ ok: true, version: OPENCODE_BRIDGE_VERSION, models: ["m"] }, undefined, NOW),
+      classifyBridgeHealth(
+        { ok: true, version: OPENCODE_BRIDGE_VERSION, models: ["m"] },
+        undefined,
+        NOW,
+      ),
     ).toMatchObject({ code: "ready", ok: true, models: ["m"], checkedAt: NOW });
     expect(
       classifyBridgeHealth({ ok: true, version: "wrong", models: ["m"] }, "1.4.0", NOW),

@@ -59,7 +59,7 @@ export async function fetchViaAlpineRelay(
   if (!relayExec) return undefined;
   if (signal?.aborted) return undefined;
   const command =
-    `curl -fsSL --max-time 20 -A 'AcodeSovereign/1.0' ${shellQuote(url)} ` +
+    `curl -fsSL --max-time 20 -A 'AgentPungoe/1.0' ${shellQuote(url)} ` +
     `| head -c ${RELAY_BODY_LIMIT}`;
   const body = await relayExec(command, signal);
   if (!body || !body.trim()) return undefined;
@@ -108,7 +108,7 @@ async function fetchDirect(url: string, signal?: AbortSignal): Promise<Extracted
     method: "GET",
     headers: {
       Accept: "text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.8",
-      "User-Agent": "AcodeAIAgent/0.1 (+https://acode.app)",
+      "User-Agent": "AgentPungoe/0.1 (+https://acode.app)",
     },
     timeoutMs: FETCH_TIMEOUT_MS,
     signal,

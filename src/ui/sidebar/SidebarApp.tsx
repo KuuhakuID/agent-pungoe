@@ -14,7 +14,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { AgentController } from "../../app/agentController";
 import type { ChatSummary, PublicAgentState, WorkspaceInfo } from "../../core/types";
-import { pickAcodeSelect } from "../../platform/acodeSelect";
+import { pickPungoeSelect } from "../../platform/pungoeSelect";
 import { promptProjectName } from "../../platform/randomProject";
 import { showToast } from "../../platform/toast";
 import { AgentIcon } from "../AgentIcon";
@@ -78,7 +78,7 @@ export function SidebarApp({
     }
   };
   const chooseScope = () => {
-    void pickAcodeSelect(
+    void pickPungoeSelect(
       "Show sessions from",
       [
         { value: "all", text: "All projects", icon: "folder-outline" },
@@ -103,7 +103,7 @@ export function SidebarApp({
       void run(`new:${firstWorkspace.id}`, () => onNewSession(firstWorkspace.id));
       return;
     }
-    void pickAcodeSelect(
+    void pickPungoeSelect(
       "Start a new session in",
       workspaces.map((workspace) => ({
         value: workspace.id,
@@ -117,7 +117,7 @@ export function SidebarApp({
   };
 
   return (
-    <div class="acode-agent-sidebar">
+    <div class="pungoe-agent-sidebar">
       <header class="as-head">
         <div class="as-mark">
           <AgentIcon size={18} />

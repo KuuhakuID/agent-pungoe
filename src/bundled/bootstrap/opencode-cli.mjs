@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * OpenCode CLI for Acode Sovereign.
+ * OpenCode CLI for Agent Pungoe.
  *
  * A zero-dependency, OpenCode-style terminal coding agent that runs anywhere Node 18+
  * runs — including Alpine/PRoot inside Acode Terminal. It speaks the OpenAI-compatible
@@ -10,7 +10,7 @@
  *
  * This is an independent CLI surface inspired by OpenCode; it does not embed upstream
  * OpenCode code. Config is read from:
- *   --config <path> | $OPENCODE_CONFIG | <cwd>/.acode/opencode/config.json
+ *   --config <path> | $OPENCODE_CONFIG | <cwd>/.pungoe/opencode/config.json
  *   | ~/.config/opencode/opencode.json | ~/.opencode.json
  * Flags and OPENCODE_* environment variables override the file.
  */
@@ -291,7 +291,7 @@ export async function loadConfig({
   config.source = source;
   if (!config.baseUrl) {
     throw new Error(
-      "No provider base URL. Create .acode/opencode/config.json (or ~/.config/opencode/opencode.json) " +
+      "No provider base URL. Create .pungoe/opencode/config.json (or ~/.config/opencode/opencode.json) " +
         'such as {"baseUrl":"https://api.example.com/v1","apiKey":"...","model":"..."} ' +
         "or pass --base-url/--api-key/--model.",
     );
@@ -805,7 +805,7 @@ Usage:
   opencode help
 
 Options:
-  --config <file>        Config JSON (default: .acode/opencode/config.json, ~/.config/opencode/opencode.json)
+  --config <file>        Config JSON (default: .pungoe/opencode/config.json, ~/.config/opencode/opencode.json)
   --model <id>           Model id
   --base-url <url>       OpenAI-compatible base URL (…/v1)
   --api-key <key>        API key
@@ -818,7 +818,7 @@ Options:
   --yolo                 Enable bash + writes (same as --allow-bash here)
   --read-only            Disable write/edit/bash
   --json                 Machine-readable output
-  --no-session           Do not save the transcript under .acode/opencode/sessions
+  --no-session           Do not save the transcript under .pungoe/opencode/sessions
   --port <n>             Port for serve (default 4096)
 
 Env: OPENCODE_CONFIG, OPENCODE_BASE_URL, OPENCODE_API_KEY, OPENCODE_MODEL

@@ -10,7 +10,9 @@ import {
 } from "@earendil-works/pi-durable/env";
 
 /** One database holds every chat: a small virtual file tree plus the chat index. */
-export const AGENT_DB_NAME = "acode-ai-agent-chats";
+export const AGENT_DB_NAME = "agent-pungoe-chats";
+/** Pre-rename chat databases copied once so existing chats survive the namespace change. */
+const LEGACY_DB_NAMES = ["acode-ai-agent-chats"] as const;
 const DB_VERSION = 1;
 const NODES = "nodes";
 const CHUNKS = "chunks";
@@ -25,13 +27,13 @@ type NodeRecord = {
   chunks: number;
 };
 
-export function openAgentDatabase(name = AGENT_DB_NAME): Promise<IDBDatabase> {
+function openRawDatabase(name: string, version?: number): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === "undefined") {
       reject(new Error("IndexedDB is unavailable. Chats cannot be persisted."));
       return;
     }
-    const open = indexedDB.open(name, DB_VERSION);
+    const open = version === undefined ? indexedDB.open(name) : indexedDB.open(name, version);
     open.onupgradeneeded = () => {
       const db = open.result;
       if (!db.objectStoreNames.contains(NODES)) db.createObjectStore(NODES, { keyPath: "path" });
@@ -42,6 +44,75 @@ export function openAgentDatabase(name = AGENT_DB_NAME): Promise<IDBDatabase> {
     open.onerror = () => reject(open.error ?? new Error("IndexedDB could not be opened."));
     open.onblocked = () => reject(new Error("IndexedDB upgrade is blocked by another tab."));
   });
+}
+
+export async function openAgentDatabase(name = AGENT_DB_NAME): Promise<IDBDatabase> {
+  if (name === AGENT_DB_NAME) {
+    await migrateLegacyAgentDatabases(name).catch(() => undefined);
+  }
+  return openRawDatabase(name, DB_VERSION);
+}
+
+async function countRecords(db: IDBDatabase, store: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(store, "readonly").objectStore(store).count();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("IndexedDB count failed."));
+  });
+}
+
+/** Copy every record of one legacy store into the target database (one transaction per store). */
+async function copyStore(source: IDBDatabase, target: IDBDatabase, store: string): Promise<void> {
+  if (!source.objectStoreNames.contains(store) || !target.objectStoreNames.contains(store)) return;
+  const read = source.transaction(store, "readonly").objectStore(store);
+  const [keys, values] = await Promise.all([
+    new Promise<IDBValidKey[]>((resolve, reject) => {
+      const request = read.getAllKeys();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error("IndexedDB read failed."));
+    }),
+    new Promise<unknown[]>((resolve, reject) => {
+      const request = read.getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error("IndexedDB read failed."));
+    }),
+  ]);
+  if (!values.length) return;
+  await new Promise<void>((resolve, reject) => {
+    const tx = target.transaction(store, "readwrite");
+    const out = tx.objectStore(store);
+    keys.forEach((key, index) => {
+      if (store === NODES || store === CHATS) out.put(values[index]);
+      else out.put(values[index], key);
+    });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB copy failed."));
+    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB copy aborted."));
+  });
+}
+
+async function migrateLegacyAgentDatabases(target: string): Promise<void> {
+  if (typeof indexedDB === "undefined" || typeof indexedDB.databases !== "function") return;
+  const known = new Set((await indexedDB.databases()).map((info) => info.name ?? ""));
+  for (const legacy of LEGACY_DB_NAMES) {
+    if (!known.has(legacy)) continue;
+    const targetDb = await openRawDatabase(target, DB_VERSION);
+    try {
+      const existing =
+        (await countRecords(targetDb, NODES)) + (await countRecords(targetDb, CHATS));
+      if (existing > 0) continue;
+      const legacyDb = await openRawDatabase(legacy);
+      try {
+        await copyStore(legacyDb, targetDb, NODES);
+        await copyStore(legacyDb, targetDb, CHUNKS);
+        await copyStore(legacyDb, targetDb, CHATS);
+      } finally {
+        legacyDb.close();
+      }
+    } finally {
+      targetDb.close();
+    }
+  }
 }
 
 export function idbRequest<T>(request: IDBRequest<T>): Promise<T> {

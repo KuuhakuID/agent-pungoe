@@ -22,7 +22,7 @@ import type {
 } from "../core/types";
 import type { QuestionAnswer } from "../ask/types";
 import type { Task, TaskStatus } from "../tasks/types";
-import { openAcodeUri } from "../platform/deviceImage";
+import { openEditorUri } from "../platform/deviceImage";
 import { collectPromptImages } from "../platform/promptImages";
 import { MutationGate } from "../permissions/mutationGate";
 import { closeAuthTab, openAuthTab } from "../platform/authTab";
@@ -81,7 +81,13 @@ import {
 } from "../opencode/zen";
 import { sanitizeModelId } from "../providers/customModels";
 import { clampThinkingLevel } from "../providers/thinkingLevels";
-import { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import {
+  PROVISION_FILE,
+  applyProviderProvisioning,
+  redactProvisionError,
+} from "../core/providerProvisioning";
+import { SOVEREIGN_SEED_DIR } from "../bundled/runtimeAssets";
+import { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 import { searchWorkspaceFiles, type MentionFile } from "../workspace/fileMentions";
 import { getAvailableWorkspaces, subscribeToSidebarFolders } from "../workspace/sidebarFolders";
 import { subscribeToSourceFiles } from "../workspace/sourceFile";
@@ -183,7 +189,7 @@ export class AgentController {
     const workspace = this.#activeSession()?.workspace;
     if (!workspace) throw new Error("Open a project folder first.");
     const { uri } = workspace.sandbox.resolve(path);
-    await openAcodeUri(uri);
+    await openEditorUri(uri);
   }
 
   async initialize(): Promise<void> {
@@ -222,11 +228,12 @@ export class AgentController {
     } else if (pending) await this.credentials.clearPendingSignIn("openrouter", pending.state);
     await this.#sessionStore.hydrate();
     try {
-    await this.providers.restoreCatalogs();
-  } catch (error) {
+      await this.providers.restoreCatalogs();
+    } catch (error) {
       console.warn("Cached Pi model catalogs could not be restored", error);
     }
     this.#removeLegacyZenEndpoint();
+    await this.#applyProviderProvisioning();
     const availableModels = await this.providers.refreshModelAvailability(
       this.settings.value.providerId,
     );
@@ -268,6 +275,93 @@ export class AgentController {
     );
   }
 
+  /**
+   * Operator provisioning: apply `provision.json` dropped into the plugin data directory by
+   * the device owner. One-shot, idempotent, and never logs or echoes API keys.
+   */
+  async #applyProviderProvisioning(): Promise<void> {
+    const root = (globalThis as { DATA_STORAGE?: string }).DATA_STORAGE;
+    if (!root || typeof acode === "undefined" || typeof acode.fsOperation !== "function") return;
+    const join = (a: string, b: string): string => {
+      try {
+        const joined = acode.joinUrl(a, b);
+        if (typeof joined === "string" && joined) return joined;
+      } catch {
+        // Fall back to plain path joining below.
+      }
+      return `${a.replace(/\/+$/, "")}/${b.replace(/^\/+/, "")}`;
+    };
+    const dir = join(root, SOVEREIGN_SEED_DIR);
+    const uri = join(dir, PROVISION_FILE);
+    const statusUri = join(dir, "provision.status.json");
+    const status: {
+      at: string;
+      uri: string;
+      stage: string;
+      exists?: boolean;
+      applied?: string[];
+      failed?: Array<{ id: string; error: string }>;
+      pending?: number;
+      error?: string;
+    } = { at: new Date().toISOString(), uri, stage: "start" };
+    const writeFile = async (target: string, text: string): Promise<void> => {
+      const fs = acode.fsOperation(target);
+      // The provisioning file may be owned by another uid (for example pushed over adb), so an
+      // in-place rewrite can fail with EACCES. The app owns the directory: delete, then create.
+      if (await fs.exists()) await fs.delete();
+      await acode.fsOperation(dir).createFile(target.slice(target.lastIndexOf("/") + 1), text);
+    };
+    try {
+      let exists = false;
+      try {
+        exists = Boolean(await acode.fsOperation(uri).exists());
+      } catch (error) {
+        status.error = redactProvisionError(error instanceof Error ? error.message : String(error));
+      }
+      status.exists = exists;
+      if (!exists) return;
+      const summary = await applyProviderProvisioning({
+        read: async () => {
+          return await acode.fsOperation(uri).readFile("utf-8");
+        },
+        write: (text) => writeFile(uri, text),
+        endpoints: () => this.settings.value.customEndpoints,
+        saveEndpoint: (draft, apiKey) => this.saveCustomEndpoint(draft, apiKey),
+        selectModel: (modelId) => this.selectModel(modelId),
+      });
+      status.stage = "done";
+      status.applied = summary.applied;
+      status.failed = summary.failed;
+      status.pending = summary.pending;
+      if (summary.applied.length) {
+        console.warn(`Provider provisioning applied: ${summary.applied.join(", ")}`);
+      }
+      if (summary.failed.length) {
+        console.warn(
+          `Provider provisioning pending: ${summary.failed.map((entry) => entry.id).join(", ")}`,
+        );
+      }
+    } catch (error) {
+      const message = redactProvisionError(error instanceof Error ? error.message : String(error));
+      status.stage = status.stage === "start" ? "error" : status.stage;
+      status.error = message;
+      console.warn("Provider provisioning skipped:", message);
+    } finally {
+      const worthRecording =
+        Boolean(status.error) ||
+        status.stage === "error" ||
+        Boolean(status.applied?.length) ||
+        Boolean(status.failed?.length);
+      if (status.exists && worthRecording) {
+        try {
+          await writeFile(statusUri, `${JSON.stringify(status, null, 2)}\n`);
+        } catch {
+          // Diagnostics are best-effort only.
+        }
+      }
+    }
+  }
+
   async send(
     text: string,
     mode: "steer" | "followUp" = "steer",
@@ -286,9 +380,7 @@ export class AgentController {
       throw new Error("Images are blocked in Pi settings.");
     if (!prompt && !attached.length) return;
     let { providerId } = session.model;
-    const currentAuthed = await this.providers.models
-      .checkAuth(providerId)
-      .catch(() => false);
+    const currentAuthed = await this.providers.models.checkAuth(providerId).catch(() => false);
     const wantsBridge =
       providerId === OPENCODE_ZEN_PROVIDER_ID ||
       (providerId === DEFAULT_SETTINGS.providerId && !currentAuthed);
@@ -563,9 +655,7 @@ export class AgentController {
   /** Drop the legacy auto-created Zen free endpoint once the bridge is the active route. */
   #removeLegacyZenEndpoint(): void {
     const settings = this.settings.value;
-    const zen = settings.customEndpoints.find(
-      (item) => item.id === OPENCODE_ZEN_PROVIDER_ID,
-    );
+    const zen = settings.customEndpoints.find((item) => item.id === OPENCODE_ZEN_PROVIDER_ID);
     if (!zen || zen.baseUrl !== OPENCODE_ZEN_BASE_URL) return;
     if (settings.providerId === OPENCODE_ZEN_PROVIDER_ID) return;
     this.settings.update({
@@ -643,7 +733,7 @@ export class AgentController {
   ) {
     const existing = this.providers.customEndpoint(OPENCODE_BRIDGE_PROVIDER_ID);
     if (existing && existing.baseUrl !== OPENCODE_BRIDGE_BASE_URL)
-      throw new Error("The opencode-acode provider ID is already used by another endpoint.");
+      throw new Error("The opencode-pungoe provider ID is already used by another endpoint.");
     const setup = await session.openCodeBridgeSetup(Boolean(switchFromZen));
     if (this.#disposed || switchFromZen?.canSwitch?.() === false)
       throw new Error("OpenCode Bridge switch was interrupted.");
@@ -1420,7 +1510,7 @@ export class AgentController {
     this.#emit();
     if (!revoked)
       throw new Error(
-        "Signed out locally. Remote revocation could not be confirmed; disconnect Acode AI Agent in ChatGPT Settings → Usage.",
+        "Signed out locally. Remote revocation could not be confirmed; disconnect Agent Pungoe in ChatGPT Settings → Usage.",
       );
   }
 
@@ -1695,7 +1785,7 @@ export class AgentController {
       }
       session = new AgentSession({
         meta,
-        workspace: new AcodeWorkspace(info.rootUri, info.name),
+        workspace: new PungoeWorkspace(info.rootUri, info.name),
         providers: this.providers,
         extensions: this.extensions,
         settings: () => this.settings.value,

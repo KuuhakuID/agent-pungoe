@@ -1,7 +1,7 @@
 import { mount } from "pele";
-import type { AcodeMermaidRuntime } from "../platform/pluginAssets";
+import type { PungoeMermaidRuntime } from "../platform/pluginAssets";
 
-const runtime: AcodeMermaidRuntime = {
+const runtime: PungoeMermaidRuntime = {
   mount(container, source, onError) {
     // Links would navigate the WebView away from Acode, and images fetch remote URLs.
     const diagram = mount(container, source, { links: false, images: false, onError });
@@ -12,4 +12,4 @@ const runtime: AcodeMermaidRuntime = {
   },
 };
 
-window.acodeAiMermaidRuntime = runtime;
+window.pungoeAiMermaidRuntime = runtime;

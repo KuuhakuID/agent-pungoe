@@ -59,8 +59,8 @@ import { ChangedFiles } from "./ChangedFiles";
 import { shareFileIconStyles } from "./hostIcons";
 import { WorkingIndicator, WorkLog } from "./WorkLog";
 import { openCustomTab } from "../platform/authTab";
-import { previewImageInAcode } from "../platform/deviceImage";
-import { pickAcodeSelect } from "../platform/acodeSelect";
+import { previewImageInHost } from "../platform/deviceImage";
+import { pickPungoeSelect } from "../platform/pungoeSelect";
 import { modelAcceptsImages } from "../platform/promptImages";
 import { isZenFreeModel, OPENCODE_ZEN_PROVIDER_ID } from "../opencode/zen";
 import { ModelCapabilityBadges } from "./ModelCapabilityBadges";
@@ -528,7 +528,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
       `${title ?? ""}\n${message ?? ""}`,
     );
   // Only the local bridge route has resettable bridge health; a direct Zen quota is not.
-  const bridgeRouteActive = state.settings?.providerId === "opencode-acode";
+  const bridgeRouteActive = state.settings?.providerId === "opencode-pungoe";
   const resetAction = () => ({
     label: t("failure.resetBridge"),
     onClick: () => void resetCooldowns(),
@@ -706,7 +706,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
                           )
                       }
                       onPreviewImage={(image) => {
-                        void previewImageInAcode({ ...image, name: image.name || "image" }).catch(
+                        void previewImageInHost({ ...image, name: image.name || "image" }).catch(
                           (error) => {
                             showToast(error instanceof Error ? error.message : String(error));
                           },
@@ -848,11 +848,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
           />
         )}
         {failure && !stateErrorShown && !lastTurnError && (
-          <ErrorNotice
-            title={failure.title}
-            message={failure.message}
-            actions={offeredActions}
-          />
+          <ErrorNotice title={failure.title} message={failure.message} actions={offeredActions} />
         )}
         {state.recovery && (
           <ErrorNotice
@@ -1332,7 +1328,7 @@ function ProjectFilter({
       : (workspaces.find((workspace) => workspace.id === value)?.name ?? "Folder");
   const native = typeof acode?.select !== "function";
   const open = () => {
-    void pickAcodeSelect(
+    void pickPungoeSelect(
       "Folder",
       [
         { value: "all", text: "All folders", icon: "folder-outline" },
@@ -2101,7 +2097,7 @@ function SettingsSelect({
 }) {
   const selected = options.find((option) => option.value === value)?.label ?? value;
   const choose = () => {
-    void pickAcodeSelect(
+    void pickPungoeSelect(
       label,
       options.map((option) => ({ value: option.value, text: option.label })),
       value,
@@ -2916,8 +2912,8 @@ export function ApprovalPanel({
             ? "Terminal"
             : approval.toolName === "delete_path"
               ? "Delete"
-              : approval.toolName.startsWith("acode_")
-                ? "Acode"
+              : approval.toolName.startsWith("pungoe_")
+                ? "Pungoe"
                 : "Edit"}
         </span>
         <strong>{approval.title}</strong>

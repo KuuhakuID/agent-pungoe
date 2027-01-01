@@ -1,6 +1,6 @@
 # Development reference
 
-Extension, consent, and release documentation inherited from Acode AI Agent. For Agent Pungoe setup and checks, see [CONTRIBUTING.md](../CONTRIBUTING.md).
+Development, extension, consent, and release reference for Agent Pungoe. For setup and the required checks, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Development
 
@@ -34,7 +34,7 @@ Focused checks: `npx vitest run tests/sponsors.test.ts tests/elo.test.ts tests/s
 Other Acode plugins can extend the agent once it has loaded:
 
 ```js
-const runtime = acode.require("acode.ai.agent.runtime");
+const runtime = acode.require("id.kuuhakuid.pungoe.runtime");
 
 runtime.registerTool(myPiAgentTool);
 runtime.registerTool(myRarelyUsedTool, { exposure: "deferred" });

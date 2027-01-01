@@ -57,7 +57,11 @@ export function ErrorNotice({
             <button
               type="button"
               key={`${item.label}-${index}`}
-              class={index === offered.length - 1 ? "error-notice-action" : "error-notice-action secondary"}
+              class={
+                index === offered.length - 1
+                  ? "error-notice-action"
+                  : "error-notice-action secondary"
+              }
               disabled={item.disabled}
               onClick={item.onClick}
             >

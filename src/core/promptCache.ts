@@ -10,7 +10,7 @@
  *
  * Deterministic ordering is the whole point: same inputs -> byte-identical section text.
  */
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 import { sovereignSettings } from "./sovereignSettings";
 import { formatLessonsForPrompt, loadLessons, pruneLessons } from "./lessonsLedger";
 
@@ -53,12 +53,12 @@ type CachedRead = { text: string; at: number };
  * Missing files yield "" — the section simply omits them.
  */
 export class SovereignPrefixReader {
-  #workspace: AcodeWorkspace;
+  #workspace: PungoeWorkspace;
   #cache = new Map<string, CachedRead>();
   /** Frozen session snapshot: taken once, reused until `resetFrozen()` (new session / compaction). */
   #frozen: string | undefined;
 
-  constructor(workspace: AcodeWorkspace) {
+  constructor(workspace: PungoeWorkspace) {
     this.#workspace = workspace;
   }
 

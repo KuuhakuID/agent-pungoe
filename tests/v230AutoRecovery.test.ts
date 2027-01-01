@@ -65,10 +65,10 @@ describe("planAutoRecovery error kinds", () => {
     expect(budget.stepsUsed()).toBe(0);
   });
 
-  it("stops for captive portal even for opencode-acode network errors", () => {
+  it("stops for captive portal even for opencode-pungoe network errors", () => {
     const plan = planAutoRecovery(
       input({
-        providerId: "opencode-acode",
+        providerId: "opencode-pungoe",
         error: "captive portal login required",
         budget: testBudget(),
       }),
@@ -101,10 +101,10 @@ describe("planAutoRecovery error kinds", () => {
     expect(plan.delayMs).toBeLessThanOrEqual(2000);
   });
 
-  it("repairs opencode-acode bridge on network-offline when shell is available", () => {
+  it("repairs opencode-pungoe bridge on network-offline when shell is available", () => {
     const plan = planAutoRecovery(
       input({
-        providerId: "opencode-acode",
+        providerId: "opencode-pungoe",
         error: "fetch failed: getaddrinfo ENOTFOUND api.example.test",
         hasShell: true,
         budget: testBudget(),
@@ -113,11 +113,11 @@ describe("planAutoRecovery error kinds", () => {
     expect(plan.action).toBe("repair-bridge");
   });
 
-  it("stops opencode-acode network errors without a shell or after bridge repair was tried", () => {
+  it("stops opencode-pungoe network errors without a shell or after bridge repair was tried", () => {
     expect(
       planAutoRecovery(
         input({
-          providerId: "opencode-acode",
+          providerId: "opencode-pungoe",
           error: "network is offline",
           hasShell: false,
           budget: testBudget(),
@@ -127,7 +127,7 @@ describe("planAutoRecovery error kinds", () => {
     expect(
       planAutoRecovery(
         input({
-          providerId: "opencode-acode",
+          providerId: "opencode-pungoe",
           error: "network is offline",
           bridgeAlreadyTried: true,
           budget: testBudget(),
@@ -169,10 +169,10 @@ describe("planAutoRecovery error kinds", () => {
     }
   });
 
-  it("re-checks egress for opencode-acode rate limits once", () => {
+  it("re-checks egress for opencode-pungoe rate limits once", () => {
     const first = planAutoRecovery(
       input({
-        providerId: "opencode-acode",
+        providerId: "opencode-pungoe",
         error: { status: 429, message: "Too Many Requests" },
         egressAlreadyRechecked: false,
         budget: testBudget(),
@@ -182,7 +182,7 @@ describe("planAutoRecovery error kinds", () => {
 
     const afterRecheck = planAutoRecovery(
       input({
-        providerId: "opencode-acode",
+        providerId: "opencode-pungoe",
         error: { status: 429, message: "Too Many Requests" },
         egressAlreadyRechecked: true,
         hasHealthyAlternate: true,
@@ -194,7 +194,7 @@ describe("planAutoRecovery error kinds", () => {
     expect(
       planAutoRecovery(
         input({
-          providerId: "opencode-acode",
+          providerId: "opencode-pungoe",
           error: { status: 429, message: "Too Many Requests" },
           egressAlreadyRechecked: true,
           budget: testBudget(),
@@ -299,7 +299,7 @@ describe("RecoveryBudget circuit breaker", () => {
 
     const bridgeBudget = createRecoveryBudget(4, 30_000);
     const bridgeInput = input({
-      providerId: "opencode-acode",
+      providerId: "opencode-pungoe",
       error: "network is offline",
       budget: bridgeBudget,
       nowMs: 1_000,
@@ -377,7 +377,7 @@ describe("auto recovery summary and ring buffer", () => {
   it("redacts secrets, tokens, and raw IPs including nested fields", () => {
     recordAutoRecovery({
       action: "backoff-retry",
-      providerId: "opencode-acode",
+      providerId: "opencode-pungoe",
       reason:
         "token=supersecret bearer abcdef123456 sk-leak123456789 https://user:pass@example.test 203.0.113.7 2001:db8:abcd:12::1",
       detail: {

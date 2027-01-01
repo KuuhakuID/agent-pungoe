@@ -27,7 +27,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const css = ".acode-agent-root{color:red}";
+const css = ".pungoe-agent-root{color:red}";
 
 // Exercise the registered host APIs and callbacks without depending on registration order,
 // generated tab IDs, or the plugin's private tab map.

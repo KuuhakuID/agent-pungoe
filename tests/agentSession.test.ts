@@ -30,7 +30,7 @@ import { fromPiSessionJsonl } from "../src/session/history";
 import { createSessionTools } from "../src/session/sessionTools";
 import { createCodemodeTool } from "../src/codemode/createCodemodeTool";
 import type { TerminalShell } from "../src/tools/terminalShell";
-import type { AcodeWorkspace } from "../src/workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../src/workspace/pungoeWorkspace";
 import { inProcessRuntime, runTool } from "./toolHarness";
 
 const cleanups: Array<() => Promise<unknown>> = [];
@@ -108,7 +108,7 @@ function environment(rootUri = "file:///workspace", shell?: TerminalShell) {
       delete files[path];
       return { kind: "file", from: path };
     }),
-  } as unknown as AcodeWorkspace;
+  } as unknown as PungoeWorkspace;
   const settings = {
     ...DEFAULT_SETTINGS,
     providerId: faux.provider.id,
@@ -219,7 +219,7 @@ test.each(["1.0.8", undefined])(
   },
 );
 
-test.each(["opencode-acode", "other-local"])(
+test.each(["opencode-pungoe", "other-local"])(
   "scopes bridge metadata on the Pi request to %s",
   async (id) => {
     const { shell, startDaemon } = bridgeShell();
@@ -264,18 +264,18 @@ test.each(["opencode-acode", "other-local"])(
     await session.prompt("hello");
     await settle(session, idle);
     expect(bodies).toHaveLength(1);
-    if (id === "opencode-acode") {
-      expect(bodies[0]?.acode_bridge).toEqual({
+    if (id === "opencode-pungoe") {
+      expect(bodies[0]?.pungoe_bridge).toEqual({
         sessionId: meta.id,
         permissionMode: "allow-edits",
         godMode: false,
         structuredTools: true,
         cwd: shell.root,
       });
-      expect(headers[0]?.get("x-acode-bridge-token")).toBe(token);
+      expect(headers[0]?.get("x-pungoe-bridge-token")).toBe(token);
     } else {
-      expect(bodies[0]).not.toHaveProperty("acode_bridge");
-      expect(headers[0]?.has("x-acode-bridge-token")).toBe(false);
+      expect(bodies[0]).not.toHaveProperty("pungoe_bridge");
+      expect(headers[0]?.has("x-pungoe-bridge-token")).toBe(false);
     }
     expect(
       session.snapshot.messages.find((message) => message.role === "assistant")?.provider,

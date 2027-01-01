@@ -1,4 +1,4 @@
-import type { AcodeWorkspace } from "./acodeWorkspace";
+import type { PungoeWorkspace } from "./pungoeWorkspace";
 import { workspaceRelativeFromIndex } from "./pathSandbox";
 
 export type MentionFile = {
@@ -71,7 +71,7 @@ export function rankMentionFiles(files: MentionFile[], query: string, limit = 24
 }
 
 export async function searchWorkspaceFiles(
-  workspace: AcodeWorkspace,
+  workspace: PungoeWorkspace,
   query: string,
   limit = 24,
 ): Promise<MentionFile[]> {
@@ -81,7 +81,7 @@ export async function searchWorkspaceFiles(
   return rankMentionFiles([...open, ...indexed, ...listed], query, limit);
 }
 
-function openEditorFiles(workspace: AcodeWorkspace): MentionFile[] {
+function openEditorFiles(workspace: PungoeWorkspace): MentionFile[] {
   try {
     return (editorManager.files ?? []).flatMap((file) => {
       if (!file?.uri || (file.type && file.type !== "editor")) return [];
@@ -95,7 +95,7 @@ function openEditorFiles(workspace: AcodeWorkspace): MentionFile[] {
 }
 
 async function searchIndexedFiles(
-  workspace: AcodeWorkspace,
+  workspace: PungoeWorkspace,
   query: string,
   limit: number,
 ): Promise<MentionFile[]> {
@@ -120,7 +120,7 @@ async function searchIndexedFiles(
   }
 }
 
-async function listRemoteFiles(workspace: AcodeWorkspace): Promise<MentionFile[]> {
+async function listRemoteFiles(workspace: PungoeWorkspace): Promise<MentionFile[]> {
   const cached = fileListCache.get(workspace.info.id);
   if (cached && Date.now() - cached.at < FILE_LIST_TTL_MS) return cached.files;
   try {
@@ -137,7 +137,7 @@ async function listRemoteFiles(workspace: AcodeWorkspace): Promise<MentionFile[]
   }
 }
 
-function walkTree(tree: Acode.Tree, workspace: AcodeWorkspace, files: MentionFile[]): void {
+function walkTree(tree: Acode.Tree, workspace: PungoeWorkspace, files: MentionFile[]): void {
   if (tree.children?.length) {
     for (const child of tree.children) walkTree(child, workspace, files);
     return;

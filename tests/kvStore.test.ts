@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "vitest";
-import { createKvStore, detectAcodeKv, MemoryKvStore } from "../src/platform/kvStore.ts";
+import { createKvStore, detectHostKv, MemoryKvStore } from "../src/platform/kvStore.ts";
 
-const originalAcode = (globalThis as { acode?: unknown }).acode;
+const originalHost = (globalThis as { acode?: unknown }).acode;
 
 afterEach(() => {
-  if (originalAcode === undefined) delete (globalThis as { acode?: unknown }).acode;
-  else (globalThis as { acode?: unknown }).acode = originalAcode;
+  if (originalHost === undefined) delete (globalThis as { acode?: unknown }).acode;
+  else (globalThis as { acode?: unknown }).acode = originalHost;
 });
 
 test("memory store round-trips JSON documents", async () => {
@@ -45,7 +45,7 @@ test("detects a future Acode KV API and wraps string values", async () => {
     },
   };
   (globalThis as { acode?: { kv: typeof host } }).acode = { kv: host };
-  const kv = detectAcodeKv();
+  const kv = detectHostKv();
   expect(kv?.driver).toBe("acode");
   await kv?.set("chat", { id: "1", title: "Hi" });
   expect(data.get("chat")).toBe(JSON.stringify({ id: "1", title: "Hi" }));

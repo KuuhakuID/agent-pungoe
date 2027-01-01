@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 import { preamble } from "../src/context/contextBuilder";
-import type { AcodeWorkspace } from "../src/workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../src/workspace/pungoeWorkspace";
 
-const workspace = { info: { name: "demo", remote: false, scheme: "file" } } as AcodeWorkspace;
+const workspace = { info: { name: "demo", remote: false, scheme: "file" } } as PungoeWorkspace;
 
 test("adds the codemode guideline only when the tool is offered", () => {
   expect(preamble(workspace, { codemode: true })).toContain(
@@ -13,7 +13,7 @@ test("adds the codemode guideline only when the tool is offered", () => {
 
 test("tells the model when the workspace has no shell", () => {
   expect(preamble(workspace, { shell: false })).toContain("no shell");
-  expect(preamble(workspace, { shell: false })).toContain("acode_ui");
+  expect(preamble(workspace, { shell: false })).toContain("pungoe_ui");
   expect(preamble(workspace, { shell: true })).not.toContain("no shell");
   expect(preamble(workspace)).not.toContain("no shell");
 });

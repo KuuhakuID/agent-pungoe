@@ -3,7 +3,7 @@ import { createWorkspaceTools } from "../src/tools/createTools.ts";
 import { WorkspaceExecutionEnv } from "../src/tools/workspaceEnv.ts";
 import { legacyTool } from "./toolHarness.ts";
 import { describeError } from "../src/tools/errors.ts";
-import { AcodeWorkspace } from "../src/workspace/acodeWorkspace.ts";
+import { PungoeWorkspace } from "../src/workspace/pungoeWorkspace.ts";
 
 const ROOT = "file:///project";
 
@@ -143,7 +143,7 @@ test("glob says what Acode's index leaves out", async () => {
     require: (name: string) =>
       name === "fileIndex" ? fileIndex : name === "settings" ? settings : undefined,
   });
-  const glob = tool(new AcodeWorkspace(ROOT, "project"), "glob", 10);
+  const glob = tool(new PungoeWorkspace(ROOT, "project"), "glob", 10);
 
   const output = await glob.execute("g", { pattern: "**/*.yml" });
 
@@ -190,7 +190,7 @@ test("list_dir times out instead of hanging when a provider never answers", asyn
       require: () => undefined,
       fsOperation: () => ({ lsDir: () => new Promise(() => undefined) }),
     });
-    const list = tool(new AcodeWorkspace(ROOT, "project"), "list_dir", 10);
+    const list = tool(new PungoeWorkspace(ROOT, "project"), "list_dir", 10);
 
     const pending = list.execute("l", {}).catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(30_000);
@@ -209,7 +209,7 @@ test("list_dir stops waiting when the run is aborted", async () => {
     require: () => undefined,
     fsOperation: () => ({ lsDir: () => new Promise(() => undefined) }),
   });
-  const list = tool(new AcodeWorkspace(ROOT, "project"), "list_dir", 10);
+  const list = tool(new PungoeWorkspace(ROOT, "project"), "list_dir", 10);
   const controller = new AbortController();
 
   const pending = list.execute("l", {}, controller.signal);
@@ -246,7 +246,7 @@ test("tools never surface [object Object] for non-Error rejections", async () =>
       stat: () => Promise.reject({ code: 2 }),
     }),
   });
-  const list = tool(new AcodeWorkspace(ROOT, "project"), "list_dir", 10);
+  const list = tool(new PungoeWorkspace(ROOT, "project"), "list_dir", 10);
 
   await expect(list.execute("l", { path: "src" })).rejects.toThrow(
     "Cannot list src: Security error.",
@@ -358,7 +358,7 @@ test("describeError handles Cordova and DOM error shapes", () => {
   expect(describeError(undefined)).toBe("Unknown error");
 });
 
-function tool(workspace: AcodeWorkspace, name: string, maxWalkFiles: number) {
+function tool(workspace: PungoeWorkspace, name: string, maxWalkFiles: number) {
   return legacyWorkspaceTools(workspace, { maxWalkFiles: () => maxWalkFiles }).find(
     (candidate) => candidate.name === name,
   )!;
@@ -368,8 +368,8 @@ function text(output: { content: Array<{ type: string; text?: string }> }): stri
   return output.content[0]?.text ?? "";
 }
 
-/** A real AcodeWorkspace over an in-memory tree served through `acode.fsOperation`. */
-function memoryWorkspace(files: Record<string, string>): AcodeWorkspace {
+/** A real PungoeWorkspace over an in-memory tree served through `acode.fsOperation`. */
+function memoryWorkspace(files: Record<string, string>): PungoeWorkspace {
   const directories = new Set([""]);
   for (const path of Object.keys(files)) {
     const parts = path.split("/");
@@ -413,12 +413,12 @@ function memoryWorkspace(files: Record<string, string>): AcodeWorkspace {
       };
     },
   });
-  return new AcodeWorkspace(ROOT, "project");
+  return new PungoeWorkspace(ROOT, "project");
 }
 
 /** Workspace tools with the old `execute(id, args, signal)` shape, run against the workspace. */
 function legacyWorkspaceTools(
-  workspace: AcodeWorkspace,
+  workspace: PungoeWorkspace,
   options: Parameters<typeof createWorkspaceTools>[1],
 ) {
   const env = new WorkspaceExecutionEnv(workspace, null);

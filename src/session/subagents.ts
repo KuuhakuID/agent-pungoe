@@ -84,9 +84,9 @@ const READ_ONLY_TOOLS = new Set([
   "fetch_content",
   "list_sessions",
   "read_session",
-  "acode_guide",
-  "acode_settings",
-  "acode_commands",
+  "pungoe_guide",
+  "pungoe_settings",
+  "pungoe_commands",
 ]);
 
 type Profile = { allowsTool: (name: string) => boolean; instructions: string; stepBudget?: number };

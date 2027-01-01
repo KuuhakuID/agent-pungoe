@@ -6,15 +6,15 @@ import {
   type ToolExecutionResult,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { ACODE_GUIDE, GUIDE_TOPICS } from "./acodeGuide";
-import { HIDDEN_SETTINGS, SETTINGS_CATALOG, type SettingInfo } from "./acodeSettingsCatalog";
-import { createAcodeUiTool } from "./acodeUi";
+import { PUNGOE_GUIDE, GUIDE_TOPICS } from "./pungoeGuide";
+import { HIDDEN_SETTINGS, SETTINGS_CATALOG, type SettingInfo } from "./pungoeSettingsCatalog";
+import { createPungoeUiTool } from "./pungoeUi";
 import { offersAllTools } from "./toolSearch";
 import { webRequest } from "./web/request";
 
 /** Tools that change Acode itself; each asks for approval like a workspace edit. */
-export const ACODE_SETTINGS_TOOL = "acode_update_settings";
-export const ACODE_RUN_COMMAND_TOOL = "acode_run_command";
+export const PUNGOE_SETTINGS_TOOL = "pungoe_update_settings";
+export const PUNGOE_RUN_COMMAND_TOOL = "pungoe_run_command";
 
 const PLUGIN_API = "https://acode.app/api";
 const COMMANDS_LIMIT = 80;
@@ -28,9 +28,9 @@ type Details = { operation: string; count?: number; loaded?: string[] };
  * Tools for Acode itself: how it works, its settings, commands, plugins, and screens. All of them
  * are deferred, so they cost nothing until the model loads them for an Acode question.
  */
-export function createAcodeTools(): ToolRegistration[] {
+export function createPungoeTools(): ToolRegistration[] {
   const guide = defineTool({
-    name: "acode_guide",
+    name: "pungoe_guide",
     description:
       "How Acode (the Android editor you run in) and this AI Agent plugin work: menus, shortcuts, run/preview, " +
       "terminal, plugins, themes, language servers, formatting, files, and how the user works with you. " +
@@ -42,7 +42,7 @@ export function createAcodeTools(): ToolRegistration[] {
     replay: "safe",
     execute: async (args, api, context) => {
       const topic = args.topic.trim().toLowerCase();
-      const text = ACODE_GUIDE[topic];
+      const text = PUNGOE_GUIDE[topic];
       if (!text)
         throw new Error(`Unknown topic "${args.topic}". Topics: ${GUIDE_TOPICS.join(", ")}.`);
       return withNext(
@@ -50,7 +50,7 @@ export function createAcodeTools(): ToolRegistration[] {
           `${text}\n\nOther topics: ${GUIDE_TOPICS.filter((name) => name !== topic).join(", ")}.`,
           { operation: "guide" },
         ),
-        ["acode_settings", "acode_commands", "acode_plugins"],
+        ["pungoe_settings", "pungoe_commands", "pungoe_plugins"],
         api,
         context,
       );
@@ -58,7 +58,7 @@ export function createAcodeTools(): ToolRegistration[] {
   });
 
   const settings = defineTool({
-    name: "acode_settings",
+    name: "pungoe_settings",
     description:
       "Find Acode settings: each with its key, current value, label, where it is in Acode's UI, and allowed values. " +
       "Search by words (e.g. 'font size', 'tab', 'theme') or pass exact keys.",
@@ -102,7 +102,7 @@ export function createAcodeTools(): ToolRegistration[] {
           operation: "settings",
           count: keys.length,
         }),
-        [ACODE_SETTINGS_TOOL],
+        [PUNGOE_SETTINGS_TOOL],
         api,
         context,
       );
@@ -110,9 +110,9 @@ export function createAcodeTools(): ToolRegistration[] {
   });
 
   const updateSettings = defineTool({
-    name: ACODE_SETTINGS_TOOL,
+    name: PUNGOE_SETTINGS_TOOL,
     description:
-      "Change Acode settings after the user approves. Look keys and allowed values up with acode_settings first. " +
+      "Change Acode settings after the user approves. Look keys and allowed values up with pungoe_settings first. " +
       "Object settings (terminalSettings, fileBrowser, search) merge the fields you pass.",
     parameters: obj({
       changes: arr(
@@ -163,7 +163,7 @@ export function createAcodeTools(): ToolRegistration[] {
   });
 
   const commands = defineTool({
-    name: "acode_commands",
+    name: "pungoe_commands",
     description:
       "List Acode commands (built-in and plugin-added, the same as the command palette) with descriptions and " +
       "shortcuts. Search by words such as 'terminal', 'theme', 'split', 'format'.",
@@ -193,7 +193,7 @@ export function createAcodeTools(): ToolRegistration[] {
           operation: "commands",
           count: matches.length,
         }),
-        [ACODE_RUN_COMMAND_TOOL],
+        [PUNGOE_RUN_COMMAND_TOOL],
         api,
         context,
       );
@@ -201,13 +201,13 @@ export function createAcodeTools(): ToolRegistration[] {
   });
 
   const runCommand = defineTool({
-    name: ACODE_RUN_COMMAND_TOOL,
+    name: PUNGOE_RUN_COMMAND_TOOL,
     description:
       "Run an Acode command by name after the user approves, e.g. openTerminal, showSettingsMenu, openPluginsPage, " +
-      "toggleSidebar, splitPaneRight, formatCode, saveAllChanges. Find names with acode_commands. Commands that open " +
+      "toggleSidebar, splitPaneRight, formatCode, saveAllChanges. Find names with pungoe_commands. Commands that open " +
       "a page or dialog take the user away from this chat.",
     parameters: obj({
-      name: str({ description: "Command name from acode_commands" }),
+      name: str({ description: "Command name from pungoe_commands" }),
       args: opt(str({ description: "Optional JSON argument some commands take" })),
     }),
     executionMode: "sequential",
@@ -215,7 +215,7 @@ export function createAcodeTools(): ToolRegistration[] {
       const registry = commandRegistry();
       const command = findCommand(registry.list(), args.name);
       if (!command)
-        throw new Error(`No Acode command named ${args.name}. Search with acode_commands.`);
+        throw new Error(`No Acode command named ${args.name}. Search with pungoe_commands.`);
       const ran = registry.execute(
         command.name,
         undefined,
@@ -231,7 +231,7 @@ export function createAcodeTools(): ToolRegistration[] {
   });
 
   const plugins = defineTool({
-    name: "acode_plugins",
+    name: "pungoe_plugins",
     description:
       "Acode plugins: list installed ones (id, version, enabled), search the plugin store, read a store plugin's " +
       "description, or install one by id (Acode asks the user to confirm).",
@@ -283,12 +283,12 @@ export function createAcodeTools(): ToolRegistration[] {
     },
   });
 
-  return [guide, settings, updateSettings, commands, runCommand, plugins, createAcodeUiTool()];
+  return [guide, settings, updateSettings, commands, runCommand, plugins, createPungoeUiTool()];
 }
 
 /** What an approval prompt shows for the Acode tools that change something. */
-export function acodeActionPreview(toolName: string, args: Record<string, unknown>): string {
-  if (toolName === ACODE_RUN_COMMAND_TOOL) {
+export function pungoeActionPreview(toolName: string, args: Record<string, unknown>): string {
+  if (toolName === PUNGOE_RUN_COMMAND_TOOL) {
     const name = String(args.name ?? "");
     try {
       const command = findCommand(commandRegistry().list(), name);
@@ -412,7 +412,7 @@ type PlannedChange = { key: string; current: unknown; next: unknown };
 function planChange(key: string, raw: string): PlannedChange {
   const values = settingsValues();
   if (!(key in values) || HIDDEN_SETTINGS.has(key))
-    throw new Error(`${key} is not an Acode setting. Find keys with acode_settings.`);
+    throw new Error(`${key} is not an Acode setting. Find keys with pungoe_settings.`);
   const current = values[key];
   let next = coerce(parseValue(raw), current);
   if (isPlainObject(current)) {

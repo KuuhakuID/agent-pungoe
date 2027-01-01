@@ -1,7 +1,7 @@
 {
   "name": "agent-pungoe",
-  "version": "2.4.0",
-  "description": "Agent Pungoe — Omni-Harness coding agent for Acode (by KuuhakuID, forked from Acode AI Agent)",
+  "version": "2.5.0",
+  "description": "Agent Pungoe — Omni-Harness AI coding agent for non-root Android (Acode plugin by KuuhakuID)",
   "license": "MIT",
   "author": "KuuhakuID",
   "repository": "https://github.com/KuuhakuID/agent-pungoe",

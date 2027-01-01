@@ -245,7 +245,7 @@ describe("OpenCode Bridge v1.3.0 /v1/diagnostics", () => {
       `2026-05-10T00:00:04.000Z level=ERRORS kind=shape message="plural"`,
     ].join("\n");
 
-    const denied = await get("/v1/diagnostics", { "x-acode-bridge-token": "wrong" });
+    const denied = await get("/v1/diagnostics", { "x-pungoe-bridge-token": "wrong" });
     expect(denied.status).toBe(403);
     expect(JSON.parse(denied.chunks[0]!)).toEqual({ ok: false });
 
@@ -325,7 +325,7 @@ describe("OpenCode Bridge v1.3.0 /v1/diagnostics", () => {
       ids.indexOf("opencode/hy4-flash-free"),
     );
 
-    const allowed = await get("/v1/diagnostics", { "x-acode-bridge-token": bridgeToken });
+    const allowed = await get("/v1/diagnostics", { "x-pungoe-bridge-token": bridgeToken });
     expect(allowed.status).toBe(200);
   });
 

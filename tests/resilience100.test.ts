@@ -42,7 +42,7 @@ import { providerDescriptors } from "../src/providers/providerRegistry";
 import type { Skill } from "../src/session/promptTemplates";
 import { createWirelessAdbTools } from "../src/tools/deviceAgentBridge";
 import { assertPublicHttpUrl, rewriteGithubBlob } from "../src/tools/web/ssrf";
-import type { AcodeWorkspace } from "../src/workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../src/workspace/pungoeWorkspace";
 import { PathSandbox } from "../src/workspace/pathSandbox";
 import { runTool } from "./toolHarness";
 
@@ -50,7 +50,7 @@ const workspace = {
   info: { name: "Test Lab", scheme: "content", remote: false },
   readText: async () => "old text",
   stat: async () => ({ isFile: true, size: 8 }),
-} as unknown as AcodeWorkspace;
+} as unknown as PungoeWorkspace;
 const localAdb = "127.0.0.1:5555";
 const shellIdentity = "uid=2000(shell) gid=2000(shell)";
 const reconnectScript = "src/bundled/bootstrap/adb-reconnect.sh";

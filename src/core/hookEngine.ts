@@ -22,7 +22,7 @@
  * shell with `{{file_path}}`/`{{tool}}` substitution. Shell hooks never block the agent:
  * failures are logged and swallowed.
  */
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 
 export type LegacyHookEvent =
   | "OnSessionStart"
@@ -141,7 +141,7 @@ export function parseHooksConfig(raw: unknown): HooksConfig {
 }
 
 /** Load hooks.json from the workspace root; falls back to the bundled defaults when absent/invalid. */
-export async function loadHooksConfig(workspace: AcodeWorkspace): Promise<HooksConfig> {
+export async function loadHooksConfig(workspace: PungoeWorkspace): Promise<HooksConfig> {
   try {
     const text = await workspace.readText("hooks.json");
     const parsed = parseHooksConfig(JSON.parse(text) as unknown);

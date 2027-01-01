@@ -7,7 +7,7 @@
  * kebab-case, a description is required (loader ignores skills without one), and existing
  * skills are never overwritten by `create` — use `update` for those.
  */
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 
 export const SKILLS_ROOT = ".agents/skills";
 const NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
@@ -46,9 +46,9 @@ export function renderSkillFile(input: {
 }
 
 export class SkillSynthesizer {
-  #workspace: AcodeWorkspace;
+  #workspace: PungoeWorkspace;
 
-  constructor(workspace: AcodeWorkspace) {
+  constructor(workspace: PungoeWorkspace) {
     this.#workspace = workspace;
   }
 

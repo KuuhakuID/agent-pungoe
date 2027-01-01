@@ -1,4 +1,4 @@
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 
 const LESSONS_PATH = ".agents/lessons.json";
 
@@ -17,7 +17,7 @@ export interface LessonEntry extends LessonInput {
 export type LessonsLedger = readonly Readonly<LessonEntry>[];
 
 export async function loadLessons(
-  workspace: Pick<AcodeWorkspace, "readText">,
+  workspace: Pick<PungoeWorkspace, "readText">,
 ): Promise<LessonsLedger> {
   try {
     const value: unknown = JSON.parse(await workspace.readText(LESSONS_PATH));
@@ -29,7 +29,7 @@ export async function loadLessons(
 }
 
 export async function saveLessons(
-  workspace: Pick<AcodeWorkspace, "writeText">,
+  workspace: Pick<PungoeWorkspace, "writeText">,
   ledger: LessonsLedger,
 ): Promise<void> {
   await workspace.writeText(LESSONS_PATH, JSON.stringify(ledger, null, 2) + "\n");

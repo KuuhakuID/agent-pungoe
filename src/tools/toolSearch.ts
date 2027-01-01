@@ -49,13 +49,13 @@ export const DEFERRED_BUILTIN_TOOLS: ReadonlySet<string> = new Set([
   "ask_user_question",
   "list_sessions",
   "read_session",
-  "acode_guide",
-  "acode_settings",
-  "acode_update_settings",
-  "acode_commands",
-  "acode_run_command",
-  "acode_plugins",
-  "acode_ui",
+  "pungoe_guide",
+  "pungoe_settings",
+  "pungoe_update_settings",
+  "pungoe_commands",
+  "pungoe_run_command",
+  "pungoe_plugins",
+  "pungoe_ui",
 ]);
 
 const DEFAULT_LIMIT = 5;
@@ -65,7 +65,7 @@ const DEFAULT_LIMIT = 5;
  * new, so it starts hidden; one in it but not hidden was loaded by `tool_search`.
  */
 const DeferredToolsDoc = defineDoc<{ known: string[] }>({
-  kind: "acode.deferred-tools",
+  kind: "agent-pungoe.deferred-tools",
   version: 1,
   scope: "conversation",
   history: "latest",

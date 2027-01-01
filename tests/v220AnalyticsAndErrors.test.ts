@@ -212,7 +212,7 @@ describe("sovereignSettings autoFailoverToByok", () => {
     const store = new SovereignSettingsStore();
     expect(store.value.autoFailoverToByok).toBe(false);
     expect(store.update({ autoFailoverToByok: true }).autoFailoverToByok).toBe(true);
-    expect(JSON.parse(values.get("acode.sovereign.settings.v1")!)).toMatchObject({
+    expect(JSON.parse(values.get("agent-pungoe.sovereign.settings.v1")!)).toMatchObject({
       autoFailoverToByok: true,
     });
     expect(new SovereignSettingsStore().value.autoFailoverToByok).toBe(true);

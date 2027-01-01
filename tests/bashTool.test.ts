@@ -8,7 +8,7 @@ import {
   resolveTerminalWorkingDirectory,
 } from "../src/tools/terminalShell.ts";
 import { WorkspaceExecutionEnv } from "../src/tools/workspaceEnv.ts";
-import type { AcodeWorkspace } from "../src/workspace/acodeWorkspace.ts";
+import type { PungoeWorkspace } from "../src/workspace/pungoeWorkspace.ts";
 import { runTool } from "./toolHarness.ts";
 
 afterEach(() => {
@@ -284,10 +284,10 @@ async function bash(rootUri: string, args: { command: string; timeout?: number }
   return runTool(tool, args, { env });
 }
 
-function workspace(rootUri: string): AcodeWorkspace {
+function workspace(rootUri: string): PungoeWorkspace {
   return {
     info: { id: "w", name: "project", rootUri, scheme: rootUri.split(":", 1)[0]!, remote: false },
-  } as AcodeWorkspace;
+  } as PungoeWorkspace;
 }
 
 function fakeExecutor(

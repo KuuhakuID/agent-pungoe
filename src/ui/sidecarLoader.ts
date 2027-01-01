@@ -29,9 +29,9 @@ export type SovereignPanelsRuntime = SidecarRuntime & {
 
 declare global {
   interface Window {
-    acodeAiSovereignPanelsRuntime?: SovereignPanelsRuntime;
-    acodeAiOpenCodePanelRuntime?: SidecarRuntime;
-    acodeAiSettingsSheetRuntime?: SidecarRuntime;
+    pungoeAiSovereignPanelsRuntime?: SovereignPanelsRuntime;
+    pungoeAiOpenCodePanelRuntime?: SidecarRuntime;
+    pungoeAiSettingsSheetRuntime?: SidecarRuntime;
   }
 }
 
@@ -39,7 +39,7 @@ export function loadSovereignPanelsRuntime(): Promise<SovereignPanelsRuntime> {
   return loadRuntimeScript(
     "sovereign-panels.js",
     "Sovereign panels",
-    () => window.acodeAiSovereignPanelsRuntime,
+    () => window.pungoeAiSovereignPanelsRuntime,
   );
 }
 
@@ -49,13 +49,13 @@ export function loadSidecarRuntime(panel: Panel): Promise<SidecarRuntime> {
       return loadRuntimeScript(
         "opencode-panel.js",
         "OpenCode panel",
-        () => window.acodeAiOpenCodePanelRuntime,
+        () => window.pungoeAiOpenCodePanelRuntime,
       );
     case "settings":
       return loadRuntimeScript(
         "settings-sheet.js",
         "settings sheet",
-        () => window.acodeAiSettingsSheetRuntime,
+        () => window.pungoeAiSettingsSheetRuntime,
       );
     default:
       return loadSovereignPanelsRuntime();

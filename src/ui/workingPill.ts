@@ -1,5 +1,5 @@
 import type { MutationDecision, PublicAgentState } from "../core/types";
-import { coveringLayer } from "../tools/acodeUi";
+import { coveringLayer } from "../tools/pungoeUi";
 
 type PillHost = {
   state: () => PublicAgentState;
@@ -10,23 +10,23 @@ type PillHost = {
   openChat: () => void;
 };
 
-const STYLE_ID = "acode-agent-pill-style";
+const STYLE_ID = "pungoe-agent-pill-style";
 const CSS = `
-.acode-agent-pill{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 72px);transform:translateX(-50%);
+.pungoe-agent-pill{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 72px);transform:translateX(-50%);
 z-index:2147483000;max-width:min(92vw,420px);display:flex;flex-direction:column;gap:8px;padding:8px 14px;border-radius:18px;
 background:var(--popup-background-color,#222);color:var(--popup-text-color,#eee);border:1px solid var(--border-color,#444);
 box-shadow:0 6px 24px rgba(0,0,0,.35);font-size:13px;line-height:1.35}
-.acode-agent-pill[hidden]{display:none}
-.acode-agent-pill-row{display:flex;align-items:center;gap:8px;cursor:pointer}
-.acode-agent-pill-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--active-color,#3b82f6);animation:acode-agent-pulse 1.2s ease-in-out infinite}
-.acode-agent-pill.waiting .acode-agent-pill-dot{background:#f59e0b;animation:none}
-.acode-agent-pill-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.acode-agent-pill-preview{margin:0;max-height:96px;overflow:auto;white-space:pre-wrap;font:inherit;opacity:.85}
-.acode-agent-pill-actions{display:flex;justify-content:flex-end;gap:8px}
-.acode-agent-pill-actions button{border:1px solid var(--border-color,#555);background:transparent;color:inherit;border-radius:12px;padding:4px 12px;font:inherit}
-.acode-agent-pill-actions button.primary{background:var(--button-background-color,#3b82f6);color:var(--button-text-color,#fff);border-color:transparent}
-[data-acode-agent-target]{outline:2px solid #f59e0b !important;outline-offset:2px}
-@keyframes acode-agent-pulse{50%{opacity:.35}}
+.pungoe-agent-pill[hidden]{display:none}
+.pungoe-agent-pill-row{display:flex;align-items:center;gap:8px;cursor:pointer}
+.pungoe-agent-pill-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--active-color,#3b82f6);animation:pungoe-agent-pulse 1.2s ease-in-out infinite}
+.pungoe-agent-pill.waiting .pungoe-agent-pill-dot{background:#f59e0b;animation:none}
+.pungoe-agent-pill-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pungoe-agent-pill-preview{margin:0;max-height:96px;overflow:auto;white-space:pre-wrap;font:inherit;opacity:.85}
+.pungoe-agent-pill-actions{display:flex;justify-content:flex-end;gap:8px}
+.pungoe-agent-pill-actions button{border:1px solid var(--border-color,#555);background:transparent;color:inherit;border-radius:12px;padding:4px 12px;font:inherit}
+.pungoe-agent-pill-actions button.primary{background:var(--button-background-color,#3b82f6);color:var(--button-text-color,#fff);border-color:transparent}
+[data-pungoe-agent-target]{outline:2px solid #f59e0b !important;outline-offset:2px}
+@keyframes pungoe-agent-pulse{50%{opacity:.35}}
 `;
 
 /**
@@ -41,7 +41,7 @@ export function installWorkingPill(host: PillHost): () => void {
     document.head.append(style);
   }
   const pill = document.createElement("div");
-  pill.className = "acode-agent-pill";
+  pill.className = "pungoe-agent-pill";
   pill.setAttribute("role", "status");
   pill.hidden = true;
   document.body.append(pill);
@@ -67,12 +67,12 @@ export function installWorkingPill(host: PillHost): () => void {
     pill.classList.toggle("waiting", Boolean(approval || state.questionnaire));
     pill.replaceChildren();
     const row = document.createElement("div");
-    row.className = "acode-agent-pill-row";
+    row.className = "pungoe-agent-pill-row";
     row.onclick = () => host.openChat();
     const dot = document.createElement("span");
-    dot.className = "acode-agent-pill-dot";
+    dot.className = "pungoe-agent-pill-dot";
     const label = document.createElement("span");
-    label.className = "acode-agent-pill-text";
+    label.className = "pungoe-agent-pill-text";
     label.textContent = approval
       ? `Agent Pungoe needs approval: ${approval.title}`
       : state.questionnaire
@@ -82,10 +82,10 @@ export function installWorkingPill(host: PillHost): () => void {
     pill.append(row);
     if (!approval) return;
     const preview = document.createElement("pre");
-    preview.className = "acode-agent-pill-preview";
+    preview.className = "pungoe-agent-pill-preview";
     preview.textContent = approval.preview;
     const actions = document.createElement("div");
-    actions.className = "acode-agent-pill-actions";
+    actions.className = "pungoe-agent-pill-actions";
     actions.append(
       button("Deny", () => host.approve("deny")),
       ...(approval.once ? [] : [button("Allow this session", () => host.approve("allow-session"))]),

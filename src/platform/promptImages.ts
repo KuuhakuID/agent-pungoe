@@ -1,6 +1,6 @@
 import type { ImageContent, Model } from "@earendil-works/pi-ai";
 import { fileName, isImagePath } from "../workspace/fileMentions";
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 import { mentionedFilePaths } from "../ui/composerDraft";
 
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -68,7 +68,7 @@ export async function imageContentFromBytes(
 export async function collectPromptImages(
   text: string,
   attached: ImageContent[],
-  workspace?: AcodeWorkspace,
+  workspace?: PungoeWorkspace,
   autoResize = true,
 ): Promise<ImageContent[]> {
   const images = [...attached];

@@ -9,4 +9,4 @@ const runtime: SidecarRuntime = {
   },
 };
 
-window.acodeAiOpenCodePanelRuntime = runtime;
+window.pungoeAiOpenCodePanelRuntime = runtime;

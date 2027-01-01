@@ -13,7 +13,7 @@ import type {
  * is the JSON of `QuestionAnswer[]`.
  */
 export const QuestionnaireAnswer = defineSignal({
-  name: "acode.ask.answer",
+  name: "pungoe.ask.answer",
   version: 1,
   schema: obj({ cancelled: bool(), answers: str() }),
 });

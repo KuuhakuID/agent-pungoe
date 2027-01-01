@@ -196,10 +196,10 @@ export function OpenCodePanel({
                   : "Use OpenCode Bridge (Local CLI)"}
               </button>
               <span>
-                OpenCode Bridge runs the official <code>opencode</code> CLI in this
-                Terminal-backed folder. It is prepared automatically when you send a message
-                from a folder with a shell; a folder without a shell can still use another
-                configured provider or API key.
+                OpenCode Bridge runs the official <code>opencode</code> CLI in this Terminal-backed
+                folder. It is prepared automatically when you send a message from a folder with a
+                shell; a folder without a shell can still use another configured provider or API
+                key.
               </span>
             </div>
 

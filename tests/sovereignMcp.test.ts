@@ -132,7 +132,7 @@ describe("MCP client readiness", () => {
       if (body.method === "initialize") {
         expect(body.params).toMatchObject({
           protocolVersion: "2025-06-18",
-          clientInfo: { name: "Acode Sovereign" },
+          clientInfo: { name: "Agent Pungoe" },
         });
         expect(headers.get("mcp-session-id")).toBeNull();
         session++;

@@ -1,12 +1,12 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { acodeActionPreview, createAcodeTools, normalizeChanges } from "../src/tools/acodeTools";
+import { pungoeActionPreview, createPungoeTools, normalizeChanges } from "../src/tools/pungoeTools";
 import { runTool } from "./toolHarness";
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function stubAcode(
+function stubHost(
   values: Record<string, unknown>,
   commands: Acode.RegisteredCommand[] = [],
   extra: Record<string, unknown> = {},
@@ -25,38 +25,38 @@ function stubAcode(
 }
 
 function tool(name: string) {
-  return createAcodeTools().find((candidate) => candidate.name === name)!;
+  return createPungoeTools().find((candidate) => candidate.name === name)!;
 }
 
 function text(output: { content: Array<{ text?: string }> }): string {
   return output.content.map((part) => part.text ?? "").join("");
 }
 
-test("acode_settings finds a setting by words with its value, label and place in the UI", async () => {
-  stubAcode({ fontSize: "12px", tabSize: 2, customTheme: {} });
+test("pungoe_settings finds a setting by words with its value, label and place in the UI", async () => {
+  stubHost({ fontSize: "12px", tabSize: 2, customTheme: {} });
 
-  const output = await runTool(tool("acode_settings"), { query: "font size" });
+  const output = await runTool(tool("pungoe_settings"), { query: "font size" });
 
   expect(text(output)).toBe(
     'fontSize = "12px" · Font size (Settings → Editor settings) · Editor text size as CSS, e.g. 14px.',
   );
 });
 
-test("acode_settings leaves out internal settings", async () => {
-  stubAcode({ tabSize: 2, customTheme: { a: 1 }, quicktoolsItems: [1] });
+test("pungoe_settings leaves out internal settings", async () => {
+  stubHost({ tabSize: 2, customTheme: { a: 1 }, quicktoolsItems: [1] });
 
-  const output = await runTool(tool("acode_settings"), {});
+  const output = await runTool(tool("pungoe_settings"), {});
 
   expect(text(output)).toContain("tabSize = 2");
   expect(text(output)).not.toContain("customTheme");
   expect(text(output)).not.toContain("quicktoolsItems");
 });
 
-test("acode_update_settings coerces values to the setting's type and merges objects", async () => {
+test("pungoe_update_settings coerces values to the setting's type and merges objects", async () => {
   const values = { tabSize: 2, textWrap: false, search: { caseSensitive: false, regExp: false } };
-  const { update } = stubAcode(values);
+  const { update } = stubHost(values);
 
-  const output = await runTool(tool("acode_update_settings"), {
+  const output = await runTool(tool("pungoe_update_settings"), {
     changes: [
       { key: "tabSize", value: "4" },
       { key: "textWrap", value: "true" },
@@ -72,10 +72,10 @@ test("acode_update_settings coerces values to the setting's type and merges obje
   expect(text(output)).toContain("tabSize: 2 → 4");
 });
 
-test("acode_update_settings rejects unknown keys, wrong types and values outside the options", async () => {
-  const { update } = stubAcode({ tabSize: 2, openFileListPos: "header" });
+test("pungoe_update_settings rejects unknown keys, wrong types and values outside the options", async () => {
+  const { update } = stubHost({ tabSize: 2, openFileListPos: "header" });
   const run = (key: string, value: string) =>
-    runTool(tool("acode_update_settings"), { changes: [{ key, value }] });
+    runTool(tool("pungoe_update_settings"), { changes: [{ key, value }] });
 
   await expect(run("nope", "1")).rejects.toThrow("nope is not an Acode setting");
   await expect(run("tabSize", "wide")).rejects.toThrow("tabSize takes a number");
@@ -85,38 +85,38 @@ test("acode_update_settings rejects unknown keys, wrong types and values outside
   expect(update).not.toHaveBeenCalled();
 });
 
-test("acode_commands filters by words, matching split camelCase names", async () => {
-  stubAcode({}, [
+test("pungoe_commands filters by words, matching split camelCase names", async () => {
+  stubHost({}, [
     { name: "openTerminal", description: "Open terminal", key: "Ctrl-`" },
     { name: "splitPaneRight", description: "Split pane right", key: null },
   ]);
 
-  const output = await runTool(tool("acode_commands"), { query: "split pane" });
+  const output = await runTool(tool("pungoe_commands"), { query: "split pane" });
 
   expect(text(output)).toBe("splitPaneRight — Split pane right");
 });
 
-test("acode_run_command runs a known command and refuses unknown ones", async () => {
-  const { execute } = stubAcode({}, [{ name: "openTerminal", description: "Open terminal" }]);
+test("pungoe_run_command runs a known command and refuses unknown ones", async () => {
+  const { execute } = stubHost({}, [{ name: "openTerminal", description: "Open terminal" }]);
 
-  expect(text(await runTool(tool("acode_run_command"), { name: "openterminal" }))).toBe(
+  expect(text(await runTool(tool("pungoe_run_command"), { name: "openterminal" }))).toBe(
     "Ran openTerminal.",
   );
   expect(execute).toHaveBeenCalledWith("openTerminal", undefined, undefined);
-  await expect(runTool(tool("acode_run_command"), { name: "launchRockets" })).rejects.toThrow(
+  await expect(runTool(tool("pungoe_run_command"), { name: "launchRockets" })).rejects.toThrow(
     "No Acode command named launchRockets",
   );
 });
 
 test("the approval preview shows each setting's current and new value", () => {
-  stubAcode({ tabSize: 2 });
+  stubHost({ tabSize: 2 });
 
   expect(
-    acodeActionPreview("acode_update_settings", { changes: [{ key: "tabSize", value: "4" }] }),
+    pungoeActionPreview("pungoe_update_settings", { changes: [{ key: "tabSize", value: "4" }] }),
   ).toBe("Tab size (tabSize): 2 → 4");
 });
 
-test("acode_update_settings accepts the argument shapes models guess", () => {
+test("pungoe_update_settings accepts the argument shapes models guess", () => {
   const expected = [{ key: "maxFileSize", value: "50" }];
   expect(normalizeChanges({ settings: '[{"key": "maxFileSize", "value": 50}]' })).toEqual(expected);
   expect(normalizeChanges({ changes: [{ key: "maxFileSize", value: 50 }] })).toEqual(expected);
@@ -138,13 +138,13 @@ test("app themes are offered by id, and a paid theme without Pro is refused", as
     ],
     apply: vi.fn(),
   };
-  stubAcode({ appTheme: "dark" }, [], { themes, config: { HAS_PRO: false } });
+  stubHost({ appTheme: "dark" }, [], { themes, config: { HAS_PRO: false } });
 
-  expect(text(await runTool(tool("acode_settings"), { keys: ["appTheme"] }))).toContain(
+  expect(text(await runTool(tool("pungoe_settings"), { keys: ["appTheme"] }))).toContain(
     "one of: dark, ocean",
   );
   await expect(
-    runTool(tool("acode_update_settings"), { changes: [{ key: "appTheme", value: "ocean" }] }),
+    runTool(tool("pungoe_update_settings"), { changes: [{ key: "appTheme", value: "ocean" }] }),
   ).rejects.toThrow("ocean is a paid theme");
   expect(themes.apply).not.toHaveBeenCalled();
 });
@@ -152,9 +152,9 @@ test("app themes are offered by id, and a paid theme without Pro is refused", as
 test("listing every setting shows each value, grouped by page, without cutting any off", async () => {
   const values: Record<string, unknown> = { maxFileSize: 12, tabSize: 2, customTheme: {} };
   for (let index = 0; index < 100; index++) values[`plugin${index}`] = index;
-  stubAcode(values);
+  stubHost(values);
 
-  const output = text(await runTool(tool("acode_settings"), {}));
+  const output = text(await runTool(tool("pungoe_settings"), {}));
 
   expect(output).toContain("Settings → Editor settings:\n  tabSize = 2");
   expect(output).toContain(
@@ -166,19 +166,19 @@ test("listing every setting shows each value, grouped by page, without cutting a
 });
 
 test("a result loads the tool for the obvious next step, in user chats only", async () => {
-  stubAcode({ tabSize: 2 });
+  stubHost({ tabSize: 2 });
   const chat = (userChat: boolean) => ({
     api: {
       commit: async () => userChat,
-      agent: async () => ({ tools: [{ name: "acode_settings" }] }),
+      agent: async () => ({ tools: [{ name: "pungoe_settings" }] }),
     },
   });
 
-  const loaded = await runTool(tool("acode_settings"), { query: "tab" }, chat(true));
-  expect(loaded.control).toEqual({ addTools: ["acode_update_settings"] });
-  expect(loaded.details).toMatchObject({ loaded: ["acode_update_settings"] });
-  expect(text(loaded)).toContain("Loaded for your next turn: acode_update_settings.");
+  const loaded = await runTool(tool("pungoe_settings"), { query: "tab" }, chat(true));
+  expect(loaded.control).toEqual({ addTools: ["pungoe_update_settings"] });
+  expect(loaded.details).toMatchObject({ loaded: ["pungoe_update_settings"] });
+  expect(text(loaded)).toContain("Loaded for your next turn: pungoe_update_settings.");
 
-  const subagent = await runTool(tool("acode_settings"), { query: "tab" }, chat(false));
+  const subagent = await runTool(tool("pungoe_settings"), { query: "tab" }, chat(false));
   expect(subagent.control).toBeUndefined();
 });

@@ -4,7 +4,7 @@ import {
   type ToolExecutionResult,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
-import type { AcodeWorkspace, PathChange } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace, PathChange } from "../workspace/pungoeWorkspace";
 import { fileOperationError } from "./errors";
 
 type FileOperationDetails = {
@@ -19,7 +19,7 @@ type FileOperationDetails = {
  * Move, rename, copy, delete and create folders through `acode.fsOperation`, for workspaces
  * without `bash` (SAF, local storage, FTP, SFTP), so the agent can finish a refactor.
  */
-export function createFileOperationTools(workspace: AcodeWorkspace): ToolRegistration[] {
+export function createFileOperationTools(workspace: PungoeWorkspace): ToolRegistration[] {
   const movePath = defineTool({
     name: "move_path",
     description:

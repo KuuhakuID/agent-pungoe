@@ -1,9 +1,16 @@
 import { DEFAULT_COMPACTION_POLICY } from "@earendil-works/pi-durable";
 import { sanitizeCustomEndpoints } from "../providers/customEndpoints";
+import { LEGACY_SEED_DIRS, SOVEREIGN_SEED_DIR } from "../bundled/runtimeAssets";
 import { parseSettings } from "./schema";
 import type { AgentSettings } from "./types";
 
-const STORAGE_KEY = "acode.ai-agent.settings.v1";
+const STORAGE_KEY = "agent-pungoe.settings.v1";
+/** Pre-rename keys kept for a one-time migration of existing installs. */
+const LEGACY_STORAGE_KEYS = ["acode.ai-agent.settings.v1"] as const;
+/** Provider ids renamed with the namespace; stored settings keep working. */
+const LEGACY_PROVIDER_ALIASES: Record<string, string> = {
+  "opencode-acode": "opencode-pungoe",
+};
 
 export const DEFAULT_SETTINGS: AgentSettings = {
   providerId: "openrouter",
@@ -79,12 +86,44 @@ export class SettingsStore {
 
   #read(): AgentSettings {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      let raw = localStorage.getItem(STORAGE_KEY);
+      let migratedFrom: string | undefined;
+      if (!raw) {
+        for (const legacy of LEGACY_STORAGE_KEYS) {
+          raw = localStorage.getItem(legacy);
+          if (raw) {
+            migratedFrom = legacy;
+            break;
+          }
+        }
+      }
       if (!raw) return { ...DEFAULT_SETTINGS };
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       if (parsed.autoApproveEdits === true && parsed.permissionMode === undefined)
         parsed.permissionMode = "allow-edits";
-      return this.#sanitize({ ...DEFAULT_SETTINGS, ...parsed });
+      if (typeof parsed.providerId === "string" && LEGACY_PROVIDER_ALIASES[parsed.providerId]) {
+        parsed.providerId = LEGACY_PROVIDER_ALIASES[parsed.providerId];
+      }
+      if (Array.isArray(parsed.globalSkillRoots)) {
+        parsed.globalSkillRoots = parsed.globalSkillRoots.map((root) => {
+          if (typeof root !== "string") return root;
+          for (const legacyDir of LEGACY_SEED_DIRS) {
+            const needle = `/${legacyDir}/`;
+            if (root.includes(needle)) return root.replace(needle, `/${SOVEREIGN_SEED_DIR}/`);
+          }
+          return root;
+        });
+      }
+      const value = this.#sanitize({ ...DEFAULT_SETTINGS, ...parsed });
+      if (migratedFrom) {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+          localStorage.removeItem(migratedFrom);
+        } catch {
+          // Read-only storage: the legacy value stays usable until the next successful write.
+        }
+      }
+      return value;
     } catch {
       return { ...DEFAULT_SETTINGS };
     }

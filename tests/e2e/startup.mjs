@@ -2,7 +2,7 @@ export class CdpUnavailableError extends Error {}
 
 // Retry only startup discovery/transport failures. Once the test starts, failures
 // must surface instead of reconnecting to a page that lost the injected test state.
-export async function waitForAcode(pages, evaluate, timeout = 60_000) {
+export async function waitForHost(pages, evaluate, timeout = 60_000) {
   const deadline = Date.now() + timeout;
   let lastError;
   while (Date.now() < deadline) {

@@ -1,5 +1,5 @@
 import picomatch from "picomatch";
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 import { isBinaryPath } from "./textFiles";
 
 const BINARY_EXTENSION =
@@ -12,9 +12,9 @@ export function isSearchableFile(path: string, includeBinary = false): boolean {
   );
 }
 
-export async function workspaceIgnoreMatcher(workspace: Pick<AcodeWorkspace, "readText">) {
+export async function workspaceIgnoreMatcher(workspace: Pick<PungoeWorkspace, "readText">) {
   const rules = await Promise.all(
-    [".gitignore", ".acode-shadow-ignore"].map(async (path) => {
+    [".gitignore", ".pungoe-shadow-ignore"].map(async (path) => {
       try {
         return await workspace.readText(path);
       } catch {

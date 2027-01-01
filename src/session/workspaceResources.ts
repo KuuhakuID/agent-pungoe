@@ -1,5 +1,5 @@
 import { SOVEREIGN_SEED_DIR } from "../bundled/runtimeAssets";
-import type { AcodeWorkspace, FileEntry } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace, FileEntry } from "../workspace/pungoeWorkspace";
 import type { PromptTemplate, Skill, WorkspaceResources } from "./promptTemplates";
 
 type ResourceEntry = Pick<FileEntry, "path" | "name" | "isFile" | "isDirectory">;
@@ -12,7 +12,7 @@ export type LoadedWorkspaceResources = WorkspaceResources;
 
 /** Pi-compatible project and global skill discovery over Acode's virtual filesystems. */
 export async function loadWorkspaceResources(
-  workspace: AcodeWorkspace,
+  workspace: PungoeWorkspace,
   configuredGlobalRoots: string[] = [],
 ): Promise<LoadedWorkspaceResources> {
   const project = workspaceReader(workspace);
@@ -38,7 +38,7 @@ export async function loadWorkspaceResources(
 }
 
 async function loadProjectSkills(
-  workspace: AcodeWorkspace,
+  workspace: PungoeWorkspace,
   root: string,
   includeRootMarkdown: boolean,
 ): Promise<Skill[]> {
@@ -92,7 +92,7 @@ async function normalizePickedSkillRoot(uri: string): Promise<string> {
   }
 }
 
-function workspaceReader(workspace: AcodeWorkspace): ResourceReader {
+function workspaceReader(workspace: PungoeWorkspace): ResourceReader {
   return { list: (path) => workspace.list(path), readText: (path) => workspace.readText(path) };
 }
 

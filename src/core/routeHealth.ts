@@ -52,7 +52,7 @@ export const ROUTE_HEALTH_BACKOFF_MAX_MS = 15 * 60 * 1000;
 export const ROUTE_HEALTH_BACKOFF_JITTER = 0.15;
 export const ROUTE_HEALTH_AUTH_QUARANTINE_MS = 10 * 60 * 1000;
 export const ROUTE_HEALTH_NETWORK_BACKOFF_MS = 30 * 1000;
-export const ROUTE_HEALTH_STORAGE_KEY = "acode.routeHealth.v1";
+export const ROUTE_HEALTH_STORAGE_KEY = "agent-pungoe.routeHealth.v1";
 
 const FAILURE_KINDS: readonly RouteFailureKind[] = [
   "free-quota",

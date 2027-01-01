@@ -3,7 +3,7 @@ import { Stream } from "openai/core/streaming";
 import { nativeFetch } from "../src/platform/nativeHttp";
 import { PortableCredentialStore } from "../src/platform/credentials";
 import { ProviderRegistry } from "../src/providers/providerRegistry";
-import acodeSystem from "./fixtures/acode-http-stream.cjs";
+import pungoeSystem from "./fixtures/pungoe-http-stream.cjs";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -66,7 +66,7 @@ test("passes fragmented UTF-8 and SSE frames through the actual provider parser"
         });
       },
     });
-    vi.stubGlobal("system", acodeSystem);
+    vi.stubGlobal("system", pungoeSystem);
     const checked = await nativeFetch("https://api.example.test/responses");
     const parsed = [];
     for await (const event of Stream.fromSSEResponse(checked, new AbortController()))

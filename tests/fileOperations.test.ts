@@ -3,7 +3,7 @@ import { MutationGate } from "../src/permissions/mutationGate.ts";
 import { createWorkspaceTools } from "../src/tools/createTools.ts";
 import { WorkspaceExecutionEnv } from "../src/tools/workspaceEnv.ts";
 import { legacyTool } from "./toolHarness.ts";
-import { AcodeWorkspace } from "../src/workspace/acodeWorkspace.ts";
+import { PungoeWorkspace } from "../src/workspace/pungoeWorkspace.ts";
 
 const ROOT = "file:///project";
 
@@ -231,7 +231,7 @@ test("edits pass in allow-edits mode but deletes still ask, with their own sessi
   expect(await edit).toEqual({ block: true, reason: "User denied this workspace edit." });
 });
 
-async function run(workspace: AcodeWorkspace, name: string, args: Record<string, unknown>) {
+async function run(workspace: PungoeWorkspace, name: string, args: Record<string, unknown>) {
   const tool = legacyWorkspaceTools(workspace, {
     maxWalkFiles: () => 100,
     fileOperations: true,
@@ -345,12 +345,12 @@ function memoryFs(initial: Record<string, string>, options: { recursiveDelete?: 
     },
   };
   vi.stubGlobal("acode", acode);
-  return { workspace: new AcodeWorkspace(ROOT, "project"), files, folders, acode };
+  return { workspace: new PungoeWorkspace(ROOT, "project"), files, folders, acode };
 }
 
 /** Workspace tools with the old `execute(id, args, signal)` shape, run against the workspace. */
 function legacyWorkspaceTools(
-  workspace: AcodeWorkspace,
+  workspace: PungoeWorkspace,
   options: Parameters<typeof createWorkspaceTools>[1],
 ) {
   const env = new WorkspaceExecutionEnv(workspace, null);

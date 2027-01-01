@@ -9,7 +9,7 @@ Use when a turn went wrong and the operator (or you, on request) wants the works
 
 ## Terminal folders (Shadow Git)
 
-- Sovereign commits the worktree to the hidden `.acode-shadow-git` repo before every mutating turn; your own `.git` is untouched (shadow paths are in `.git/info/exclude`).
+- Sovereign commits the worktree to the hidden `.pungoe-shadow-git` repo before every mutating turn; your own `.git` is untouched (shadow paths are in `.git/info/exclude`).
 - Open **Rollback** in the Sovereign bar → checkpoint timeline → pick a snapshot → confirm restore (hard reset of the worktree to that commit).
 - If asked to recover via tools instead: list with the shadow log script, restore the chosen checkpoint, then verify with `git status`-equivalent file reads. Warn the operator that uncommitted work after the checkpoint is lost.
 

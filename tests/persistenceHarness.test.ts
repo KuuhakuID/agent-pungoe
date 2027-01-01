@@ -8,11 +8,11 @@ import { sovereignSettings } from "../src/core/sovereignSettings";
 import { repairToolArguments } from "../src/core/toolCallRepair";
 import { MutationGate } from "../src/permissions/mutationGate";
 import { loadWorkspaceResources } from "../src/session/workspaceResources";
-import * as acodeUi from "../src/tools/acodeUi";
+import * as pungoeUi from "../src/tools/pungoeUi";
 import { createWirelessAdbTools } from "../src/tools/deviceAgentBridge";
 import { fetchReadable } from "../src/tools/web/extract";
 import { assertPublicHttpUrl } from "../src/tools/web/ssrf";
-import type { AcodeWorkspace } from "../src/workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../src/workspace/pungoeWorkspace";
 import { runTool } from "./toolHarness";
 
 const workspace = {
@@ -20,7 +20,7 @@ const workspace = {
   walk: async () => {},
   list: async () => [],
   readText: async () => "existing text",
-} as unknown as AcodeWorkspace;
+} as unknown as PungoeWorkspace;
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -181,7 +181,7 @@ describe("MutationGate precision", () => {
   const tap = { action: "click", ref: 1 };
 
   function riskyTap() {
-    vi.spyOn(acodeUi, "acodeUiApproval").mockReturnValue({
+    vi.spyOn(pungoeUi, "pungoeUiApproval").mockReturnValue({
       risk: "risky",
       title: "Tap Delete draft",
       preview: "Delete draft in the workspace dialog",
@@ -240,7 +240,7 @@ describe("MutationGate precision", () => {
     for (const [tool, args] of [
       ["bash", bash],
       ["device_adb", adb],
-      ["acode_ui", tap],
+      ["pungoe_ui", tap],
     ] as const) {
       expect(
         await gate.request(tool, args, workspace, "ask", undefined, undefined, prompt),
@@ -253,7 +253,7 @@ describe("MutationGate precision", () => {
     riskyTap();
     const gate = new MutationGate();
     const request = (decision: "allow-session" | "deny") =>
-      gate.request("acode_ui", tap, workspace, "full-access", undefined, undefined, () => {
+      gate.request("pungoe_ui", tap, workspace, "full-access", undefined, undefined, () => {
         expect(gate.pending).toMatchObject({ title: "Tap Delete draft", once: true });
         gate.resolve(decision);
       });
@@ -377,7 +377,7 @@ describe("LAN and checkpoint safety", () => {
     const restore = shadowRestoreScript(dir, "abcdef1");
     for (const script of [snapshot, restore]) {
       expect(execFileSync(shell, ["-n"], { input: script, encoding: "utf8" })).toBe("");
-      expect(script).toContain("/.acode-shadow-git'");
+      expect(script).toContain("/.pungoe-shadow-git'");
       expect(script).toContain('git --git-dir="$G" --work-tree="$W" "$@"');
       expect(script).not.toMatch(
         /(?:rm|rmdir)\s[^\n;]*["']?\s*\.git\b|^\s*git\s+(?:clean|reset)\b/m,

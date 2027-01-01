@@ -36,7 +36,7 @@ and provider id:
 - A direct OpenCode Zen route (`opencode-zen`) never offers `reset-bridge` or any reset
   action. Available offers are trying another route, setting up the bridge, or waiting
   and retrying.
-- Only the local bridge provider (`opencode-acode`) can offer `reset-bridge`, and the UI
+- Only the local bridge provider (`opencode-pungoe`) can offer `reset-bridge`, and the UI
   labels it "Reset bridge health" rather than promising quota recovery.
 - When the failed turn already executed a tool with side effects, automatic retry offers
   are replaced by `resume`; the turn is not re-executed.
@@ -167,7 +167,7 @@ Subagent sessions use the same session machinery and therefore the same guards.
   prompts answered in 1–2 s. The OpenCode panel badge showed **Zen Ready** after the
   stale-transcript label fix, and Device Doctor showed **Bridge ready** with 10 models,
   plus `1 slow` when the bridge reported a slow model.
-- Usage & Health → **Routes** showed both routes: `opencode-acode` (Free, Ready, 0
+- Usage & Health → **Routes** showed both routes: `opencode-pungoe` (Free, Ready, 0
   failures, last success, bridge readiness reason) and `opencode-zen` (Free, Ready,
   1 failure: `free-quota`). No tokens or IPs were displayed.
 - Long context: the session showed `History compacted` and continued answering. A

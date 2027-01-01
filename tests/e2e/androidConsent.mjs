@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { build } from "esbuild";
-import { CdpUnavailableError, waitForAcode } from "./startup.mjs";
+import { CdpUnavailableError, waitForHost } from "./startup.mjs";
 
 const endpoint = `http://127.0.0.1:${process.env.CDP_PORT || 9555}`;
 const screenshots = process.env.E2E_SCREENSHOTS;
@@ -25,7 +25,7 @@ const pages = async (timeout = 10_000) => {
 console.log("Waiting for Acode startup; finish any permission or update prompts first.");
 // The splash disappears before the host gathers consent. window.ad is assigned only
 // after its AdMob initialization finishes, so startup consent collection finishes first.
-const { main, environment } = await waitForAcode(pages, evaluate);
+const { main, environment } = await waitForHost(pages, evaluate);
 assert(
   environment.debug && environment.emulator,
   "This test resets consent: use a disposable debug emulator",
@@ -55,7 +55,7 @@ const bundle = await build({
 });
 await run(bundle.outputFiles[0].text);
 await run(`(() => {
-  window.consentTest = {fetch:window.fetch,previous:localStorage.getItem('acode.ai-agent.sponsors.v1'),requests:[],done:null};
+  window.consentTest = {fetch:window.fetch,previous:localStorage.getItem('agent-pungoe.sponsors.v1'),requests:[],done:null};
   window.fetch = async (url, options) => {
     if (!String(url).startsWith('https://api.elo.ad/')) return consentTest.fetch(url, options);
     consentTest.requests.push({url:String(url),body:options?.body ? JSON.parse(options.body) : null});
@@ -190,8 +190,8 @@ try {
 } finally {
   await run(`(() => {
     consentE2E.setSponsorConsent('declined');
-    if(consentTest.previous===null)localStorage.removeItem('acode.ai-agent.sponsors.v1');
-    else localStorage.setItem('acode.ai-agent.sponsors.v1',consentTest.previous);
+    if(consentTest.previous===null)localStorage.removeItem('agent-pungoe.sponsors.v1');
+    else localStorage.setItem('agent-pungoe.sponsors.v1',consentTest.previous);
     window.fetch=consentTest.fetch;
     delete window.consentTest;
     delete window.consentE2E;

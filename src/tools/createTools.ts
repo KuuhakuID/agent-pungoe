@@ -16,8 +16,8 @@ import {
 } from "@earendil-works/pi-durable/tools";
 import { FileError } from "@earendil-works/pi-durable/env";
 import { browserReadImageProcessor, type ReadImageProcessor } from "../platform/readImageProcessor";
-import { indexOmissions, NotDirectoryError } from "../workspace/acodeWorkspace";
-import type { AcodeWorkspace, FileEntry, WalkResult } from "../workspace/acodeWorkspace";
+import { indexOmissions, NotDirectoryError } from "../workspace/pungoeWorkspace";
+import type { PungoeWorkspace, FileEntry, WalkResult } from "../workspace/pungoeWorkspace";
 import { isImagePath } from "../workspace/fileMentions";
 import { workspaceRelativeFromIndex } from "../workspace/pathSandbox";
 import {
@@ -70,7 +70,7 @@ export type WorkspaceToolOptions = {
  * workspace through `WorkspaceExecutionEnv`; listing and search use Acode's file index.
  */
 export function createWorkspaceTools(
-  workspace: AcodeWorkspace,
+  workspace: PungoeWorkspace,
   options: WorkspaceToolOptions,
 ): ToolRegistration[] {
   const executionMode = workspace.info.remote ? "sequential" : "parallel";
@@ -814,7 +814,7 @@ function matchingLiteralLines(
  * walk's file cap. Returns `undefined` when the index is unavailable or the search failed.
  */
 async function grepViaFileIndex(
-  workspace: AcodeWorkspace,
+  workspace: PungoeWorkspace,
   search: {
     query: string;
     path: string;
@@ -899,7 +899,7 @@ async function grepViaFileIndex(
 
 function filePathFromSearch(
   file: Acode.FileIndexEntry | Record<string, unknown>,
-  workspace: AcodeWorkspace,
+  workspace: PungoeWorkspace,
 ): string {
   const record = file as Partial<Acode.FileIndexEntry>;
   return workspaceRelativeFromIndex(
@@ -917,7 +917,7 @@ function dirtyEditorOverlays(): Record<string, string> {
       overlays[file.uri] = file.session.getValue();
     }
   } catch {
-    // Editor manager is optional in tests and non-Acode hosts.
+    // Editor manager is optional in tests and non-host environments.
   }
   return overlays;
 }

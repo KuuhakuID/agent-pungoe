@@ -5,5 +5,5 @@ dist
 plugin.zip
 .env*
 !.env.example
-.acode/opencode/sessions.json
+.pungoe/opencode/sessions.json
 src/bundled/bootstrap/opencode-seed.json

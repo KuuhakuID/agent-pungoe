@@ -16,7 +16,7 @@ import { obj, opt, str } from "@earendil-works/pi-schema";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import plugin from "../../plugin.json";
 import { nativeFetch } from "../platform/nativeHttp";
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 
 export type McpServerPreset = {
   transport: "http" | "stdio-via-alpine-bridge" | "sse";
@@ -103,7 +103,7 @@ export function parseMcpPresets(raw: unknown): McpPresets {
   return { bridge, mcpServers: servers };
 }
 
-export async function loadMcpPresets(workspace: AcodeWorkspace): Promise<McpPresets> {
+export async function loadMcpPresets(workspace: PungoeWorkspace): Promise<McpPresets> {
   try {
     const text = await workspace.readText("mcp.presets.json");
     return parseMcpPresets(JSON.parse(text) as unknown);
@@ -461,7 +461,7 @@ async function requestWithHandshake(
     const init = await send("initialize", {
       protocolVersion,
       capabilities: {},
-      clientInfo: { name: "Acode Sovereign", version: plugin.version },
+      clientInfo: { name: "Agent Pungoe", version: plugin.version },
     });
     const negotiated = (init.result as { protocolVersion?: unknown } | null)?.protocolVersion;
     if (typeof negotiated !== "string" && !init.sessionId) {
@@ -500,7 +500,7 @@ function sanitizeToolName(name: string): string {
 }
 
 export type McpClientDeps = {
-  workspace: AcodeWorkspace;
+  workspace: PungoeWorkspace;
   /** Whether the workspace has a Terminal shell (stdio bridge can run). */
   hasShell: boolean;
   /** Relay exec for LAN servers blocked by WebView CORS (Terminal shell curl). */

@@ -1,4 +1,4 @@
-.acode-agent-sidebar-host {
+.pungoe-agent-sidebar-host {
   --as-bg: var(--primary-color, #1b1e24);
   --as-surface: var(--secondary-color, #121418);
   --as-surface-fg: var(--secondary-text-color, #e8eaed);
@@ -16,25 +16,25 @@
   font: inherit;
 }
 @supports (color: color-mix(in srgb, black, white)) {
-  .acode-agent-sidebar-host {
+  .pungoe-agent-sidebar-host {
     --as-muted: color-mix(in srgb, var(--as-fg) 85%, var(--as-bg));
   }
 }
-.acode-agent-sidebar-host *,
-.acode-agent-sidebar-host *::before,
-.acode-agent-sidebar-host *::after {
+.pungoe-agent-sidebar-host *,
+.pungoe-agent-sidebar-host *::before,
+.pungoe-agent-sidebar-host *::after {
   box-sizing: border-box;
 }
-.acode-agent-sidebar-host :where(button, input) {
+.pungoe-agent-sidebar-host :where(button, input) {
   border: 0;
   color: inherit;
   font: inherit;
 }
-.acode-agent-sidebar-host button {
+.pungoe-agent-sidebar-host button {
   appearance: none;
   -webkit-appearance: none;
 }
-.acode-agent-sidebar-host svg {
+.pungoe-agent-sidebar-host svg {
   display: block;
   flex: none;
 }
@@ -45,7 +45,7 @@
   --as-muted: var(--as-fg);
   color: var(--as-fg);
 }
-.acode-agent-sidebar {
+.pungoe-agent-sidebar {
   position: relative;
   display: grid;
   grid-template-rows: 48px minmax(0, 1fr);

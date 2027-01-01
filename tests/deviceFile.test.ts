@@ -9,7 +9,7 @@ vi.mock("../src/platform/promptImages", async (original) => ({
   })),
 }));
 import { imageContentFromBytes } from "../src/platform/promptImages";
-import { attachmentFromMediaFile, pickAcodeFile } from "../src/platform/deviceFile";
+import { attachmentFromMediaFile, pickHostFile } from "../src/platform/deviceFile";
 
 beforeEach(() => {
   vi.stubGlobal("Bridge", { platformId: "ios" });
@@ -60,7 +60,7 @@ test.each(["ios", "android"])(
       require: () => browser,
       fsOperation: () => ({ readFile: async () => new TextEncoder().encode("hello").buffer }),
     });
-    expect(await pickAcodeFile()).toMatchObject({
+    expect(await pickHostFile()).toMatchObject({
       name: "notes.txt",
       uri: "content://files/1",
       content: "hello",

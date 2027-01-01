@@ -53,7 +53,7 @@ describe("#42 scoped delegation", () => {
         "bash",
         "codemode",
         "subagent",
-        "acode_settings",
+        "pungoe_settings",
         "mcp_call",
       ])
         expect(role.allowsTool(forbidden)).toBe(false);

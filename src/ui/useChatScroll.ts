@@ -81,7 +81,7 @@ function snapshotOf(element: HTMLElement): ThreadSnapshot {
   return readThreadSnapshot(element.scrollHeight, element.scrollTop, element.clientHeight);
 }
 
-function getAcodeKeyboard(): Acode.Keyboard | undefined {
+function getHostKeyboard(): Acode.Keyboard | undefined {
   try {
     if (typeof acode === "undefined") return undefined;
     return acode.require("keyboard");
@@ -328,7 +328,7 @@ export function useChatScroll(containerRef: RefObject<HTMLElement | null>, follo
     const children = new MutationObserver(observeChildren);
     children.observe(element, { childList: true });
 
-    const keyboard = getAcodeKeyboard();
+    const keyboard = getHostKeyboard();
     const onShowStart = () => {
       if (!composerArmed.current) return;
       freezeThread();

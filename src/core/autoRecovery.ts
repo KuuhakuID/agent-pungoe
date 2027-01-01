@@ -62,7 +62,7 @@ const TERMINAL_KINDS: ReadonlySet<ErrorKind> = new Set([
 ]);
 
 const OPENCODE_ZEN_PROVIDER_ID = "opencode-zen";
-const OPENCODE_ACODE_PROVIDER_ID = "opencode-acode";
+const OPENCODE_PUNGOE_PROVIDER_ID = "opencode-pungoe";
 
 function finiteNow(nowMs: number | undefined): number {
   return typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : Date.now();
@@ -323,7 +323,7 @@ export function planAutoRecovery(input: PlanAutoRecoveryInput): RecoveryPlan {
       );
     }
   } else if (
-    input.providerId === OPENCODE_ACODE_PROVIDER_ID &&
+    input.providerId === OPENCODE_PUNGOE_PROVIDER_ID &&
     kind === "network-offline" &&
     input.hasShell &&
     !bridgeAlreadyTried
@@ -338,7 +338,7 @@ export function planAutoRecovery(input: PlanAutoRecoveryInput): RecoveryPlan {
       reason: "Conversation exceeded the context window; compacting before retry.",
     };
   } else if (
-    input.providerId === OPENCODE_ACODE_PROVIDER_ID &&
+    input.providerId === OPENCODE_PUNGOE_PROVIDER_ID &&
     kind === "rate-limit" &&
     !egressAlreadyRechecked
   ) {
@@ -367,7 +367,7 @@ export function planAutoRecovery(input: PlanAutoRecoveryInput): RecoveryPlan {
 
   if (!plan) {
     if (
-      input.providerId === OPENCODE_ACODE_PROVIDER_ID &&
+      input.providerId === OPENCODE_PUNGOE_PROVIDER_ID &&
       kind === "network-offline" &&
       bridgeAlreadyTried
     ) {
@@ -375,7 +375,7 @@ export function planAutoRecovery(input: PlanAutoRecoveryInput): RecoveryPlan {
     }
     if (
       kind === "network-offline" &&
-      input.providerId === OPENCODE_ACODE_PROVIDER_ID &&
+      input.providerId === OPENCODE_PUNGOE_PROVIDER_ID &&
       !input.hasShell
     ) {
       return stop("No shell is available to repair OpenCode Bridge.");
@@ -467,7 +467,7 @@ function redactSensitiveText(value: string): string {
     "[redacted]",
   );
   text = text.replace(
-    /((?:acode_bridge\.token|x-acode-bridge-token|(?:[\w-]+[-_])?(?:token|password|passwd|secret|api[_-]?key|authorization|credential))["']?\s*[:=]\s*["']?)([^"'\s,;}]+)/gi,
+    /((?:pungoe_bridge\.token|x-pungoe-bridge-token|(?:[\w-]+[-_])?(?:token|password|passwd|secret|api[_-]?key|authorization|credential))["']?\s*[:=]\s*["']?)([^"'\s,;}]+)/gi,
     "$1[redacted]",
   );
   text = text.replace(

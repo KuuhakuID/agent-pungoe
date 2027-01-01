@@ -37,7 +37,7 @@ type Row = [
 
 /**
  * Acode's own settings, from the settings pages of Acode's main branch. Plugins and newer versions
- * may add keys; `acode_settings` still lists those, without a description.
+ * may add keys; `pungoe_settings` still lists those, without a description.
  */
 const ROWS: Row[] = [
   ["lang", "app", "Language", "App language and translated labels."],

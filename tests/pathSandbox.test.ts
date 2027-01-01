@@ -153,7 +153,7 @@ test("still rejects URI schemes that are not this workspace's SAF document id", 
 });
 
 /** Mirrors Acode `Url.join` for ftp/sftp/file: keep `?mode=&security=` on the end. */
-function acodeJoin(root: string, path: string): string {
+function pungoeJoin(root: string, path: string): string {
   const queryAt = root.search(/[?#]/);
   const url = (queryAt >= 0 ? root.slice(0, queryAt) : root).replace(/\/+$/, "");
   const query = queryAt >= 0 ? root.slice(queryAt) : "";
@@ -162,7 +162,7 @@ function acodeJoin(root: string, path: string): string {
 
 test("maps an Acode file:// storage-manager folder", () => {
   const root = "file:///storage/emulated/0/Codes";
-  const sandbox = new PathSandbox(root, acodeJoin);
+  const sandbox = new PathSandbox(root, pungoeJoin);
   expect(sandbox.relative(root)).toBe("");
   expect(sandbox.relative(`${root}/src/main.ts`)).toBe("src/main.ts");
   expect(sandbox.relative("file:///storage/emulated/0/Other/src/main.ts")).toBeUndefined();
@@ -182,7 +182,7 @@ test("maps an Acode file:// storage-manager folder", () => {
 test("maps an Acode FTP folder from Url.formate (user, password, port, mode, security)", () => {
   const root = "ftp://alice:p%40ss@ftp.example.com:21/www/?mode=passive&security=ftp";
   const file = "ftp://alice:p%40ss@ftp.example.com:21/www/src/main.ts?mode=passive&security=ftp";
-  const sandbox = new PathSandbox(root, acodeJoin);
+  const sandbox = new PathSandbox(root, pungoeJoin);
   expect(sandbox.relative(root)).toBe("");
   expect(
     sandbox.relative("ftp://alice:p%40ss@ftp.example.com:21/www?mode=passive&security=ftp"),
@@ -217,7 +217,7 @@ test("maps an Acode FTP folder from Url.formate (user, password, port, mode, sec
 
 test("maps an Acode FTPS active-mode storage root", () => {
   const root = "ftp://alice:secret@ftp.example.com:21/?mode=active&security=ftps";
-  const sandbox = new PathSandbox(root, acodeJoin);
+  const sandbox = new PathSandbox(root, pungoeJoin);
   expect(
     sandbox.relative(
       "ftp://alice:secret@ftp.example.com:21/public_html/index.html?mode=active&security=ftps",
@@ -230,7 +230,7 @@ test("maps an Acode FTPS active-mode storage root", () => {
 
 test("maps an Acode FTP folder that only has a username", () => {
   const root = "ftp://anonymous@ftp.example.com:21/public_html?mode=passive&security=ftp";
-  const sandbox = new PathSandbox(root, acodeJoin);
+  const sandbox = new PathSandbox(root, pungoeJoin);
   expect(
     sandbox.relative(
       "ftp://anonymous@ftp.example.com:21/public_html/css/app.css?mode=passive&security=ftp",
@@ -246,7 +246,7 @@ test("maps an Acode FTP folder that only has a username", () => {
 test("maps an Acode SFTP profile URL (sftp://profile-id/path)", () => {
   const root = "sftp://profile-k3m9x2ab/home/alice/Codes";
   const file = "sftp://profile-k3m9x2ab/home/alice/Codes/src/main.ts";
-  const sandbox = new PathSandbox(root, acodeJoin);
+  const sandbox = new PathSandbox(root, pungoeJoin);
   expect(sandbox.relative(root)).toBe("");
   expect(sandbox.relative(`${root}/`)).toBe("");
   expect(sandbox.relative(file)).toBe("src/main.ts");
@@ -268,7 +268,7 @@ test("maps an Acode SFTP profile URL (sftp://profile-id/path)", () => {
 
 test("maps an Acode SFTP storage root created by createSftpProfileUrl", () => {
   const root = "sftp://profile-k3m9x2ab/";
-  const sandbox = new PathSandbox(root, acodeJoin);
+  const sandbox = new PathSandbox(root, pungoeJoin);
   expect(sandbox.relative("sftp://profile-k3m9x2ab")).toBe("");
   expect(sandbox.relative("sftp://profile-k3m9x2ab/home/alice/Codes/src/main.ts")).toBe(
     "home/alice/Codes/src/main.ts",
@@ -281,10 +281,10 @@ test("maps an Acode SFTP storage root created by createSftpProfileUrl", () => {
 test("does not mix Acode ftp, sftp profile, file, and SAF workspaces", () => {
   const ftp = new PathSandbox(
     "ftp://alice:secret@ftp.example.com:21/www?mode=passive&security=ftp",
-    acodeJoin,
+    pungoeJoin,
   );
-  const sftp = new PathSandbox("sftp://profile-k3m9x2ab/home/alice/Codes", acodeJoin);
-  const file = new PathSandbox("file:///storage/emulated/0/Codes", acodeJoin);
+  const sftp = new PathSandbox("sftp://profile-k3m9x2ab/home/alice/Codes", pungoeJoin);
+  const file = new PathSandbox("file:///storage/emulated/0/Codes", pungoeJoin);
   const saf = new PathSandbox(
     "content://com.android.externalstorage.documents/tree/primary%3ACodes",
     join,

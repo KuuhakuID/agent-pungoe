@@ -2,7 +2,7 @@ import { section, type PromptSection } from "@earendil-works/pi-durable";
 import type { ExtensionRegistry } from "../core/extensionRegistry";
 import type { AgentSettings } from "../core/types";
 import type { Skill } from "../session/promptTemplates";
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 import { resolveSourceFile, selectedText } from "../workspace/sourceFile";
 
 /**
@@ -12,7 +12,7 @@ import { resolveSourceFile, selectedText } from "../workspace/sourceFile";
  * the rules and project instructions before it.
  */
 export function systemPromptSections(options: {
-  workspace: AcodeWorkspace;
+  workspace: PungoeWorkspace;
   settings: () => AgentSettings;
   extensions: ExtensionRegistry;
   skills: () => readonly Skill[];
@@ -41,7 +41,7 @@ export function systemPromptSections(options: {
 }
 
 export function preamble(
-  workspace: AcodeWorkspace,
+  workspace: PungoeWorkspace,
   tools: { codemode?: boolean; deferred?: readonly string[]; shell?: boolean } = {},
 ): string {
   return [
@@ -57,7 +57,7 @@ export function preamble(
     `Workspace: ${workspace.info.name}. Storage: ${workspace.info.remote ? "remote; keep walks bounded and sequential" : workspace.info.scheme}.`,
     ...(tools.shell === false
       ? [
-          "This workspace has no shell, so the bash tool is unavailable. Do not open the terminal or use acode_ui or acode_run_command to type commands; say so in your reply and continue with the file tools.",
+          "This workspace has no shell, so the bash tool is unavailable. Do not open the terminal or use pungoe_ui or pungoe_run_command to type commands; say so in your reply and continue with the file tools.",
         ]
       : []),
     "Use web_search for current docs, APIs, package versions, and recent events instead of guessing. Follow with fetch_content when you need the full page. Cite source URLs.",
@@ -78,7 +78,7 @@ export function preamble(
 }
 
 /** AGENTS.md wins; CLAUDE.md covers projects set up for Claude Code. */
-async function projectInstructions(workspace: AcodeWorkspace): Promise<string | undefined> {
+async function projectInstructions(workspace: PungoeWorkspace): Promise<string | undefined> {
   for (const file of ["AGENTS.md", ".agents.md", "CLAUDE.md"]) {
     try {
       const instructions = await workspace.readText(file);
@@ -90,7 +90,7 @@ async function projectInstructions(workspace: AcodeWorkspace): Promise<string | 
   return undefined;
 }
 
-function editorContext(workspace: AcodeWorkspace, settings: AgentSettings): string | undefined {
+function editorContext(workspace: PungoeWorkspace, settings: AgentSettings): string | undefined {
   const sourceFile = resolveSourceFile();
   if (!sourceFile) return undefined;
   const relative = workspace.sandbox.relative(sourceFile.uri);

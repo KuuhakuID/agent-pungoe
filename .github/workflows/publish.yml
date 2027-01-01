@@ -15,7 +15,7 @@ on:
         required: false
 
 concurrency:
-  group: acode-store-publish
+  group: store-publish
   cancel-in-progress: false
 
 permissions:

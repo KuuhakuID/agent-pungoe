@@ -12,4 +12,4 @@ const runtime: SidecarRuntime = {
   },
 };
 
-window.acodeAiSettingsSheetRuntime = runtime;
+window.pungoeAiSettingsSheetRuntime = runtime;

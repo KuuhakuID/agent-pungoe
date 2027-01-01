@@ -1,5 +1,5 @@
 #!/bin/sh
-# Acode Sovereign — Alpine PRoot environment setup (idempotent).
+# Agent Pungoe — Alpine PRoot environment setup (idempotent).
 # Run inside Acode Terminal:  sh setup-sovereign-env.sh
 # Installs: git, node, python3, ripgrep, jq, curl (+ optional android-tools for Wireless ADB).
 # Safe to re-run: already-installed packages are skipped by apk, dirs are mkdir -p.

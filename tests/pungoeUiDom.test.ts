@@ -2,11 +2,11 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { PublicAgentState } from "../src/core/types";
 import {
-  acodeUiApproval,
+  pungoeUiApproval,
   closablePageCount,
   coveringLayer,
-  createAcodeUiTool,
-} from "../src/tools/acodeUi";
+  createPungoeUiTool,
+} from "../src/tools/pungoeUi";
 import { installWorkingPill } from "../src/ui/workingPill";
 import { runTool } from "./toolHarness";
 
@@ -23,7 +23,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const tool = createAcodeUiTool();
+const tool = createPungoeUiTool();
 const snapshot = async () => {
   const output = await runTool(tool, { action: "snapshot" });
   return output.content.map((part) => part.text ?? "").join("");
@@ -52,9 +52,9 @@ function pluginsPage() {
          <div class="tab-indicator"></div>
        </div>
        <div class="list scroll" tabindex="0">
-         <div data-id="acode.ai.agent" class="list-item" data-action="open">
+         <div data-id="id.kuuhakuid.pungoe" class="list-item" data-action="open">
            <div class="plugin-header">
-             <span class="plugin-name">Acode AI Agent</span><span class="plugin-version">v0.3.0</span>
+             <span class="plugin-name">Agent Pungoe</span><span class="plugin-version">v0.3.0</span>
              <span class="plugin-toggle-switch" data-enabled="true"><span class="plugin-toggle-track"></span></span>
            </div>
          </div>
@@ -82,8 +82,8 @@ test("lists the plugins page's tabs, rows and row switches, not the containers t
       '[3] tab "Installed" (selected)',
       '[4] tab "All"',
       '[5] tab "Owned"',
-      '[6] item "Acode AI Agent" (acode.ai.agent)',
-      '[7] toggle "Acode AI Agent switch" on',
+      '[6] item "Agent Pungoe" (id.kuuhakuid.pungoe)',
+      '[7] toggle "Agent Pungoe switch" on',
     ].join("\n"),
   );
 });
@@ -92,9 +92,9 @@ test("switching tabs and opening a plugin are free; its switch follows the permi
   const { onTab } = pluginsPage();
   await snapshot();
 
-  expect(acodeUiApproval({ action: "click", ref: 4 }).risk).toBeUndefined();
-  expect(acodeUiApproval({ action: "click", ref: 6 }).risk).toBeUndefined();
-  expect(acodeUiApproval({ action: "click", ref: 7 }).risk).toBe("change");
+  expect(pungoeUiApproval({ action: "click", ref: 4 }).risk).toBeUndefined();
+  expect(pungoeUiApproval({ action: "click", ref: 6 }).risk).toBeUndefined();
+  expect(pungoeUiApproval({ action: "click", ref: 7 }).risk).toBe("change");
 
   const output = await runTool(tool, { action: "click", ref: 4 });
   expect(onTab.all).toHaveBeenCalledOnce();
@@ -103,7 +103,7 @@ test("switching tabs and opening a plugin are free; its switch follows the permi
 
 test("tabs a tab bar handles for its children are listed and reach the bar's handler", async () => {
   const element = page(
-    "Acode AI Agent",
+    "Agent Pungoe",
     `<div class="options">
        <span class="tab active" data-tab="overview" tabindex="0">Overview</span>
        <span class="tab" data-tab="changelog" tabindex="0">Changelog</span>
@@ -122,7 +122,7 @@ test("tabs a tab bar handles for its children are listed and reach the bar's han
       '[5] button "₹99" (buy)',
     ].join("\n"),
   );
-  expect(acodeUiApproval({ action: "click", ref: 4 }).risk).toBe("risky");
+  expect(pungoeUiApproval({ action: "click", ref: 4 }).risk).toBe("risky");
   await expect(runTool(tool, { action: "click", ref: 5 })).rejects.toThrow("purchases, ads");
 
   await runTool(tool, { action: "click", ref: 3 });
@@ -161,8 +161,8 @@ test("reads a prompt dialog: its form's action is HTML's, and its question names
       '[3] button "ok"',
     ].join("\n"),
   );
-  expect(acodeUiApproval({ action: "click", ref: 2 }).risk).toBeUndefined();
-  expect(acodeUiApproval({ action: "click", ref: 3 }).risk).toBe("risky");
+  expect(pungoeUiApproval({ action: "click", ref: 2 }).risk).toBeUndefined();
+  expect(pungoeUiApproval({ action: "click", ref: 3 }).risk).toBe("risky");
 });
 
 test("shows stored setting values, store prices and ads, and skips headers, prose lists and tiny helpers", async () => {
@@ -226,8 +226,8 @@ test("snapshots the phone sidebar as its own layer, with a search box and sponso
       '[4] input "Search" = "" (search box)',
     ].join("\n"),
   );
-  expect(acodeUiApproval({ action: "type", ref: 4, text: "python" }).risk).toBe("change");
-  expect(acodeUiApproval({ action: "click", ref: 2 }).risk).toBeUndefined();
+  expect(pungoeUiApproval({ action: "type", ref: 4, text: "python" }).risk).toBe("change");
+  expect(pungoeUiApproval({ action: "click", ref: 2 }).risk).toBeUndefined();
   await expect(runTool(tool, { action: "click", ref: 3 })).rejects.toThrow("purchases, ads");
 });
 
@@ -247,7 +247,7 @@ test("the working pill shows when the sidebar covers the agent tab, and answers 
     agentTabActive: () => true,
     openChat: () => {},
   });
-  const pill = document.querySelector<HTMLElement>(".acode-agent-pill")!;
+  const pill = document.querySelector<HTMLElement>(".pungoe-agent-pill")!;
   expect(pill.hidden).toBe(true);
 
   phoneSidebar();
@@ -257,7 +257,7 @@ test("the working pill shows when the sidebar covers the agent tab, and answers 
 
   state.approval = {
     id: "1",
-    toolName: "acode_ui",
+    toolName: "pungoe_ui",
     path: ".",
     title: "Tap in Acode: OK",
     preview: "",

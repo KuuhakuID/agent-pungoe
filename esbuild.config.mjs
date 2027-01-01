@@ -225,7 +225,7 @@ const lazyGoogleGenAi = {
           `import { loadRuntimeScript } from ${JSON.stringify(pluginAssetsPath)};`,
           "export const googleGenerativeAIApi = () =>",
           "  lazyApi(() =>",
-          '    loadRuntimeScript("google-genai-api.js", "Google Gemini SDK", () => window.acodeAiGoogleGenAiApi),',
+          '    loadRuntimeScript("google-genai-api.js", "Google Gemini SDK", () => window.pungoeAiGoogleGenAiApi),',
           "  );",
         ].join("\n"),
         loader: "js",

@@ -5,7 +5,7 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 
-export const ACODE_UI_TOOL = "acode_ui";
+export const PUNGOE_UI_TOOL = "pungoe_ui";
 
 /** How much a UI action needs the user: never, per permission mode, or every time. */
 export type UiRisk = "free" | "change" | "risky";
@@ -141,8 +141,8 @@ type Snapshot = { id: number; layer: UiLayer; refs: Ref[] };
 let latest: Snapshot | undefined;
 let highlighted: Element | undefined;
 
-/** What the approval prompt needs for an `acode_ui` call; `undefined` risk asks nothing. */
-export function acodeUiApproval(args: Record<string, unknown>): {
+/** What the approval prompt needs for an `pungoe_ui` call; `undefined` risk asks nothing. */
+export function pungoeUiApproval(args: Record<string, unknown>): {
   risk?: Exclude<UiRisk, "free">;
   title: string;
   preview: string;
@@ -172,12 +172,12 @@ export function acodeUiApproval(args: Record<string, unknown>): {
 }
 
 /**
- * `acode_ui`: read what Acode shows and act on it like the user would. For tasks no command or
+ * `pungoe_ui`: read what Acode shows and act on it like the user would. For tasks no command or
  * setting covers; each action returns the screen it leads to.
  */
-export function createAcodeUiTool(): ToolRegistration {
+export function createPungoeUiTool(): ToolRegistration {
   return defineTool({
-    name: ACODE_UI_TOOL,
+    name: PUNGOE_UI_TOOL,
     description:
       "See and operate Acode's UI when no Acode command or setting does the job: 'snapshot' lists the top screen " +
       "(dialog, menu, page, or main view) with numbered items; 'click' and 'type' act on an item from the latest " +
@@ -240,7 +240,7 @@ export function createAcodeUiTool(): ToolRegistration {
 }
 
 function result(text: string): ToolExecutionResult<{ operation: string }> {
-  return { output: [{ type: "text", text }], details: { operation: "acode_ui" } };
+  return { output: [{ type: "text", text }], details: { operation: "pungoe_ui" } };
 }
 
 function resolveRef(ref: unknown): Ref | undefined {
@@ -274,13 +274,13 @@ function settle(signal: AbortSignal | undefined): Promise<void> {
 
 function highlight(element: Element): void {
   clearHighlight();
-  element.setAttribute("data-acode-agent-target", "");
+  element.setAttribute("data-pungoe-agent-target", "");
   highlighted = element;
 }
 
 /** Drops the outline the approval prompt put on its target. */
 export function clearHighlight(): void {
-  highlighted?.removeAttribute("data-acode-agent-target");
+  highlighted?.removeAttribute("data-pungoe-agent-target");
   highlighted = undefined;
 }
 
@@ -296,7 +296,7 @@ function setFieldValue(field: HTMLInputElement | HTMLTextAreaElement, value: str
 
 /** Never listed: the agent's own UI, editor text, terminals, and quick tools. */
 const EXCLUDED =
-  ".acode-agent-root, .acode-agent-pill, .cm-editor, .xterm, #quick-tools, .ace_editor";
+  ".pungoe-agent-root, .pungoe-agent-pill, .cm-editor, .xterm, #quick-tools, .ace_editor";
 /** Clickable by markup. Tab bars are `.options` children, as Acode's TabView renders them. */
 const CANDIDATES =
   "button, a[href], input, textarea, select, [action]:not(form), [data-action], [role=button], [role=tab], [role=switch], [data-tab], .list-item, .tile:not(header), .options > :not(.tab-indicator), .prompt li, .context-menu li";

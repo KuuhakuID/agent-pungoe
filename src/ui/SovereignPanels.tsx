@@ -294,14 +294,14 @@ function readStorageSetupCheck(health: BridgeHealthDetails | undefined): {
     const sizeNote = logBytes !== undefined ? ` at ${Math.round(logBytes / 1024)} KB` : "";
     return {
       status: "ok",
-      detail: `Bridge storage writable; log rotation enabled for .acode/opencode/bridge.log (${rotateKb} KB limit${sizeNote}).`,
+      detail: `Bridge storage writable; log rotation enabled for .pungoe/opencode/bridge.log (${rotateKb} KB limit${sizeNote}).`,
     };
   }
   if (health.ok) {
     return {
       status: "ok",
       detail:
-        "Bridge storage writable; log rotation enabled for .acode/opencode/bridge.log (2 MB).",
+        "Bridge storage writable; log rotation enabled for .pungoe/opencode/bridge.log (2 MB).",
     };
   }
   return {
@@ -534,7 +534,7 @@ export function evaluateSetupChecklist(
   const reconnectDetail =
     reconnectStatus === "ok"
       ? "Post-reboot reconnect helper is ready."
-      : "After reboot, run sh ~/.acode/sovereign/bootstrap/reconnect-adb.sh or enable Shizuku on boot.";
+      : "After reboot, run sh ~/.pungoe/sovereign/bootstrap/reconnect-adb.sh or enable Shizuku on boot.";
 
   const legacyItems: SetupChecklistItem[] = [
     {
@@ -645,7 +645,7 @@ const DIAGNOSTICS_PATH = ".agents/diagnostics-report.md";
 const MCP_BRIDGE_HEALTH_URL = "http://127.0.0.1:8780/healthz";
 const SETUP_WIZARD_ITEM_COMMANDS: Record<string, readonly string[]> = {
   adb: ["adb pair <ip>:<pair-port> <code>", "adb connect <ip>:<port>"],
-  reconnect: ["sh ~/.acode/sovereign/bootstrap/reconnect-adb.sh"],
+  reconnect: ["sh ~/.pungoe/sovereign/bootstrap/reconnect-adb.sh"],
   cli: ["opencode --version"],
 };
 
@@ -1029,7 +1029,7 @@ async function runCompareModel(
       return {
         ...base,
         response: "",
-        error: `Unsupported provider "${option.providerId}" for live A/B Compare. Use OpenCode Bridge (opencode-acode) or a configured custom endpoint.`,
+        error: `Unsupported provider "${option.providerId}" for live A/B Compare. Use OpenCode Bridge (opencode-pungoe) or a configured custom endpoint.`,
       };
     }
     const rawBaseUrl = typeof endpoint.baseUrl === "string" ? endpoint.baseUrl.trim() : "";
@@ -1580,11 +1580,7 @@ function UsageHealthTab({
           </p>
         )}
         {bridgeReadiness && !bridgeReadiness.ok && (
-          <p
-            class="route-health-bridge"
-            role="status"
-            data-bridge-code={bridgeReadiness.code}
-          >
+          <p class="route-health-bridge" role="status" data-bridge-code={bridgeReadiness.code}>
             {t("routes.bridgeReason", { reason: bridgeReadinessText(bridgeReadiness) })}
           </p>
         )}
@@ -1621,10 +1617,7 @@ function UsageHealthTab({
                       <span class="route-health-pill" data-kind="cost">
                         {freeLabel}
                       </span>
-                      <span
-                        class="health-pill"
-                        data-status={coolingDown ? "cooldown" : "ready"}
-                      >
+                      <span class="health-pill" data-status={coolingDown ? "cooldown" : "ready"}>
                         {coolingDown ? t("routes.quarantined") : t("routes.ready")}
                       </span>
                     </span>
@@ -1633,9 +1626,7 @@ function UsageHealthTab({
                     <span>{t("routes.failures", { count: failures ?? 0 })}</span>
                     <span>
                       {t("routes.lastFailure", {
-                        kind: entry.lastFailureKind
-                          ? redactRouteText(entry.lastFailureKind)
-                          : "—",
+                        kind: entry.lastFailureKind ? redactRouteText(entry.lastFailureKind) : "—",
                       })}
                     </span>
                     <span>
@@ -2441,9 +2432,7 @@ export function DeviceDoctorSheet({
               {bridgeReadiness && (
                 <>
                   {bridgeReadiness.detail && (
-                    <p class="bridge-readiness-detail">
-                      {redactRouteText(bridgeReadiness.detail)}
-                    </p>
+                    <p class="bridge-readiness-detail">{redactRouteText(bridgeReadiness.detail)}</p>
                   )}
                   {bridgeReadiness.code === "version_mismatch" && (
                     <p class="bridge-readiness-meta">
@@ -2729,7 +2718,7 @@ export function CheckpointTimeline({
               <h2>Checkpoints</h2>
               <small>
                 {mode === "git"
-                  ? "Shadow Git snapshots (.acode-shadow-git)"
+                  ? "Shadow Git snapshots (.pungoe-shadow-git)"
                   : mode === "edits"
                     ? "Per-turn snapshots (SAF fallback)"
                     : "No checkpoints yet"}

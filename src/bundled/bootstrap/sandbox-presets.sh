@@ -1,5 +1,5 @@
 #!/bin/sh
-# Acode Sovereign — Alpine sandbox presets (POSIX sh, Toybox-safe).
+# Agent Pungoe — Alpine sandbox presets (POSIX sh, Toybox-safe).
 # Run inside Acode Terminal / Alpine PRoot:
 #   sh sandbox-presets.sh --list
 #   sh sandbox-presets.sh --dry-run web-lite

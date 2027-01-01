@@ -6,7 +6,7 @@ import {
   slashCommandQuery,
 } from "../src/core/slashCommands.ts";
 import { loadWorkspaceResources } from "../src/session/workspaceResources.ts";
-import type { AcodeWorkspace } from "../src/workspace/acodeWorkspace.ts";
+import type { PungoeWorkspace } from "../src/workspace/pungoeWorkspace.ts";
 
 test("parses a slash command and preserves its argument text", () => {
   expect(parseSlashCommand(" /compact focus on the API changes ")).toEqual({
@@ -116,7 +116,7 @@ test("loads project skills and prompts from Acode's virtual workspace", async ()
       if (!content) throw new Error("not found");
       return content;
     },
-  } as unknown as AcodeWorkspace;
+  } as unknown as PungoeWorkspace;
   const resources = await loadWorkspaceResources(workspace);
   expect(resources.skills).toEqual([
     expect.objectContaining({ name: "reviewer", description: "Review code carefully" }),

@@ -314,7 +314,7 @@ test("#86 exposes six labeled shortcuts and respects disabled actions", () => {
 test("#87 mounts from the panels sidecar exactly once per upgrade even without dismissal", () => {
   const onDismiss = vi.fn();
   const mount = (version: string) =>
-    window.acodeAiSovereignPanelsRuntime!.mountWhatsNewCard(root, {
+    window.pungoeAiSovereignPanelsRuntime!.mountWhatsNewCard(root, {
       version,
       highlights: ["Wrap code"],
       onDismiss,
@@ -444,7 +444,7 @@ test("#89 feedback is opt-in, closes audio resources and tolerates WebView restr
 const css = readFileSync("src/ui/styles.css", "utf8");
 test("#90 OLED and high-contrast palette provide AA text and visible focus", () => {
   expect(css).toMatch(/prefers-color-scheme: dark[\s\S]*?--bg: #000/);
-  const palette = css.split('.acode-agent-root[data-contrast="high"] {')[1]!.split("}")[0]!;
+  const palette = css.split('.pungoe-agent-root[data-contrast="high"] {')[1]!.split("}")[0]!;
   const luminance = (name: string) => {
     const hex = new RegExp("--" + name + ": #([a-f0-9]+)").exec(palette)![1]!;
     const rgb = hex.length === 3 ? [...hex].map((c) => c + c) : hex.match(/../g)!;
@@ -473,7 +473,7 @@ test("#91 the session sidebar is hidden on phones and splits at 720px with Chrom
   const additions = [
     css.slice(
       css.indexOf("@media (prefers-color-scheme: dark)"),
-      css.indexOf(".acode-agent-root *,"),
+      css.indexOf(".pungoe-agent-root *,"),
     ),
     css.slice(css.indexOf(".thumb-actions"), css.indexOf(".agent-dock-panels")),
     css.slice(css.indexOf(".work-delta"), css.indexOf(".work-took", css.indexOf(".work-delta"))),

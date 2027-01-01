@@ -2,9 +2,9 @@ import { unifiedMergeView } from "@codemirror/merge";
 import { EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
 import { structuredPatch } from "diff";
-import type { AcodeDiffViewRuntime, DiffViewInput } from "../platform/pluginAssets";
+import type { PungoeDiffViewRuntime, DiffViewInput } from "../platform/pluginAssets";
 
-const runtime: AcodeDiffViewRuntime = {
+const runtime: PungoeDiffViewRuntime = {
   mount(container, input) {
     container.replaceChildren();
     container.setAttribute("aria-label", `Changes in ${input.path}`);
@@ -38,7 +38,7 @@ const runtime: AcodeDiffViewRuntime = {
   },
 };
 
-window.acodeAiDiffViewRuntime = runtime;
+window.pungoeAiDiffViewRuntime = runtime;
 
 function addHunkControls(
   container: HTMLElement,
@@ -142,7 +142,7 @@ function codeDiffTheme(dark: boolean, controls: boolean) {
 }
 
 function isDarkSurface(container: HTMLElement): boolean {
-  const root = container.closest<HTMLElement>(".acode-agent-root") ?? container;
+  const root = container.closest<HTMLElement>(".pungoe-agent-root") ?? container;
   const match = getComputedStyle(root).backgroundColor.match(/[\d.]+/g);
   if (!match || match.length < 3) return true;
   const [red = 0, green = 0, blue = 0] = match.map(Number);

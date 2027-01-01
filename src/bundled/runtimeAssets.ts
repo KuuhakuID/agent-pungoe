@@ -6,7 +6,9 @@ import {
 import type { BundledFile } from "./assets";
 
 /** Directory (relative to DATA_STORAGE) the global seed lives under. */
-export const SOVEREIGN_SEED_DIR = "acode-sovereign";
+export const SOVEREIGN_SEED_DIR = "agent-pungoe";
+/** Pre-rename seed directories that may still exist on upgraded installs. */
+export const LEGACY_SEED_DIRS = ["acode-sovereign"] as const;
 const ASSET_NAME = "sovereign-assets.json";
 
 export type BundledAssets = {

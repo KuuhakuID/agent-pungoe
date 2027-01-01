@@ -134,7 +134,7 @@ import {
 } from "../tasks/reminder";
 import { parseTaskStore, TaskList } from "../tasks/taskList";
 import type { Task, TaskStatus } from "../tasks/types";
-import { createAcodeTools } from "../tools/acodeTools";
+import { createPungoeTools } from "../tools/pungoeTools";
 import { createAndroidTools, createWorkspaceTools, withReadableErrors } from "../tools/createTools";
 import { formatSize } from "../tools/truncate";
 import { editPairs } from "../tools/textEdits";
@@ -148,7 +148,7 @@ import {
 } from "../tools/toolSearch";
 import type { TerminalDaemon, TerminalShell } from "../tools/terminalShell";
 import { WorkspaceExecutionEnv } from "../tools/workspaceEnv";
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 import { ConversationFeed, type FeedValue } from "./conversationFeed";
 import { describeUnanswered, failureNotice } from "./runFailure";
 import type { ChatMeta, ChatStore } from "./chatStore";
@@ -264,10 +264,10 @@ const READ_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   "glob",
   "symbol_outline",
   "cross_ref",
-  "acode_guide",
-  "acode_settings",
-  "acode_commands",
-  "acode_plugins",
+  "pungoe_guide",
+  "pungoe_settings",
+  "pungoe_commands",
+  "pungoe_plugins",
   "web_search",
   "web_fetch",
   "load_skill",
@@ -314,8 +314,7 @@ function transcriptTurnHasSideEffects(messages: readonly TranscriptMessage[]): b
     const calls = (message as { toolCalls?: unknown }).toolCalls;
     if (Array.isArray(calls)) {
       for (const call of calls as Array<{ name?: unknown; function?: { name?: unknown } }>) {
-        const name =
-          typeof call?.function?.name === "string" ? call.function.name : call?.name;
+        const name = typeof call?.function?.name === "string" ? call.function.name : call?.name;
         if (typeof name === "string" && toolMayHaveSideEffects(name)) return true;
       }
     }
@@ -376,7 +375,7 @@ const SHADOW_QUEUE_WAIT_MS = 5_000;
 
 /** The session task list, stored with the conversation so it follows forks and restarts. */
 const TasksDoc = defineDoc<{ store: JsonValue }>({
-  kind: "acode.tasks",
+  kind: "pungoe.tasks",
   version: 1,
   scope: "conversation",
   history: "latest",
@@ -396,7 +395,7 @@ export class AgentSession {
   readonly changes = new Signal<AgentSessionSnapshot>();
   readonly mutationGate: MutationGate;
   readonly questionGate = new QuestionGate();
-  readonly workspace: AcodeWorkspace;
+  readonly workspace: PungoeWorkspace;
   #meta: ChatMeta;
   #providers: ProviderRegistry;
   #extensions: ExtensionRegistry;
@@ -450,7 +449,7 @@ export class AgentSession {
   #stopped = new Set<EntryId>();
   #wasRunning = false;
   #editRecorder: EditRecorder;
-  /** File snapshots per run of the active conversation, from Pi's `acode.edits` document. */
+  /** File snapshots per run of the active conversation, from Pi's `pungoe.edits` document. */
   #edits: Record<string, RunEdits> = {};
   /** Line counts per run, computed when the snapshots change rather than on every publish. */
   #editSummary: Record<string, RunEditSummary> = {};
@@ -474,7 +473,7 @@ export class AgentSession {
 
   constructor(options: {
     meta: ChatMeta;
-    workspace: AcodeWorkspace;
+    workspace: PungoeWorkspace;
     shell?: TerminalShell;
     providers: ProviderRegistry;
     extensions: ExtensionRegistry;
@@ -1231,10 +1230,7 @@ export class AgentSession {
   ): Promise<boolean> {
     const settings = sovereignSettings().value;
     if (!settings.autoHealErrors) return false;
-    if (
-      this.#sideEffectsThisTurn ||
-      transcriptTurnHasSideEffects(this.#snapshot.messages)
-    ) {
+    if (this.#sideEffectsThisTurn || transcriptTurnHasSideEffects(this.#snapshot.messages)) {
       // A tool that can change state already ran in this turn. Transparent recovery would
       // risk running it twice, so the UI offers an explicit Resume instead.
       recordAutoRecovery({
@@ -1518,7 +1514,7 @@ export class AgentSession {
             relayExec: (command, signal) => this.#relayExec(command, signal),
           }),
         ),
-        ...createAcodeTools(),
+        ...createPungoeTools(),
       ].map(withReadableErrors),
     ];
     // With codemode, every tool scripts can call says how, here and in subagents.
@@ -1672,9 +1668,7 @@ export class AgentSession {
                   : guarded;
               if (api.conversationId === this.#conversation?.id) {
                 return {
-                  messages: redactOutboundMessages(
-                    this.#beforeRequest(fitted)?.messages ?? fitted,
-                  ),
+                  messages: redactOutboundMessages(this.#beforeRequest(fitted)?.messages ?? fitted),
                 };
               }
               // Any other running conversation is a subagent: keep it within its (Sovereign) budget.
@@ -1697,7 +1691,7 @@ export class AgentSession {
                 return {
                   payload: {
                     ...payload,
-                    acode_bridge: {
+                    pungoe_bridge: {
                       sessionId: this.id,
                       permissionMode: this.#settings().permissionMode,
                       godMode: sovereignSettings().value.godMode,
@@ -1760,7 +1754,7 @@ export class AgentSession {
                 return isBridgeRequest ? noteEgress(response) : response;
               }
               const headers = new Headers(init?.headers ?? request?.headers);
-              headers.set("x-acode-bridge-token", token);
+              headers.set("x-pungoe-bridge-token", token);
               const response = await transport(input, { ...init, headers, redirect: "error" });
               return noteEgress(response);
             };
@@ -1897,7 +1891,7 @@ export class AgentSession {
 
   /**
    * Sovereign Shadow Git: before a mutating tool call, snapshot the worktree into the hidden
-   * `.acode-shadow-git` repo. Terminal folders only (shell); SAF folders fall back to the
+   * `.pungoe-shadow-git` repo. Terminal folders only (shell); SAF folders fall back to the
    * upstream EditsDoc per-turn snapshots. The wait adapts to recent snapshot timing and queue
    * depth, but stays bounded so slow Git never stalls a turn.
    */
@@ -2144,9 +2138,7 @@ export class AgentSession {
       const failed = await this.getBridgeReadiness(true).catch(() => undefined);
       const message = error instanceof Error ? error.message : String(error);
       if (failed && !failed.ok && !message.includes(failed.code)) {
-        throw new Error(
-          `${message} (${failed.code}${failed.detail ? `: ${failed.detail}` : ""})`,
-        );
+        throw new Error(`${message} (${failed.code}${failed.detail ? `: ${failed.detail}` : ""})`);
       }
       throw error;
     } finally {
@@ -2221,7 +2213,7 @@ export class AgentSession {
         redirect: "error",
         headers: {
           "content-type": "application/json",
-          "x-acode-bridge-token": token,
+          "x-pungoe-bridge-token": token,
         },
         body: JSON.stringify({ restart: Boolean(options?.restart) }),
       });
@@ -2509,8 +2501,7 @@ export class AgentSession {
                   ? `${this.#bridgeReadiness.code}${this.#bridgeReadiness.detail ? `: ${this.#bridgeReadiness.detail}` : ""}`
                   : undefined,
               hasSideEffects:
-                this.#sideEffectsThisTurn ||
-                transcriptTurnHasSideEffects(this.#snapshot.messages),
+                this.#sideEffectsThisTurn || transcriptTurnHasSideEffects(this.#snapshot.messages),
             }),
       error,
     };
@@ -2773,7 +2764,7 @@ async function bridgeProbe(
     "const token = process.env.OPENCODE_BRIDGE_TOKEN;",
     "const abort = new AbortController();",
     "const timer = setTimeout(() => abort.abort(), Number(process.argv[2]) * 1000);",
-    'fetch(process.argv[1], { redirect: "error", headers: token ? { "x-acode-bridge-token": token } : {}, signal: abort.signal })',
+    'fetch(process.argv[1], { redirect: "error", headers: token ? { "x-pungoe-bridge-token": token } : {}, signal: abort.signal })',
     '.then((res) => { if (!res.ok) throw new Error("HTTP " + res.status); return res.text(); })',
     ".then((body) => console.log(body))",
     ".catch((error) => { console.error(error.cause?.code ?? error.message); process.exitCode = 1; })",
@@ -3050,7 +3041,7 @@ function normalizeSkillPath(value: string | undefined): string {
 }
 
 async function readSkillRelativeFile(
-  workspace: AcodeWorkspace,
+  workspace: PungoeWorkspace,
   skillFilePath: string,
   relativePath: string,
 ): Promise<string> {

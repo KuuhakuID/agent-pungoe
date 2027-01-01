@@ -15,7 +15,7 @@ const openAi = `sk-proj-${"a".repeat(24)}`;
 const anthropic = `sk-ant-api03-${"b".repeat(24)}`;
 const google = `AIza${"c".repeat(35)}`;
 const github = `github_pat_${"d".repeat(30)}`;
-const acodeKey = `acode_sk_${"e".repeat(24)}`;
+const pungoeKey = `pungoe_sk_${"e".repeat(24)}`;
 const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJmb28iOiJiYXIifQ.synthetic-signature";
 const pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nfixture text\n-----END OPENSSH PRIVATE KEY-----";
 const bridgeToken = "fixture-bridge-value";
@@ -61,7 +61,7 @@ describe("outbound redaction", () => {
       },
       {
         role: "user",
-        content: `${acodeKey}\n${jwt}\n${pem}\nacode_bridge.token=${bridgeToken}`,
+        content: `${pungoeKey}\n${jwt}\n${pem}\npungoe_bridge.token=${bridgeToken}`,
         timestamp: 1,
       },
       { role: "user", content: [image, { type: "text", text: `key ${openAi}` }], timestamp: 2 },
@@ -83,7 +83,7 @@ describe("outbound redaction", () => {
     const safe = redactOutboundMessages(messages);
     expect(safe[0]).toMatchObject({ sections: { environment: "export DEMO_SECRET='[REDACTED]'" } });
     expect(safe[1]?.content).toBe(
-      "[REDACTED_API_KEY]\n[REDACTED_JWT]\n[REDACTED_PRIVATE_KEY]\nacode_bridge.token=[REDACTED]",
+      "[REDACTED_API_KEY]\n[REDACTED_JWT]\n[REDACTED_PRIVATE_KEY]\npungoe_bridge.token=[REDACTED]",
     );
     expect(safe[2]?.content[0]).toBe(image);
     expect(safe[2]?.content[1]).toEqual({ type: "text", text: "key [REDACTED_API_KEY]" });
@@ -111,7 +111,7 @@ describe("outbound redaction", () => {
     const payload = {
       contents,
       max_tokens: 42,
-      acode_bridge: { token: bridgeToken, sessionId: "fixture" },
+      pungoe_bridge: { token: bridgeToken, sessionId: "fixture" },
       metadata: { apiKey: "short", nested: [{ clientSecret: "opaque", tag: jwt }] },
     };
     const safe = redactProviderExtras(payload) as typeof payload;
@@ -119,10 +119,10 @@ describe("outbound redaction", () => {
     expect(safe).toEqual({
       contents,
       max_tokens: 42,
-      acode_bridge: { sessionId: "fixture" },
+      pungoe_bridge: { sessionId: "fixture" },
       metadata: { nested: [{ tag: "[REDACTED_JWT]" }] },
     });
-    expect(payload.acode_bridge.token).toBe(bridgeToken);
+    expect(payload.pungoe_bridge.token).toBe(bridgeToken);
     expect(redactSecrets('{"Authorization":"Bearer x", "PASSWORD":"short"}')).toBe(
       '{"Authorization":"[REDACTED]", "PASSWORD":"[REDACTED]"}',
     );
@@ -226,11 +226,11 @@ it("gives sovereign tools readable WorkLog labels", () => {
     "Sent device webhook",
   );
   expect(presentTool("load_skill", { name: "review" }).detail).toBe("review");
-  expect(presentTool("acode_update_settings").label).toBe("Updated Acode settings");
+  expect(presentTool("pungoe_update_settings").label).toBe("Updated Acode settings");
   expect(
     presentTool("codemode", { code: "await tools.device_adb({ action: 'status' });" }),
   ).toEqual({ kind: "other", label: "Ran a script", detail: "device_adb" });
-  expect(toolDisplayName("acode_run_command")).toBe("Acode run command");
+  expect(toolDisplayName("pungoe_run_command")).toBe("Pungoe run command");
 });
 
 it("summarizes recovery decisions, route health, and bridge readiness with redaction", () => {

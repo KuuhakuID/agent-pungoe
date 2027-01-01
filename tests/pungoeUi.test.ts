@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { formatSnapshot, offLimitsReason, riskOf, type UiItem } from "../src/tools/acodeUi";
+import { formatSnapshot, offLimitsReason, riskOf, type UiItem } from "../src/tools/pungoeUi";
 
 const approval = vi.hoisted(() => ({
   value: { title: "", preview: "" } as {
@@ -9,9 +9,9 @@ const approval = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("../src/tools/acodeUi", async (importActual) => ({
-  ...(await importActual<typeof import("../src/tools/acodeUi")>()),
-  acodeUiApproval: () => approval.value,
+vi.mock("../src/tools/pungoeUi", async (importActual) => ({
+  ...(await importActual<typeof import("../src/tools/pungoeUi")>()),
+  pungoeUiApproval: () => approval.value,
   clearHighlight: () => {},
 }));
 
@@ -78,13 +78,13 @@ test("risky UI actions ask even in Full access and are never granted for the ses
   approval.value = { risk: "risky", title: "Tap in Acode: OK", preview: 'Tap button "OK"' };
   const workspace = {} as never;
 
-  const first = gate.request("acode_ui", { action: "click", ref: 1 }, workspace, "full-access");
+  const first = gate.request("pungoe_ui", { action: "click", ref: 1 }, workspace, "full-access");
   await vi.waitFor(() => expect(gate.pending).toBeDefined());
   expect(gate.pending).toMatchObject({ title: "Tap in Acode: OK", once: true });
   gate.resolve("allow-session");
   expect(await first).toEqual({});
 
-  const second = gate.request("acode_ui", { action: "click", ref: 1 }, workspace, "full-access");
+  const second = gate.request("pungoe_ui", { action: "click", ref: 1 }, workspace, "full-access");
   await vi.waitFor(() => expect(gate.pending).toBeDefined());
   gate.resolve("deny");
   expect(await second).toMatchObject({ block: true });
@@ -94,7 +94,7 @@ test("UI changes follow the permission mode and free actions never ask", async (
   const gate = new MutationGate();
   const workspace = {} as never;
   const click = (mode: "ask" | "full-access") =>
-    gate.request("acode_ui", { action: "click", ref: 2 }, workspace, mode);
+    gate.request("pungoe_ui", { action: "click", ref: 2 }, workspace, mode);
 
   expect(await click("ask")).toEqual({});
 

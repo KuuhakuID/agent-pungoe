@@ -238,7 +238,7 @@ describe("failureNotice structured actions", () => {
 
   it("may offer reset-bridge when the bridge is the active provider", () => {
     const rateLimited = failureNotice(failure("model_error"), "429 Too Many Requests", {
-      providerId: "opencode-acode",
+      providerId: "opencode-pungoe",
     });
     expect(rateLimited?.actions).toContain("reset-bridge");
     expect(rateLimited?.actions).toContain("try-another-route");
@@ -247,14 +247,14 @@ describe("failureNotice structured actions", () => {
     const freeQuota = failureNotice(
       failure("model_error"),
       "FreeUsageLimitError: free usage limit",
-      { providerId: "opencode-acode" },
+      { providerId: "opencode-pungoe" },
     );
     expect(freeQuota?.actions).toContain("reset-bridge");
 
     const bridgeNotReady = failureNotice(
       failure("model_error"),
       "OpenCode Bridge requires a running bridge on port 8781",
-      { providerId: "opencode-acode" },
+      { providerId: "opencode-pungoe" },
     );
     expect(bridgeNotReady?.failureKind).toBe("bridge-not-ready");
     expect(bridgeNotReady?.actions).toEqual(
@@ -269,7 +269,7 @@ describe("failureNotice structured actions", () => {
     expect(rateLimited?.actions).toEqual(["try-another-route", "wait-retry"]);
 
     const auth = failureNotice(failure("model_error"), "401 Unauthorized: invalid API key", {
-      providerId: "opencode-acode",
+      providerId: "opencode-pungoe",
     });
     expect(auth?.failureKind).toBe("auth");
     expect(auth?.signIn).toBe(true);
@@ -309,7 +309,7 @@ describe("failureNotice structured actions", () => {
     const rateLimitedWithSideEffects = failureNotice(
       failure("model_error"),
       "429 Too Many Requests",
-      { providerId: "opencode-acode", hasSideEffects: true },
+      { providerId: "opencode-pungoe", hasSideEffects: true },
     );
     expect(rateLimitedWithSideEffects?.actions).toContain("resume");
     expect(rateLimitedWithSideEffects?.actions).not.toContain("wait-retry");

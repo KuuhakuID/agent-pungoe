@@ -8,13 +8,13 @@ import { arr, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { ChatStore } from "../session/chatStore";
 import { syncWorkspaceAssets } from "../bundled/FirstBootBootstrapper";
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 import { HermesMemoryStore, type MemoryKind } from "./hermesMemory";
 import { SESSION_SEARCH_TOOL_NAME, searchSessions } from "./sessionSearch";
 import { SkillSynthesizer } from "./skillSynthesizer";
 
 export type HermesToolDeps = {
-  workspace: AcodeWorkspace;
+  workspace: PungoeWorkspace;
   store: ChatStore;
   /** Notify the session prefix reader that a memory file changed. */
   onMemoryWrite?: (kind: MemoryKind) => void;
@@ -151,7 +151,7 @@ export function createHermesTools(deps: HermesToolDeps): ToolRegistration[] {
   const syncWorkspace = defineTool({
     name: "sovereign_sync_workspace",
     description:
-      "Copy bundled sovereign workspace files (AGENTS.md, TASTE.md, MEMORY.md, USER.md, hooks.json, mcp.presets.json, .acode-shadow-ignore) into this project. Never overwrites existing files.",
+      "Copy bundled sovereign workspace files (AGENTS.md, TASTE.md, MEMORY.md, USER.md, hooks.json, mcp.presets.json, .pungoe-shadow-ignore) into this project. Never overwrites existing files.",
     parameters: obj({}),
     executionMode: "sequential",
     execute: async () => {

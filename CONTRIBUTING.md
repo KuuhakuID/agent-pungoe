@@ -8,7 +8,7 @@ Thanks for helping improve Agent Pungoe. Keep pull requests focused, small, and 
 2. Make the smallest change that solves the problem, including tests for new behavior.
 3. Run the checks below from the repository root.
 4. Open a pull request using the repository template and describe the problem, the fix, and the checks you ran.
-5. Preserve upstream [Acode Foundation](https://github.com/Acode-Foundation/acode-ai-agent) credit and existing `plugin.json` contributor metadata.
+5. Keep the namespace original: own identifiers use `pungoe` / `agent-pungoe`, only the host contract keeps `acode` (`acode.*` API, `Acode.*` types, `com.foxdebug.acode`). Run `npx vitest run tests/namespaceGuard.test.ts`; do not remove the MIT notice in `LICENSE`.
 
 ## Setup and Required Checks
 

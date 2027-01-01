@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createCodemodeTool } from "../src/codemode/createCodemodeTool";
 import { addUsage } from "../src/core/usage";
 import { MutationGate } from "../src/permissions/mutationGate";
-import type { AcodeWorkspace } from "../src/workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../src/workspace/pungoeWorkspace";
 import { formatOutput, truncateOutput } from "../src/codemode/output";
 import { CodemodeSandbox } from "../src/codemode/sandbox";
 import { parseScriptResult, presentTool, scriptCalls } from "../src/ui/transcript";
@@ -454,7 +454,7 @@ describe("codemode work log", () => {
 describe("approval prompts", () => {
   const workspace = {
     readText: async () => Promise.reject(new Error("missing")),
-  } as unknown as AcodeWorkspace;
+  } as unknown as PungoeWorkspace;
 
   it("reports when a prompt is shown, and not when the mode allows the change", async () => {
     const gate = new MutationGate();

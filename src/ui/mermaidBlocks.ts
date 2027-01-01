@@ -1,4 +1,4 @@
-import { type AcodeMermaidRuntime, loadMermaidRuntime } from "../platform/pluginAssets";
+import { type PungoeMermaidRuntime, loadMermaidRuntime } from "../platform/pluginAssets";
 
 const BLOCK_SELECTOR = '.md-code[data-lang="mermaid"]:not([data-pending])';
 
@@ -12,12 +12,12 @@ export function mountMermaidBlocks(root: ParentNode): () => void {
   if (!blocks.length) return () => {};
   const cleanups: Array<() => void> = [];
   let cancelled = false;
-  const drawAll = (runtime: AcodeMermaidRuntime) => {
+  const drawAll = (runtime: PungoeMermaidRuntime) => {
     for (const block of blocks) {
       if (block.isConnected) cleanups.push(drawBlock(runtime, block));
     }
   };
-  const ready = window.acodeAiMermaidRuntime;
+  const ready = window.pungoeAiMermaidRuntime;
   if (ready) drawAll(ready);
   else {
     void loadMermaidRuntime().then(
@@ -33,7 +33,7 @@ export function mountMermaidBlocks(root: ParentNode): () => void {
   };
 }
 
-function drawBlock(runtime: AcodeMermaidRuntime, block: HTMLElement): () => void {
+function drawBlock(runtime: PungoeMermaidRuntime, block: HTMLElement): () => void {
   const source = block.querySelector("pre")?.textContent ?? "";
   if (!source.trim()) return () => {};
   const view = document.createElement("div");

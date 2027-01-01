@@ -7,7 +7,7 @@ describe("bundled assets registry", () => {
   it("contains the full blueprint workspace set", () => {
     const paths = BUNDLED_WORKSPACE_FILES.map((f) => f.path).sort();
     expect(paths).toEqual([
-      ".acode-shadow-ignore",
+      ".pungoe-shadow-ignore",
       "AGENTS.md",
       "MEMORY.md",
       "TASTE.md",
@@ -45,7 +45,7 @@ describe("first-boot seed planning is idempotent and non-destructive", () => {
   const setupPath = "bootstrap/setup-sovereign-env.sh";
   const bundledSetup = BUNDLED_GLOBAL_FILES.find((file) => file.path === setupPath)!;
   const shadowIgnore = BUNDLED_WORKSPACE_FILES.find(
-    (file) => file.path === ".acode-shadow-ignore",
+    (file) => file.path === ".pungoe-shadow-ignore",
   )!;
 
   it.each([
@@ -58,13 +58,13 @@ describe("first-boot seed planning is idempotent and non-destructive", () => {
     { name: "empty", content: "", expected: "seeded" },
     {
       name: "customized",
-      content: "#!/bin/sh\n# .acode-shadow-git/\necho custom\n",
+      content: "#!/bin/sh\n# .pungoe-shadow-git/\necho custom\n",
       expected: "skipped",
     },
   ] as const)(
     "handles a $name setup script on upgrade from 1.0.5",
     async ({ content, expected }) => {
-      const base = "/data/acode-sovereign";
+      const base = "/data/agent-pungoe";
       const marker = `${base}/.sovereign-version`;
       const setup = `${base}/${setupPath}`;
       const skillPath = "skills/antigravity-architect/SKILL.md";

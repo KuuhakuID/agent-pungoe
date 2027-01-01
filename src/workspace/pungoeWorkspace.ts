@@ -70,7 +70,7 @@ export class NotDirectoryError extends Error {
   }
 }
 
-export class AcodeWorkspace {
+export class PungoeWorkspace {
   readonly info: WorkspaceInfo;
   readonly sandbox: PathSandbox;
   #fileLocks = new Map<string, Promise<unknown>>();
@@ -375,7 +375,7 @@ export class AcodeWorkspace {
         editorManager.emit?.("update", "delete-file");
       }
     } catch {
-      // Editor manager is optional in tests and non-Acode hosts.
+      // Editor manager is optional in tests and non-host environments.
     }
     return { openFiles, unsavedFiles };
   }

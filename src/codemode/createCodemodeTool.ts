@@ -68,7 +68,7 @@ const MAX_TRUNCATION_MESSAGE_CHARS = 2048;
  * restarts and a fork starts with its parent's values.
  */
 export const CodemodeStoreDoc = defineDoc<{ values: { [key: string]: JsonValue } }>({
-  kind: "acode.codemode.store",
+  kind: "agent-pungoe.codemode.store",
   version: 1,
   scope: "conversation",
   history: "latest",

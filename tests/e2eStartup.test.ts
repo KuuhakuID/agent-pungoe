@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CdpUnavailableError, waitForAcode } from "./e2e/startup.mjs";
+import { CdpUnavailableError, waitForHost } from "./e2e/startup.mjs";
 
 const target = { url: "https://localhost/index.html", id: "new" };
 const ready = { debug: true, emulator: true, ready: true, version: "test" };
@@ -20,7 +20,7 @@ it("rediscovers the target after transient startup failures and waits for host r
     .mockRejectedValueOnce(new CdpUnavailableError("Execution context destroyed"))
     .mockResolvedValueOnce({ ready: false })
     .mockResolvedValue(ready);
-  const result = waitForAcode(pages, evaluate);
+  const result = waitForHost(pages, evaluate);
   await vi.advanceTimersByTimeAsync(800);
   await expect(result).resolves.toEqual({
     main: target,
@@ -34,7 +34,7 @@ it.each([null, undefined])(
   async (snapshot) => {
     const pages = vi.fn().mockResolvedValue([target]);
     const evaluate = vi.fn().mockResolvedValueOnce(snapshot).mockResolvedValue(ready);
-    const result = waitForAcode(pages, evaluate);
+    const result = waitForHost(pages, evaluate);
     await vi.advanceTimersByTimeAsync(199);
     expect(evaluate).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
@@ -46,14 +46,14 @@ it.each([null, undefined])(
 it("surfaces evaluation failures immediately instead of retrying test errors", async () => {
   const pages = vi.fn().mockResolvedValue([target]);
   const failure = new Error("ReferenceError: broken startup expression");
-  await expect(waitForAcode(pages, vi.fn().mockRejectedValue(failure))).rejects.toBe(failure);
+  await expect(waitForHost(pages, vi.fn().mockRejectedValue(failure))).rejects.toBe(failure);
   expect(pages).toHaveBeenCalledTimes(1);
 });
 
 it.each([{ debug: false }, { emulator: false }])("rejects an unsafe host: %o", async (unsafe) => {
   const pages = vi.fn().mockResolvedValue([target]);
   await expect(
-    waitForAcode(pages, vi.fn().mockResolvedValue({ ...ready, ...unsafe })),
+    waitForHost(pages, vi.fn().mockResolvedValue({ ...ready, ...unsafe })),
   ).rejects.toThrow("disposable debug emulator");
   expect(pages).toHaveBeenCalledTimes(1);
 });
@@ -61,7 +61,7 @@ it.each([{ debug: false }, { emulator: false }])("rejects an unsafe host: %o", a
 it("bounds startup retries and reports the last transport error", async () => {
   const failure = new CdpUnavailableError("WebView connection closed");
   const pages = vi.fn().mockRejectedValue(failure);
-  const result = waitForAcode(pages, vi.fn(), 450).catch((error) => error);
+  const result = waitForHost(pages, vi.fn(), 450).catch((error) => error);
   await vi.advanceTimersByTimeAsync(450);
   const error = await result;
   expect(error.message).toContain("Timed out waiting for Acode startup");

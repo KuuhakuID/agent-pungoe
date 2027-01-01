@@ -1,12 +1,12 @@
 import type { WorkspaceInfo } from "../core/types";
 import { workspaceId } from "./pathSandbox";
 
-function acodeHost(): typeof acode | undefined {
+function pungoeHost(): typeof acode | undefined {
   return (globalThis as typeof globalThis & { acode?: typeof acode }).acode;
 }
 
 export function getAddedFolders(): Acode.Folder[] {
-  const fromApi = acodeHost()?.require("addedfolder");
+  const fromApi = pungoeHost()?.require("addedfolder");
   const folders = Array.isArray(fromApi)
     ? fromApi
     : (globalThis as typeof globalThis & { addedFolder?: Acode.Folder[] }).addedFolder;

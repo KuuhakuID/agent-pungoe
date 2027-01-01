@@ -83,9 +83,9 @@ describe("AbCompareModal live runner props", () => {
   const sideB: AbCompareSide = { model: "beta-2", response: "Beta answer" };
   const availableModels: AbCompareModelOption[] = [
     {
-      key: "opencode-acode::alpha-1",
+      key: "opencode-pungoe::alpha-1",
       label: "OpenCode Free · alpha-1",
-      providerId: "opencode-acode",
+      providerId: "opencode-pungoe",
       modelId: "alpha-1",
     },
     {
@@ -151,7 +151,7 @@ describe("AbCompareModal live runner props", () => {
     expect(root.querySelector(".ab-compare-runner")).toBeTruthy();
     const selects = root.querySelectorAll<HTMLSelectElement>(".ab-compare-selects select");
     expect(selects).toHaveLength(2);
-    expect(selects[0]?.value).toBe("opencode-acode::alpha-1");
+    expect(selects[0]?.value).toBe("opencode-pungoe::alpha-1");
     expect(selects[1]?.value).toBe("custom-local::beta-2");
     expect(selects[0]?.getAttribute("aria-label")).toBe("Model A");
     expect(selects[1]?.getAttribute("aria-label")).toBe("Model B");
@@ -169,10 +169,10 @@ describe("AbCompareModal live runner props", () => {
     });
     expect(onSelectA).toHaveBeenCalledWith("custom-local::beta-2");
     act(() => {
-      selects[1]!.value = "opencode-acode::alpha-1";
+      selects[1]!.value = "opencode-pungoe::alpha-1";
       selects[1]!.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    expect(onSelectB).toHaveBeenCalledWith("opencode-acode::alpha-1");
+    expect(onSelectB).toHaveBeenCalledWith("opencode-pungoe::alpha-1");
 
     act(() => buttonByText(root, "Run A/B Compare").click());
     expect(onRunCompare).toHaveBeenCalledTimes(1);

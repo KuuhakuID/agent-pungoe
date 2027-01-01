@@ -19,7 +19,7 @@ import { AGENT_ICON_CLASS, installPluginIcon } from "./platform/pluginIcon";
 import { mountApp, unmountApp } from "./ui/mount";
 import { mountSidebar, unmountSidebar } from "./ui/sidebar/mountSidebar";
 import { installWorkingPill } from "./ui/workingPill";
-import { closablePageCount } from "./tools/acodeUi";
+import { closablePageCount } from "./tools/pungoeUi";
 import { PathSandbox } from "./workspace/pathSandbox";
 
 const OPEN_COMMAND = `${plugin.id}:open`;
@@ -60,7 +60,7 @@ type AgentTab = {
   inbox: Mailbox<ComposerRequest>;
 };
 
-class AcodeAiAgentPlugin {
+class AgentPungoePlugin {
   #tabs = new Map<string, AgentTab>();
   #controller: AgentController | null = null;
   #sidebarContainer: HTMLElement | null = null;
@@ -193,7 +193,7 @@ class AcodeAiAgentPlugin {
     }
 
     const root = document.createElement("div");
-    root.className = "acode-agent-root";
+    root.className = "pungoe-agent-root";
     const fileOptions: Acode.FileOptions = {
       id: tabId,
       render: true,
@@ -445,7 +445,7 @@ class AcodeAiAgentPlugin {
   }
 }
 
-const instance = new AcodeAiAgentPlugin();
+const instance = new AgentPungoePlugin();
 
 if (window.acode) {
   acode.setPluginInit(plugin.id, async (baseUrl, $page, options) =>

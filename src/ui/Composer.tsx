@@ -25,11 +25,11 @@ import { PERMISSION_MODES, type PermissionMode } from "../core/schema";
 import type { QueuedPrompt } from "../core/types";
 import {
   isIOSHost,
-  openAcodeUri,
+  openEditorUri,
   pickDeviceImage,
-  previewImageInAcode,
+  previewImageInHost,
 } from "../platform/deviceImage";
-import { attachmentFromMediaFile, pickAcodeFile } from "../platform/deviceFile";
+import { attachmentFromMediaFile, pickHostFile } from "../platform/deviceFile";
 import { pickMediaFile } from "../platform/mediaPicker";
 import { bindPromptKeyboard } from "./composerKeyboard";
 import { Sheet } from "./Sheet";
@@ -270,7 +270,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
       });
     },
     onPreviewImage: (image: DraftImage) => {
-      void previewImageInAcode(image).catch((error) => {
+      void previewImageInHost(image).catch((error) => {
         props.onToast(error instanceof Error ? error.message : String(error));
       });
     },
@@ -283,7 +283,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
         props.onToast("The original file location is unavailable for this restored attachment.");
         return;
       }
-      void openAcodeUri(file.uri, file.name).catch((error) => {
+      void openEditorUri(file.uri, file.name).catch((error) => {
         props.onToast(error instanceof Error ? error.message : String(error));
       });
     },
@@ -364,7 +364,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(prop
     if (props.disabled || busy) return;
     setBusy(true);
     try {
-      addAttachment(await pickAcodeFile(props.controller.settings.value.imageAutoResize));
+      addAttachment(await pickHostFile(props.controller.settings.value.imageAutoResize));
     } catch (error) {
       props.onToast(error instanceof Error ? error.message : String(error));
     } finally {
@@ -1279,7 +1279,7 @@ function removeChipElement(chip: HTMLElement, store: Map<string, DraftImage | Dr
 
 function keepPagePinned(from: HTMLElement) {
   const pin = () => {
-    const host = from.closest(".acode-agent-root");
+    const host = from.closest(".pungoe-agent-root");
     if (host instanceof HTMLElement) host.scrollTop = 0;
     if (host?.parentElement) host.parentElement.scrollTop = 0;
     const root = from.getRootNode();

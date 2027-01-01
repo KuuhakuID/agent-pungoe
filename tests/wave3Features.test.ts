@@ -44,7 +44,7 @@ import { ShadowGitTimeline } from "../src/ui/ShadowGitTimeline";
 import { SkillBrowser } from "../src/ui/SkillBrowser";
 import { DiffLeakScanner } from "../src/ui/SovereignPanels";
 import { presentTool } from "../src/ui/transcript";
-import type { AcodeWorkspace, FileEntry, WalkOptions } from "../src/workspace/acodeWorkspace";
+import type { PungoeWorkspace, FileEntry, WalkOptions } from "../src/workspace/pungoeWorkspace";
 import { runTool } from "./toolHarness";
 
 const root = document.createElement("div");
@@ -101,7 +101,7 @@ test("Chrome 90 fallbacks cover the missing platform methods used by bundled dep
   await expect(result).resolves.toEqual([5, undefined, true, true, true, "TimeoutError"]);
 });
 
-function memoryWorkspace(files: Record<string, string>): AcodeWorkspace {
+function memoryWorkspace(files: Record<string, string>): PungoeWorkspace {
   const file = (path: string): FileEntry => ({
     path,
     name: path.split("/").pop()!,
@@ -156,7 +156,7 @@ function memoryWorkspace(files: Record<string, string>): AcodeWorkspace {
       }
       return { visited, skipped, scanned, stop, truncated: stop !== "done", skippedFolders: [] };
     },
-  } as unknown as AcodeWorkspace;
+  } as unknown as PungoeWorkspace;
 }
 
 async function openSession(files: Record<string, string> = {}) {
@@ -407,7 +407,7 @@ test("glob applies root ignore rules and binary fallback before its paginated ma
   expect(["nested/root.txt", "good.tmp", "src/a.ts"].map(ignored)).toEqual([false, false, false]);
   const workspace = memoryWorkspace({
     ".gitignore": "build/",
-    ".acode-shadow-ignore": "*.tmp",
+    ".pungoe-shadow-ignore": "*.tmp",
     "build/a.ts": "",
     "asset.png": "",
     "junk.tmp": "",
@@ -552,7 +552,7 @@ test("prompt pack picker offers each preset and custom template exactly once", a
 });
 
 test("resource loading discovers seeded Sovereign prompts and keeps project overrides", async () => {
-  const root = "file:///global/acode-sovereign/prompts";
+  const root = "file:///global/agent-pungoe/prompts";
   vi.stubGlobal("DATA_STORAGE", "file:///global");
   vi.stubGlobal("acode", {
     joinUrl: (dir: string, path: string) => `${dir}/${path}`,

@@ -15,7 +15,7 @@ type HostKv = {
   keys?(): Promise<string[]>;
 };
 
-const IDB_NAME = "acode-ai-agent";
+const IDB_NAME = "agent-pungoe";
 const IDB_VERSION = 1;
 const IDB_STORE = "kv";
 
@@ -25,7 +25,7 @@ const IDB_STORE = "kv";
  */
 export function createKvStore(ctx?: Acode.PluginContext | null): KvStore {
   try {
-    const host = detectAcodeKv(ctx);
+    const host = detectHostKv(ctx);
     if (host) return host;
   } catch (error) {
     console.warn("Acode session storage adapter is unavailable", error);
@@ -34,7 +34,7 @@ export function createKvStore(ctx?: Acode.PluginContext | null): KvStore {
   return new MemoryKvStore();
 }
 
-export function detectAcodeKv(ctx?: Acode.PluginContext | null): KvStore | undefined {
+export function detectHostKv(ctx?: Acode.PluginContext | null): KvStore | undefined {
   const acode = (
     globalThis as { acode?: { require?: (name: string) => unknown } & Record<string, unknown> }
   ).acode;
@@ -44,8 +44,8 @@ export function detectAcodeKv(ctx?: Acode.PluginContext | null): KvStore | undef
     bag?.db,
     acode?.kv,
     acode?.db,
-    requireAcodeModule(acode, "kv"),
-    requireAcodeModule(acode, "database"),
+    requireHostModule(acode, "kv"),
+    requireHostModule(acode, "database"),
   ];
   for (const candidate of candidates) {
     if (isKvLike(candidate)) return new HostKvStore(candidate);
@@ -160,7 +160,7 @@ function isKvLike(value: unknown): value is HostKv {
   return typeof candidate.get === "function" && typeof candidate.set === "function";
 }
 
-function requireAcodeModule(
+function requireHostModule(
   acode: { require?: (name: string) => unknown } | undefined,
   name: string,
 ): unknown {

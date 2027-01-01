@@ -78,10 +78,10 @@ test.each([undefined, "permission denied"])(
 test("shows an OpenCode edit preview using oldString and newString", async () => {
   const root = document.createElement("div");
   const mount = vi.fn();
-  window.acodeAiDiffViewRuntime = { mount };
+  window.pungoeAiDiffViewRuntime = { mount };
   onTestFinished(() => {
     act(() => render(null, root));
-    delete window.acodeAiDiffViewRuntime;
+    delete window.pungoeAiDiffViewRuntime;
   });
   const turn: ChatTurn = {
     id: "edit-preview",

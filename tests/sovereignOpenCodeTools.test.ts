@@ -74,7 +74,7 @@ describe("OpenCode GUI runtime", () => {
     expect(bridge).toContain("node:");
   });
 
-  it.each(["OpenCode CLI for Acode", "x".repeat(10_001)])(
+  it.each(["OpenCode CLI for Agent Pungoe", "x".repeat(10_001)])(
     "rejects a CLI asset that fails the size or signature guard",
     async (source) => {
       const workspace = fakeWorkspace();
@@ -168,10 +168,10 @@ describe("OpenCode setup tool", () => {
     const result = await runTool(setup, {});
     expect(result.output[0]!.text).toContain("OpenCode CLI written");
     expect(result.output[0]!.text).toContain("no Terminal shell");
-    expect(workspace.files.get(".acode/opencode/opencode-cli.mjs")).toContain(
-      "OpenCode CLI for Acode",
+    expect(workspace.files.get(".pungoe/opencode/opencode-cli.mjs")).toContain(
+      "OpenCode CLI for Agent Pungoe",
     );
-    expect(workspace.files.has(".acode/opencode/config.json")).toBe(false);
+    expect(workspace.files.has(".pungoe/opencode/config.json")).toBe(false);
   });
 
   it("stores the active endpoint config in $HOME, never in the tool output", async () => {
@@ -200,7 +200,7 @@ describe("OpenCode setup tool", () => {
       baseUrl: "https://api.example.com/v1",
       model: "deepseek/test",
     });
-    expect(workspace.files.get(".acode/opencode/config.example.json")).not.toContain("sk-test");
+    expect(workspace.files.get(".pungoe/opencode/config.example.json")).not.toContain("sk-test");
   });
 
   it("installs Node only when asked", async () => {

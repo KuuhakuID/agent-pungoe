@@ -3,7 +3,7 @@ import { MutationGate } from "../src/permissions/mutationGate";
 import { createAndroidTools } from "../src/tools/createTools";
 import { formatFetchResponse, formatSearchResponse } from "../src/tools/web/format";
 import { presentTool } from "../src/ui/transcript";
-import type { AcodeWorkspace } from "../src/workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../src/workspace/pungoeWorkspace";
 import { runTool } from "./toolHarness";
 
 const pkg = "com.example.demo";
@@ -113,7 +113,7 @@ it("lists settings without ADB and restores the prior allowlisted value", async 
 
 it("asks for app and settings mutations and labels both tools in WorkLog", async () => {
   const gate = new MutationGate();
-  const workspace = {} as AcodeWorkspace;
+  const workspace = {} as PungoeWorkspace;
   await expect(
     gate.request("device_adb", { action: "logcat_analyze" }, workspace, "ask"),
   ).resolves.toEqual({});

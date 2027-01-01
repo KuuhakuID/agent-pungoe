@@ -304,27 +304,27 @@ export function presentTool(
       return { kind: "web", label: "Sent device webhook", detail: firstString(args, ["url"]) };
     case "load_skill":
       return { kind: "read", label: "Loaded skill", detail: firstString(args, ["name"]) ?? path };
-    case "acode_guide":
+    case "pungoe_guide":
       return { kind: "read", label: "Opened Acode guide", detail: firstString(args, ["topic"]) };
-    case "acode_settings":
+    case "pungoe_settings":
       return { kind: "read", label: "Read Acode settings", detail: firstString(args, ["scope"]) };
-    case "acode_update_settings":
+    case "pungoe_update_settings":
       return { kind: "change", label: "Updated Acode settings" };
-    case "acode_commands":
+    case "pungoe_commands":
       return { kind: "list", label: "Listed Acode commands", detail: query };
-    case "acode_run_command":
+    case "pungoe_run_command":
       return {
         kind: "other",
         label: "Ran Acode command",
         detail: firstString(args, ["command", "name"]),
       };
-    case "acode_plugins":
+    case "pungoe_plugins":
       return {
         kind: "other",
         label: "Managed Acode plugins",
         detail: firstString(args, ["action"]),
       };
-    case "acode_ui":
+    case "pungoe_ui":
       return {
         kind: "other",
         label: "Used Acode interface",
@@ -359,8 +359,8 @@ export function presentTool(
 
 export function toolDisplayName(name: string): string {
   if (name === "codemode") return "Script";
-  return (humanize(name) || "Tool").replace(/\b(?:Acode|adb|ui)\b/gi, (word) =>
-    word.toLowerCase() === "acode" ? "Acode" : word.toUpperCase(),
+  return (humanize(name) || "Tool").replace(/\b(?:Pungoe|adb|ui)\b/gi, (word) =>
+    word.toLowerCase() === "pungoe" ? "Pungoe" : word.toUpperCase(),
   );
 }
 
@@ -638,7 +638,7 @@ function markerEnd(text: string, from: number): number {
 
 export function parseStructuredToolText(text: string): FlatPart[] {
   const parts: FlatPart[] = [];
-  const marker = /\n?\[\[ACODE_TOOL_(START|END):/g;
+  const marker = /\n?\[\[PUNGOE_TOOL_(START|END):/g;
   const plain = (value: string) => {
     if (value.trim()) parts.push({ kind: "text", text: value });
   };
@@ -685,8 +685,8 @@ export function parseStructuredToolText(text: string): FlatPart[] {
   plain(
     text
       .slice(offset)
-      .replace(/\n?(\[\[ACODE[A-Z_]*)$/, (tail, prefix: string) =>
-        ["[[ACODE_TOOL_START:", "[[ACODE_TOOL_END:"].some((marker) => marker.startsWith(prefix))
+      .replace(/\n?(\[\[PUNGOE[A-Z_]*)$/, (tail, prefix: string) =>
+        ["[[PUNGOE_TOOL_START:", "[[PUNGOE_TOOL_END:"].some((marker) => marker.startsWith(prefix))
           ? ""
           : tail,
       ),

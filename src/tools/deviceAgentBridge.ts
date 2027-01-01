@@ -1,7 +1,7 @@
 /**
- * Android Device Agent Bridge: unified device tools on top of the upstream `acode_ui`.
+ * Android Device Agent Bridge: unified device tools on top of the upstream `pungoe_ui`.
  *
- * - `acode_ui_sovereign`: same snapshot/click/type/back surface as upstream `acode_ui`,
+ * - `pungoe_ui_sovereign`: same snapshot/click/type/back surface as upstream `pungoe_ui`,
  *   but the approval gate is Sovereign: with God Mode on, risky taps (destructive,
  *   dialogs, typing) execute without prompting (handled in MutationGate); this tool
  *   additionally guarantees the highlight/approval bypass never resurfaces a prompt.

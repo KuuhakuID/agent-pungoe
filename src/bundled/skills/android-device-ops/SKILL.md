@@ -1,6 +1,6 @@
 ---
 name: android-device-ops
-description: Operate the Android device and Acode itself via acode_ui, device_daemon, webhooks, and optional Wireless ADB
+description: Operate the Android device and Acode itself via pungoe_ui, device_daemon, webhooks, and optional Wireless ADB
 ---
 
 # Android Device Ops
@@ -9,8 +9,8 @@ Use when the task touches the device: app UI, settings, plugins, daemons, intent
 
 ## In-app (always available)
 
-- `acode_ui` snapshot → click/type by ref. Free navigation needs no approval; changes ask per permission mode; destructive taps always ask (unless God Mode is on).
-- `acode_settings` / `acode_update_settings`, `acode_commands` / `acode_run_command`, `acode_plugins` for app-level work. Look keys/values up before changing them; never guess setting keys.
+- `pungoe_ui` snapshot → click/type by ref. Free navigation needs no approval; changes ask per permission mode; destructive taps always ask (unless God Mode is on).
+- `pungoe_settings` / `pungoe_update_settings`, `pungoe_commands` / `pungoe_run_command`, `pungoe_plugins` for app-level work. Look keys/values up before changing them; never guess setting keys.
 - Purchases, ads, and sponsorship UI are off-limits — ask the operator to do those by hand.
 
 ## Background services (Terminal folders)

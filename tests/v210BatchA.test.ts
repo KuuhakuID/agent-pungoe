@@ -60,10 +60,10 @@ describe("v2.1.0 Batch A fixes", () => {
 
   it("ships dark-mode Snippet Vault, mobile A/B Compare, and Setup Wizard CSS", () => {
     const css = readFileSync("src/ui/styles.css", "utf8");
-    expect(css).toContain(".acode-agent-root .snippet-vault");
-    expect(css).toContain(".acode-agent-root .snippet-form textarea");
-    expect(css).toContain(".acode-agent-root .ab-compare-grid");
+    expect(css).toContain(".pungoe-agent-root .snippet-vault");
+    expect(css).toContain(".pungoe-agent-root .snippet-form textarea");
+    expect(css).toContain(".pungoe-agent-root .ab-compare-grid");
     expect(css).toContain("grid-template-columns: 1fr !important");
-    expect(css).toContain(".acode-agent-root .setup-wizard");
+    expect(css).toContain(".pungoe-agent-root .setup-wizard");
   });
 });

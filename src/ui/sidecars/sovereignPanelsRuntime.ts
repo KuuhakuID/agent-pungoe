@@ -35,7 +35,7 @@ const runtime: SovereignPanelsRuntime = {
   },
 };
 
-window.acodeAiSovereignPanelsRuntime = runtime;
+window.pungoeAiSovereignPanelsRuntime = runtime;
 export {
   AbCompareModal,
   ConflictResolver,

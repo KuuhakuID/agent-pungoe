@@ -31,7 +31,7 @@ export type RunEdits = {
  * conversation, so they survive restarts and a fork starts with its parent's history.
  */
 export const EditsDoc = defineDoc<{ runs: Record<string, RunEdits> }>({
-  kind: "acode.edits",
+  kind: "pungoe.edits",
   version: 1,
   scope: "conversation",
   history: "latest",

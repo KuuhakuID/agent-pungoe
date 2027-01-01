@@ -52,7 +52,7 @@ const SIGN_IN_ERROR =
 const RATE_LIMIT_ERROR = /\b429\b|rate[ -]?limit|too many requests/i;
 
 const OPENCODE_ZEN_PROVIDER_ID = "opencode-zen";
-const OPENCODE_ACODE_PROVIDER_ID = "opencode-acode";
+const OPENCODE_PUNGOE_PROVIDER_ID = "opencode-pungoe";
 
 type FailureNoticeContext = {
   providerId?: string;
@@ -73,7 +73,7 @@ function failureActions(
   // Never offer an automatic retry after a run that already changed something; resume instead.
   const retryAction: RunFailureAction = hasSideEffects ? "resume" : "wait-retry";
   const isZenDirect = context.providerId === OPENCODE_ZEN_PROVIDER_ID;
-  const isBridgeProvider = context.providerId === OPENCODE_ACODE_PROVIDER_ID;
+  const isBridgeProvider = context.providerId === OPENCODE_PUNGOE_PROVIDER_ID;
   const bridgeNotReady = kind === "bridge-not-ready";
 
   switch (kind) {

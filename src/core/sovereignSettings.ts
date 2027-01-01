@@ -65,7 +65,9 @@ export const DEFAULT_SOVEREIGN_SETTINGS: SovereignSettings = {
   autoSwitchZenToBridge: true,
 };
 
-const STORAGE_KEY = "acode.sovereign.settings.v1";
+const STORAGE_KEY = "agent-pungoe.sovereign.settings.v1";
+/** Pre-rename key kept for a one-time migration of existing installs. */
+const LEGACY_STORAGE_KEYS = ["acode.sovereign.settings.v1"] as const;
 const HARNESS_MODES: readonly HarnessMode[] = ["antigravity", "codex", "opencode", "hermes", "god"];
 const PROFILE_IDS: readonly ProfileId[] = ["official", "proxy", "local"];
 const ROLES: readonly ModelRole[] = ["architect", "coder", "worker", "vision"];
@@ -232,9 +234,28 @@ export class SovereignSettingsStore {
 
   #read(): SovereignSettings {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      let raw = localStorage.getItem(STORAGE_KEY);
+      let migratedFrom: string | undefined;
+      if (!raw) {
+        for (const legacy of LEGACY_STORAGE_KEYS) {
+          raw = localStorage.getItem(legacy);
+          if (raw) {
+            migratedFrom = legacy;
+            break;
+          }
+        }
+      }
       if (!raw) return { ...DEFAULT_SOVEREIGN_SETTINGS };
-      return parseSovereignSettings(JSON.parse(raw) as Record<string, unknown>);
+      const value = parseSovereignSettings(JSON.parse(raw) as Record<string, unknown>);
+      if (migratedFrom) {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+          localStorage.removeItem(migratedFrom);
+        } catch {
+          // Read-only storage: the legacy value stays usable until the next successful write.
+        }
+      }
+      return value;
     } catch {
       return { ...DEFAULT_SOVEREIGN_SETTINGS };
     }

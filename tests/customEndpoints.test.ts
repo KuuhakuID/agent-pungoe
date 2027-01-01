@@ -187,3 +187,49 @@ test("probeOpenAIModels reads /models with an optional bearer token", async () =
     globalThis.fetch = original;
   }
 });
+
+test("custom endpoint model limits drive the context window and clamp output", () => {
+  const endpoint = finalizeCustomEndpoint(
+    {
+      name: "Adaption Labs",
+      baseUrl: "https://api.prod.adaptionlabs.ai/api/v1",
+      models: ["deepseek-v4.1-flash-1017", "qwen3.5-397b"],
+      modelLimits: {
+        "deepseek-v4.1-flash-1017": { contextWindow: 1_048_576, maxTokens: 1_048_576 },
+        "qwen3.5-397b": { contextWindow: 131_072, maxTokens: 8_192 },
+        "bad id": { contextWindow: 5 },
+      } as never,
+    },
+    [],
+  );
+  expect(Object.keys(endpoint.modelLimits ?? {}).sort()).toEqual([
+    "deepseek-v4.1-flash-1017",
+    "qwen3.5-397b",
+  ]);
+  const deepseek = customEndpointModel(endpoint, "deepseek-v4.1-flash-1017");
+  expect(deepseek.contextWindow).toBe(1_048_576);
+  expect(deepseek.maxTokens).toBe(16_384);
+  const qwen = customEndpointModel(endpoint, "qwen3.5-397b");
+  expect(qwen.contextWindow).toBe(131_072);
+  expect(qwen.maxTokens).toBe(8_192);
+  const unknown = customEndpointModel(endpoint, "mystery-model");
+  expect(unknown.contextWindow).toBe(128_000);
+  expect(unknown.maxTokens).toBe(16_384);
+});
+
+test("model limits survive sanitizeCustomEndpoints and reject out-of-range windows", () => {
+  const [safe] = sanitizeCustomEndpoints([
+    {
+      id: "lab",
+      name: "Lab",
+      baseUrl: "https://lab.example.test/v1",
+      models: ["m1"],
+      modelLimits: {
+        m1: { contextWindow: 262_144, maxTokens: 32_768 },
+        m2: { contextWindow: 10 },
+        m3: { contextWindow: 40_000_000 },
+      },
+    },
+  ]);
+  expect(safe?.modelLimits).toEqual({ m1: { contextWindow: 262_144, maxTokens: 32_768 } });
+});

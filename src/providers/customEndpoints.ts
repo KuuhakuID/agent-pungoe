@@ -44,7 +44,11 @@ export type CustomEndpoint = {
   localCompat: boolean;
   /** Extra `x-*` headers (e.g. OpenCode Zen session affinity). */
   headers?: Record<string, string>;
+  /** Per-model context window declared by the endpoint's `/models` catalog. */
+  modelLimits?: Record<string, ModelLimit>;
 };
+
+export type ModelLimit = { contextWindow: number; maxTokens?: number };
 
 export type CustomEndpointDraft = {
   id?: string;
@@ -56,6 +60,7 @@ export type CustomEndpointDraft = {
   reasoning?: boolean;
   localCompat?: boolean;
   headers?: Record<string, string>;
+  modelLimits?: Record<string, ModelLimit>;
 };
 
 const RESERVED_PROVIDER_IDS = new Set<string>(BUILTIN_PROVIDER_IDS);
@@ -190,6 +195,30 @@ export function parseCustomHeaders(value: unknown): Record<string, string> | und
   return Object.keys(headers).length ? headers : undefined;
 }
 
+/** Per-model context limits from an untrusted catalog; ids are sanitized like model ids. */
+export function parseModelLimits(value: unknown): Record<string, ModelLimit> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const out: Record<string, ModelLimit> = {};
+  for (const [rawId, rawLimit] of Object.entries(value as Record<string, unknown>)) {
+    const id = sanitizeModelId(rawId);
+    if (!id || !rawLimit || typeof rawLimit !== "object" || Array.isArray(rawLimit)) continue;
+    const record = rawLimit as Record<string, unknown>;
+    const contextWindow = Number(record.contextWindow);
+    if (!Number.isInteger(contextWindow) || contextWindow < 1_024 || contextWindow > 20_000_000)
+      continue;
+    const limit: ModelLimit = { contextWindow };
+    if (record.maxTokens !== undefined) {
+      const maxTokens = Number(record.maxTokens);
+      if (Number.isInteger(maxTokens) && maxTokens >= 256 && maxTokens <= 20_000_000) {
+        limit.maxTokens = maxTokens;
+      }
+    }
+    out[id] = limit;
+    if (Object.keys(out).length >= 200) break;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function sanitizeCustomEndpoint(
   value: unknown,
   taken: Iterable<string> = [],
@@ -217,6 +246,7 @@ export function sanitizeCustomEndpoint(
     reasoning: record.reasoning !== false,
     localCompat: record.localCompat !== false,
     headers: parseCustomHeaders(record.headers),
+    modelLimits: parseModelLimits(record.modelLimits),
   };
 }
 
@@ -260,6 +290,7 @@ export function finalizeCustomEndpoint(
     reasoning: draft.reasoning !== false,
     localCompat: draft.localCompat !== false,
     headers: parseCustomHeaders(draft.headers) ?? current?.headers,
+    modelLimits: parseModelLimits(draft.modelLimits) ?? current?.modelLimits,
   };
 }
 
@@ -318,6 +349,10 @@ export function customEndpointModel(
   modelId: string,
 ): Model<"openai-completions"> {
   const id = sanitizeModelId(modelId) ?? modelId;
+  const limit = endpoint.modelLimits?.[id];
+  // Output stays bounded even when the endpoint declares a larger maximum: the catalog's
+  // max_output_tokens often equals the full input window, which providers reject per request.
+  const defaultMaxTokens = 16_384;
   return {
     id,
     name: id,
@@ -327,8 +362,8 @@ export function customEndpointModel(
     reasoning: endpoint.reasoning,
     input: endpoint.vision ? ["text", "image"] : ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 128_000,
-    maxTokens: 16_384,
+    contextWindow: limit?.contextWindow ?? 128_000,
+    maxTokens: Math.min(limit?.maxTokens ?? defaultMaxTokens, defaultMaxTokens),
     compat: endpoint.localCompat ? { ...LOCAL_OPENAI_COMPAT } : undefined,
   };
 }

@@ -28,10 +28,10 @@ afterEach(async () => {
   await controller?.dispose();
   controller = undefined;
   root.replaceChildren();
-  delete window.acodeAiSovereignPanelsRuntime;
-  delete window.acodeAiOpenCodePanelRuntime;
-  delete window.acodeAiSettingsSheetRuntime;
-  delete window.acodeAiMermaidRuntime;
+  delete window.pungoeAiSovereignPanelsRuntime;
+  delete window.pungoeAiOpenCodePanelRuntime;
+  delete window.pungoeAiSettingsSheetRuntime;
+  delete window.pungoeAiMermaidRuntime;
   setPluginBaseUrl("");
   resetBootMetrics();
   setSovereignSettingsStore(undefined);
@@ -62,12 +62,12 @@ test("one request per sidecar, retry on network or registration failure, reuse t
   await expect(retry).rejects.toThrow("did not initialize");
   const ready = loadSidecarRuntime("doctor");
   const runtime = { mount: vi.fn() };
-  window.acodeAiSovereignPanelsRuntime = runtime;
+  window.pungoeAiSovereignPanelsRuntime = runtime;
   scripts[2]!.dispatchEvent(new Event("load"));
   await expect(ready).resolves.toBe(runtime);
   await expect(loadSidecarRuntime("artifacts")).resolves.toBe(runtime);
   expect(scripts).toHaveLength(3);
-  window.acodeAiMermaidRuntime = runtime;
+  window.pungoeAiMermaidRuntime = runtime;
   await expect(loadMermaidRuntime()).resolves.toBe(runtime);
 });
 
@@ -95,7 +95,7 @@ test("the host loads only on open, offers retry, and ignores completion after cl
   expect(scripts).toHaveLength(2);
   await click(".sheet-dim");
   const mount = vi.fn();
-  window.acodeAiOpenCodePanelRuntime = { mount };
+  window.pungoeAiOpenCodePanelRuntime = { mount };
   await act(async () => {
     scripts[1]!.dispatchEvent(new Event("load"));
   });

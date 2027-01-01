@@ -3,7 +3,7 @@
   "id": "id.kuuhakuid.pungoe",
   "name": "Agent Pungoe",
   "main": "main.js",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "readme": "readme.md",
   "changelogs": "changelogs.md",
   "repository": "https://github.com/KuuhakuID/agent-pungoe",
@@ -17,27 +17,5 @@
   "author": {
     "name": "KuuhakuID",
     "github": "KuuhakuID"
-  },
-  "contributors": [
-    {
-      "name": "Raunak Raj",
-      "github": "bajrangCoder",
-      "role": "Core developer"
-    },
-    {
-      "name": "Ajit Kumar",
-      "github": "deadlyjack",
-      "role": "Contributor"
-    },
-    {
-      "name": "Marko Marić",
-      "github": "mmaric27",
-      "role": "Contributor"
-    },
-    {
-      "name": "xaniexane",
-      "github": "xaniexane",
-      "role": "Contributor"
-    }
-  ]
+  }
 }

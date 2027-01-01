@@ -3,9 +3,9 @@ import { readPluginTextAsset, type PluginAssetLoader } from "../platform/pluginA
 export function loadOpenCodeBridge(loadAsset?: PluginAssetLoader) {
   return readPluginTextAsset("opencode-bridge.mjs", loadAsset);
 }
-export const OPENCODE_BRIDGE_REL = ".acode/opencode/opencode-bridge.mjs";
-export const OPENCODE_BRIDGE_START_REL = ".acode/opencode/start-bridge.mjs";
-export const OPENCODE_BRIDGE_LOG_REL = ".acode/opencode/bridge.log";
+export const OPENCODE_BRIDGE_REL = ".pungoe/opencode/opencode-bridge.mjs";
+export const OPENCODE_BRIDGE_START_REL = ".pungoe/opencode/start-bridge.mjs";
+export const OPENCODE_BRIDGE_LOG_REL = ".pungoe/opencode/bridge.log";
 export const OPENCODE_BRIDGE_START = [
   'import { closeSync, openSync } from "node:fs";',
   'import { spawn } from "node:child_process";',
@@ -24,7 +24,7 @@ export const OPENCODE_BRIDGE_START = [
 ].join("\n");
 export const OPENCODE_BRIDGE_PORT = 8781;
 export const OPENCODE_BRIDGE_VERSION = "1.4.0";
-export const OPENCODE_BRIDGE_PROVIDER_ID = "opencode-acode";
+export const OPENCODE_BRIDGE_PROVIDER_ID = "opencode-pungoe";
 export const OPENCODE_BRIDGE_NAME = "OpenCode Free (Acode)";
 export const OPENCODE_BRIDGE_BASE_URL = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/v1`;
 export const OPENCODE_BRIDGE_HEALTH_URL = `http://127.0.0.1:${OPENCODE_BRIDGE_PORT}/health`;

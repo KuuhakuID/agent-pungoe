@@ -3,14 +3,14 @@ import { sovereignSettings } from "../core/sovereignSettings";
 import type { MutationDecision, MutationRequest } from "../core/types";
 import { Signal } from "../core/events";
 import {
-  ACODE_RUN_COMMAND_TOOL,
-  ACODE_SETTINGS_TOOL,
-  acodeActionPreview,
-} from "../tools/acodeTools";
-import { ACODE_UI_TOOL, acodeUiApproval, clearHighlight } from "../tools/acodeUi";
+  PUNGOE_RUN_COMMAND_TOOL,
+  PUNGOE_SETTINGS_TOOL,
+  pungoeActionPreview,
+} from "../tools/pungoeTools";
+import { PUNGOE_UI_TOOL, pungoeUiApproval, clearHighlight } from "../tools/pungoeUi";
 import { editPairs } from "../tools/textEdits";
 import { formatSize } from "../tools/truncate";
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 
 export class MutationGate {
   readonly changes = new Signal<MutationRequest | undefined>();
@@ -30,7 +30,7 @@ export class MutationGate {
   request(
     toolName: string,
     args: Record<string, unknown>,
-    workspace: AcodeWorkspace,
+    workspace: PungoeWorkspace,
     mode: PermissionMode,
     signal?: AbortSignal,
     source?: string,
@@ -48,20 +48,20 @@ export class MutationGate {
   async #ask(
     toolName: string,
     args: Record<string, unknown>,
-    workspace: AcodeWorkspace,
+    workspace: PungoeWorkspace,
     mode: PermissionMode,
     signal: AbortSignal | undefined,
     source: string | undefined,
     onPrompt: (() => void) | undefined,
   ): Promise<{ block?: boolean; reason?: string }> {
-    const ui = toolName === ACODE_UI_TOOL ? acodeUiApproval(args) : undefined;
+    const ui = toolName === PUNGOE_UI_TOOL ? pungoeUiApproval(args) : undefined;
     const category = ui ? UI_CATEGORIES[ui.risk ?? "free"] : categoryOf(toolName, args.action);
     if (!category) return {};
     // Sovereign God Mode covers even risky UI taps; off by default, so upstream behavior is unchanged.
     const godMode = sovereignSettings().value.godMode;
     if (godMode) return {};
     // Risky UI actions ask every time: no mode or earlier grant covers them.
-    const once = category === "acode-risky";
+    const once = category === "pungoe-risky";
     if (mode === "full-access" && !once) return {};
     // Checked after waiting: an earlier "Allow this session" also covers queued requests.
     if (this.#sessionGrants.has(category) || (category === "edit" && mode === "allow-edits"))
@@ -123,7 +123,7 @@ export class MutationGate {
   async #buildPreview(
     toolName: string,
     args: Record<string, unknown>,
-    workspace: AcodeWorkspace,
+    workspace: PungoeWorkspace,
   ): Promise<string> {
     if (toolName === "bash") return truncate(String(args.command ?? ""), 2_800);
     if (toolName === "device_adb") {
@@ -150,7 +150,7 @@ export class MutationGate {
       return truncate([risk.label, details, risk.rollbackHint].filter(Boolean).join("\n"), 2_800);
     }
     if (categoryOf(toolName) === "acode")
-      return truncate(acodeActionPreview(toolName, args), 2_800);
+      return truncate(pungoeActionPreview(toolName, args), 2_800);
     if (typeof args.image === "string")
       return `Save image (${args.image}) to ${String(args.path ?? "")}`;
     if (toolName === "delete_path") return this.#deletePreview(args, workspace);
@@ -176,7 +176,7 @@ export class MutationGate {
   }
 
   /** Show what a delete takes with it: the file size, or a folder's first entries. */
-  async #deletePreview(args: Record<string, unknown>, workspace: AcodeWorkspace): Promise<string> {
+  async #deletePreview(args: Record<string, unknown>, workspace: PungoeWorkspace): Promise<string> {
     const path = String(args.path ?? "");
     const recursive = args.recursive === true;
     try {
@@ -203,13 +203,13 @@ export class MutationGate {
 
 const DELETE_PREVIEW_ENTRIES = 20;
 
-type Category = "edit" | "delete" | "shell" | "acode" | "acode-risky";
+type Category = "edit" | "delete" | "shell" | "acode" | "pungoe-risky";
 
 /** UI taps that change something share the Acode change grant; free ones need no category. */
 const UI_CATEGORIES: Record<"free" | "change" | "risky", Category | undefined> = {
   free: undefined,
   change: "acode",
-  risky: "acode-risky",
+  risky: "pungoe-risky",
 };
 
 const EDIT_TOOLS = new Set([
@@ -235,9 +235,9 @@ const READ_TOOLS = new Set([
   "tool_search",
   "web_search",
   "web_fetch",
-  "acode_guide",
-  "acode_settings",
-  "acode_commands",
+  "pungoe_guide",
+  "pungoe_settings",
+  "pungoe_commands",
   "syntax_check",
   "symbol_outline",
   "cross_ref",
@@ -329,17 +329,17 @@ export function classifyMutationRisk(
       if (action === "shell")
         return { tier: "destructive", label: "Run an unrestricted Android shell command" };
       break;
-    case ACODE_SETTINGS_TOOL:
+    case PUNGOE_SETTINGS_TOOL:
       return {
         tier: "workspace",
         label: "Change Acode settings",
         rollbackHint: "Restore the previous Acode settings.",
       };
-    case ACODE_UI_TOOL:
+    case PUNGOE_UI_TOOL:
       if (action === "snapshot") return { tier: "read", label: "Inspect the Acode interface" };
       if (action === "back") return { tier: "workspace", label: "Navigate the Acode interface" };
       return { tier: "destructive", label: "Interact with an unverified Acode control" };
-    case "acode_plugins":
+    case "pungoe_plugins":
       if (action === "installed" || action === "search" || action === "info") {
         return { tier: "read", label: "Inspect Acode plugins" };
       }
@@ -347,7 +347,7 @@ export function classifyMutationRisk(
       break;
     case "bash":
       return { tier: "destructive", label: "Run an unrestricted terminal command" };
-    case ACODE_RUN_COMMAND_TOOL:
+    case PUNGOE_RUN_COMMAND_TOOL:
       return { tier: "destructive", label: "Run an unrestricted Acode command" };
   }
   return { tier: "destructive", label: "Unclassified action with unknown effects" };
@@ -358,7 +358,7 @@ const NOUNS: Record<Category, string> = {
   delete: "delete",
   shell: "terminal command",
   acode: "Acode change",
-  "acode-risky": "Acode action",
+  "pungoe-risky": "Acode action",
 };
 
 /** Edits pass in Allow edits mode; deletes, shell commands and Acode changes still ask. */
@@ -377,7 +377,7 @@ function categoryOf(toolName: string, action?: unknown): Category | undefined {
   if (toolName === "device_app" || toolName === "android_settings")
     return classifyMutationRisk(toolName, { action }).tier === "read" ? undefined : "shell";
   if (toolName === "bash") return "shell";
-  if (toolName === ACODE_SETTINGS_TOOL || toolName === ACODE_RUN_COMMAND_TOOL) return "acode";
+  if (toolName === PUNGOE_SETTINGS_TOOL || toolName === PUNGOE_RUN_COMMAND_TOOL) return "acode";
   if (toolName === "delete_path") return "delete";
   return EDIT_TOOLS.has(toolName) ? "edit" : undefined;
 }
@@ -392,9 +392,9 @@ function approvalTitle(toolName: string, path: string): string {
       return "Change Android settings";
     case "bash":
       return "Run terminal command";
-    case ACODE_SETTINGS_TOOL:
+    case PUNGOE_SETTINGS_TOOL:
       return "Change Acode settings";
-    case ACODE_RUN_COMMAND_TOOL:
+    case PUNGOE_RUN_COMMAND_TOOL:
       return "Run Acode command";
     case "write":
       return `Write ${path}`;

@@ -1,5 +1,5 @@
 /**
- * OpenCode CLI tools for Acode Sovereign.
+ * OpenCode CLI tools for Agent Pungoe.
  *
  * The CLI itself (`opencode-cli.mjs`) is a zero-dependency Node program shipped in
  * plugin.zip. These tools prepare it, write the active endpoint config outside the
@@ -19,13 +19,13 @@ import {
 } from "../opencode/runtime";
 import type { ProviderRegistry } from "../providers/providerRegistry";
 import type { PluginAssetLoader } from "../platform/pluginAssets";
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 
 export { buildOpenCodeConfig, shellQuote };
 export { OPENCODE_CLI_REL, OPENCODE_EXAMPLE_REL } from "../opencode/runtime";
 
 export type OpenCodeToolDeps = {
-  workspace: AcodeWorkspace;
+  workspace: PungoeWorkspace;
   loadAsset?: PluginAssetLoader;
   hasShell: boolean;
   shellExec?: (

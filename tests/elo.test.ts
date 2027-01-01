@@ -32,7 +32,7 @@ beforeEach(() => {
   sdk.fetchAds.mockResolvedValue({ ad: null });
   vi.stubGlobal("document", { hidden: false });
   vi.stubGlobal("acode", { require: () => ({ HAS_PRO: false }) });
-  const values = new Map([["acode.ai-agent.sponsors.v1", "allowed"]]);
+  const values = new Map([["agent-pungoe.sponsors.v1", "allowed"]]);
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => values.set(key, value),
@@ -134,7 +134,7 @@ test("honors SDK consent refusal and consent withdrawal during initialization", 
   ).toBeNull();
   expect(sdk.fetchAds).not.toHaveBeenCalled();
   sdk.init.mockImplementationOnce(async () => {
-    localStorage.setItem("acode.ai-agent.sponsors.v1", "declined");
+    localStorage.setItem("agent-pungoe.sponsors.v1", "declined");
     return { status: "ready" };
   });
   expect(

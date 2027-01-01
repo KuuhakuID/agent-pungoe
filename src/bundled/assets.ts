@@ -10,7 +10,7 @@ import memoryMd from "./workspace/MEMORY.md?raw";
 import userMd from "./workspace/USER.md?raw";
 import hooksJson from "./workspace/hooks.json";
 import mcpPresetsJson from "./workspace/mcp.presets.json";
-import shadowIgnore from "./workspace/.acode-shadow-ignore?raw";
+import shadowIgnore from "./workspace/.pungoe-shadow-ignore?raw";
 import setupSh from "./bootstrap/setup-sovereign-env.sh?raw";
 import adbReconnectSh from "./bootstrap/adb-reconnect.sh?raw";
 
@@ -50,10 +50,10 @@ export const BUNDLED_WORKSPACE_FILES: BundledFile[] = [
     content: JSON.stringify(mcpPresetsJson, null, 2) + "\n",
     kind: "workspace",
   },
-  { path: ".acode-shadow-ignore", content: shadowIgnore, kind: "workspace" },
+  { path: ".pungoe-shadow-ignore", content: shadowIgnore, kind: "workspace" },
 ];
 
-/** Global seed under DATA_STORAGE/acode-sovereign (skills/prompts auto-discovered from there). */
+/** Global seed under DATA_STORAGE/agent-pungoe (skills/prompts auto-discovered from there). */
 export const BUNDLED_GLOBAL_FILES: BundledFile[] = [
   {
     path: "skills/antigravity-architect/SKILL.md",

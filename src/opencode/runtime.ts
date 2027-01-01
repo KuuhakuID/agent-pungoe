@@ -5,10 +5,10 @@
  */
 import { loadOpenCodeCli } from "./bundledCli";
 import type { PluginAssetLoader } from "../platform/pluginAssets";
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 
-export const OPENCODE_CLI_REL = ".acode/opencode/opencode-cli.mjs";
-export const OPENCODE_EXAMPLE_REL = ".acode/opencode/config.example.json";
+export const OPENCODE_CLI_REL = ".pungoe/opencode/opencode-cli.mjs";
+export const OPENCODE_EXAMPLE_REL = ".pungoe/opencode/config.example.json";
 export const OPENCODE_HOME_CONFIG = "$HOME/.config/opencode/opencode.json";
 
 export type OpenCodeShell = (
@@ -40,7 +40,7 @@ export type OpenCodeRunResult = {
 };
 
 export type OpenCodeRunInput = {
-  workspace: AcodeWorkspace;
+  workspace: PungoeWorkspace;
   loadAsset?: PluginAssetLoader;
   hasShell: boolean;
   shellExec?: OpenCodeShell;
@@ -61,7 +61,7 @@ export type OpenCodeTaskOptions = Omit<
 >;
 
 export type OpenCodeSetupInput = {
-  workspace: AcodeWorkspace;
+  workspace: PungoeWorkspace;
   loadAsset?: PluginAssetLoader;
   hasShell: boolean;
   shellExec?: OpenCodeShell;
@@ -94,7 +94,7 @@ export function buildOpenCodeConfig(input: {
 }
 
 export async function ensureOpenCodeCli(
-  workspace: AcodeWorkspace,
+  workspace: PungoeWorkspace,
   loadAsset?: PluginAssetLoader,
 ): Promise<string> {
   const source = await loadOpenCodeCli(loadAsset);

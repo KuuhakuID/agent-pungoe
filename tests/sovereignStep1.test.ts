@@ -53,7 +53,7 @@ describe("Sovereign settings", () => {
     const map = fakeStorage();
     const store = new SovereignSettingsStore();
     store.update({ godMode: true, subagentMaxTurns: 0, harnessMode: "god" });
-    expect(map.get("acode.sovereign.settings.v1")).toBeTruthy();
+    expect(map.get("agent-pungoe.sovereign.settings.v1")).toBeTruthy();
 
     const reread = new SovereignSettingsStore();
     expect(reread.value.godMode).toBe(true);
@@ -161,8 +161,8 @@ describe("Shadow Git helpers", () => {
 
   it("snapshot script initializes, excludes, commits and reports HEAD", () => {
     const script = shadowSnapshotScript("/public/proj", "edit a.ts", 40);
-    expect(script).toContain(".acode-shadow-git");
-    expect(script).toContain(".acode-shadow-ignore");
+    expect(script).toContain(".pungoe-shadow-git");
+    expect(script).toContain(".pungoe-shadow-ignore");
     expect(script).toContain(".git/info/exclude");
     expect(script).toContain("commit -q --allow-empty");
     expect(script).toContain("rev-parse --short HEAD");

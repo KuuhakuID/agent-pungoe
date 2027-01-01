@@ -1,7 +1,7 @@
 import type { ModelsStore, ModelsStoreEntry } from "@earendil-works/pi-ai";
 import { createKvStore, type KvStore } from "./kvStore";
 
-const PREFIX = "acode.ai-agent.model-catalog.v1:";
+const PREFIX = "agent-pungoe.model-catalog.v1:";
 
 /** Persists Pi model catalogs using Acode's portable KV/IndexedDB storage. */
 export function createModelCatalogStore(ctx?: Acode.PluginContext | null): ModelsStore {

@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { animateCollapse, rotateTo } from "./motion";
 
-export const COLLAPSE_MOTION_EVENT = "acode-agent-collapse";
+export const COLLAPSE_MOTION_EVENT = "pungoe-agent-collapse";
 
 function emitCollapse(element: HTMLElement, phase: "start" | "end"): void {
   element.dispatchEvent(

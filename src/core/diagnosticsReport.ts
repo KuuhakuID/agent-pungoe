@@ -142,9 +142,7 @@ export function buildDiagnosticsReport(input: DiagnosticsInput): string {
       const costClass =
         entry?.free === true ? "free" : entry?.free === false ? "paid" : "cost unknown";
       const failures =
-        typeof entry?.failures === "number" && Number.isFinite(entry.failures)
-          ? entry.failures
-          : 0;
+        typeof entry?.failures === "number" && Number.isFinite(entry.failures) ? entry.failures : 0;
       const nextTry = isCoolingDown(entry?.quarantinedUntilMs)
         ? reportTime(entry.quarantinedUntilMs, "—")
         : "—";

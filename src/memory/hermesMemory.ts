@@ -9,7 +9,7 @@
  * Entries are separated by `§` (section sign) like Hermes; plain text files without
  * separators are treated as one entry so seeding a template still works.
  */
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 
 export const MEMORY_FILE = "MEMORY.md";
 export const USER_FILE = "USER.md";
@@ -48,11 +48,11 @@ export type MemoryOpResult = {
 };
 
 export class HermesMemoryStore {
-  #workspace: AcodeWorkspace;
+  #workspace: PungoeWorkspace;
   /** Called after a successful write so the prompt reader can refresh its TTL cache. */
   #onWrite?: (kind: MemoryKind) => void;
 
-  constructor(workspace: AcodeWorkspace, onWrite?: (kind: MemoryKind) => void) {
+  constructor(workspace: PungoeWorkspace, onWrite?: (kind: MemoryKind) => void) {
     this.#workspace = workspace;
     this.#onWrite = onWrite;
   }

@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { sponsorContext } from "../src/suggestions/context";
 import { SponsorBudget, SponsorSession } from "../src/suggestions/session";
 import {
-  isFreeAcode,
+  isFreeHostBuild,
   setSponsorConsent,
   sponsorConsent,
   type SponsorConsent,
@@ -476,11 +476,11 @@ test("an in-flight response cannot undo a dismissal from another chat", async ()
 
 test("host entitlement and unavailable consent storage fail closed", () => {
   vi.stubGlobal("acode", { require: () => ({ HAS_PRO: true }) });
-  expect(isFreeAcode()).toBe(false);
+  expect(isFreeHostBuild()).toBe(false);
   vi.stubGlobal("acode", { require: () => ({ HAS_PRO: false }) });
-  expect(isFreeAcode()).toBe(true);
+  expect(isFreeHostBuild()).toBe(true);
   vi.stubGlobal("acode", { require: () => ({}) });
-  expect(isFreeAcode()).toBe(false);
+  expect(isFreeHostBuild()).toBe(false);
   vi.stubGlobal("localStorage", {
     getItem: () => {
       throw Error();

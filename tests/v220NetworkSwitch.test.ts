@@ -332,7 +332,7 @@ describe("OpenCode Bridge network switching and reset", () => {
     const wrong = await call({
       method: "POST",
       url: "/v1/health/reset",
-      headers: { "x-acode-bridge-token": "wrong" },
+      headers: { "x-pungoe-bridge-token": "wrong" },
       body: {},
     });
     expect(wrong.status).toBe(403);
@@ -341,7 +341,7 @@ describe("OpenCode Bridge network switching and reset", () => {
     const reset = await call({
       method: "POST",
       url: "/v1/health/reset",
-      headers: { "x-acode-bridge-token": bridgeToken },
+      headers: { "x-pungoe-bridge-token": bridgeToken },
       body: {},
     });
     expect(reset.status).toBe(200);

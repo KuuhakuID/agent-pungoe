@@ -5,7 +5,7 @@
  * SKILL.md bodies are injected exclusively for skills whose triggers/keywords match the
  * active user prompt, and the whole injection is bounded by a total character budget.
  */
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 
 export const DYNAMIC_SKILL_BUDGET_CHARS = 8_000;
 export const DYNAMIC_SKILL_INDEX_FRACTION = 0.4;
@@ -527,7 +527,7 @@ export const parseSkill = parseSkillDocument;
 
 /** Load SKILL.md files from `.agents/skills` when a workspace is available. */
 export async function loadWorkspaceSkills(
-  workspace: Pick<AcodeWorkspace, "list" | "readText">,
+  workspace: Pick<PungoeWorkspace, "list" | "readText">,
   root = ".agents/skills",
 ): Promise<ParsedSkill[]> {
   try {

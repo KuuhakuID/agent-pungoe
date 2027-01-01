@@ -8,7 +8,11 @@ import {
   useState,
 } from "preact/hooks";
 import { loadSponsor, sponsorsConfigured } from "../suggestions/elo";
-import { isFreeAcode, sponsorConsent, sponsorPreferencesChanged } from "../suggestions/preferences";
+import {
+  isFreeHostBuild,
+  sponsorConsent,
+  sponsorPreferencesChanged,
+} from "../suggestions/preferences";
 import { type SponsorBudget, SponsorSession } from "../suggestions/session";
 import { useSponsorOptInAvailable } from "./useSponsorOptInAvailable";
 import type { ChatTurn } from "./transcript";
@@ -66,7 +70,7 @@ export function useSponsor(
     return new SponsorSession({
       budget,
       consent: sponsorConsent,
-      eligible: () => sponsorsConfigured() && isFreeAcode(),
+      eligible: () => sponsorsConfigured() && isFreeHostBuild(),
       visible,
       load: (topics, signal, onRequest) => {
         const conversation = host.current.root.current;
@@ -101,7 +105,7 @@ export function useSponsor(
         !host.current.isTabActive() ||
         !host.current.root.current?.getClientRects().length ||
         !sponsorsConfigured() ||
-        !isFreeAcode();
+        !isFreeHostBuild();
       setHidden(hidden);
       session.refresh();
       // Reconcile changes skipped while this tab was inactive, even if visibility stayed true.
@@ -162,7 +166,7 @@ export function useSponsor(
     !hidden &&
     !document.hidden &&
     isTabActive() &&
-    isFreeAcode() &&
+    isFreeHostBuild() &&
     sponsorsConfigured();
   const showOptIn = useSponsorOptInAvailable(offerCandidate && visible);
   useLayoutEffect(() => {

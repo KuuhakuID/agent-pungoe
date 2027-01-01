@@ -33,7 +33,7 @@ type RuntimeState = {
   generation: number;
 };
 
-const STATE_KEY = Symbol.for("acode.routeHealth.runtime.v1");
+const STATE_KEY = Symbol.for("agent-pungoe.routeHealth.runtime.v1");
 
 function runtime(): RuntimeState {
   const scope = globalThis as unknown as Record<symbol, RuntimeState | undefined>;
@@ -56,7 +56,9 @@ export function getRouteHealthStore(): Promise<RouteHealthStore> {
   return state.storePromise;
 }
 
-function mutate(change: (current: RouteHealthStore) => RouteHealthStore): Promise<RouteHealthStore> {
+function mutate(
+  change: (current: RouteHealthStore) => RouteHealthStore,
+): Promise<RouteHealthStore> {
   const state = runtime();
   const generation = state.generation;
   const run = state.queue.then(async () => {

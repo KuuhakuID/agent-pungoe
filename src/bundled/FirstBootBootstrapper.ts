@@ -2,17 +2,17 @@
  * FirstBootBootstrapper: zero-setup seeding of all sovereign bundled assets.
  *
  * On first activation it writes the bundled skills/prompts/bootstrap into
- * `DATA_STORAGE/acode-sovereign/` (registered as global skill roots so the
+ * `DATA_STORAGE/agent-pungoe/` (registered as global skill roots so the
  * upstream loader discovers them immediately) and stamps a version marker.
  * Re-runs preserve existing files and repair the setup script if it has no shebang.
  *
  * "Sync Sovereign Workspace" copies the workspace set (AGENTS.md, TASTE.md,
- * MEMORY.md, USER.md, hooks.json, mcp.presets.json, .acode-shadow-ignore)
+ * MEMORY.md, USER.md, hooks.json, mcp.presets.json, .pungoe-shadow-ignore)
  * into the active project, again without overwriting customized files.
  */
 import plugin from "../../plugin.json";
 import { readPluginTextAsset, type PluginAssetLoader } from "../platform/pluginAssets";
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 import { loadBundledAssets, SOVEREIGN_SEED_DIR } from "./runtimeAssets";
 
 export const SOVEREIGN_VERSION = plugin.version;
@@ -207,7 +207,7 @@ export async function ensureAlpineMcpDaemon(
  * Existing AGENTS.md/MEMORY.md/etc. are reported as skipped.
  */
 export async function syncWorkspaceAssets(
-  workspace: AcodeWorkspace,
+  workspace: PungoeWorkspace,
   loadAsset?: PluginAssetLoader,
 ): Promise<SeedReport> {
   const assets = await loadBundledAssets(loadAsset);

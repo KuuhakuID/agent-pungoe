@@ -1,5 +1,5 @@
 /**
- * Shadow Git snapshots: a hidden git repository (`.acode-shadow-git`) inside the project,
+ * Shadow Git snapshots: a hidden git repository (`.pungoe-shadow-git`) inside the project,
  * separate from the user's own `.git`. Before a mutating turn the manager commits the
  * worktree so any turn can be rolled back with one tap.
  *
@@ -9,13 +9,16 @@
  * the timeline without erroring on folders without a shell.
  */
 
-export const SHADOW_GIT_DIR = ".acode-shadow-git";
-export const SHADOW_IGNORE_FILE = ".acode-shadow-ignore";
+export const SHADOW_GIT_DIR = ".pungoe-shadow-git";
+export const SHADOW_IGNORE_FILE = ".pungoe-shadow-ignore";
+/** Pre-rename names still present in workspaces created by older versions. */
+const LEGACY_SHADOW_GIT_DIR = ".acode-shadow-git";
+const LEGACY_SHADOW_IGNORE_FILE = ".acode-shadow-ignore";
 
 /** Default excludes so snapshots stay fast on phones: deps, builds, binaries, model weights. */
 export const DEFAULT_SHADOW_IGNORE = [
   ".git/",
-  ".acode-shadow-git/",
+  ".pungoe-shadow-git/",
   "node_modules/",
   "dist/",
   "build/",
@@ -71,7 +74,7 @@ function shellQuote(value: string): string {
 
 const SNAPSHOT_LOCK = [
   `lock_failed() { echo 'Shadow Git lock unavailable' >&2; exit 2; }`,
-  `L="$G/acode-snapshot.lock"`,
+  `L="$G/pungoe-snapshot.lock"`,
   `if ! mkdir "$L" 2>/dev/null; then`,
   `  [ -n "$(find "$L" -maxdepth 0 -type d -mmin +2 -print 2>/dev/null)" ] || lock_failed`,
   `  if [ -d "$L/owner" ] && [ ! -L "$L/owner" ]; then`,
@@ -99,7 +102,7 @@ const SNAPSHOT_LOCK = [
 
 /**
  * Build the shell script that initializes (once) and snapshots the shadow repo.
- * Idempotent: safe to run before every mutating turn. Append `.acode-shadow-git/` and the
+ * Idempotent: safe to run before every mutating turn. Append `.pungoe-shadow-git/` and the
  * ignore file to `.git/info/exclude` so the user's own repo never sees the shadow files.
  */
 export function shadowSnapshotScript(projectDir: string, label: string, retention: number): string {
@@ -113,6 +116,8 @@ export function shadowSnapshotScript(projectDir: string, label: string, retentio
     `cd ${shellQuote(dir)}`,
     `G=${shellQuote(gitDir)}; W=${shellQuote(dir)}`,
     `shadow_git() { git --git-dir="$G" --work-tree="$W" "$@"; }`,
+    `if [ -d "$W/${LEGACY_SHADOW_GIT_DIR}" ] && [ ! -e "$G" ]; then mv "$W/${LEGACY_SHADOW_GIT_DIR}" "$G" 2>/dev/null || true; fi`,
+    `if [ ! -f ${shellQuote(ignoreFile)} ] && [ -f ${shellQuote(`${dir}/${LEGACY_SHADOW_IGNORE_FILE}`)} ]; then cp ${shellQuote(`${dir}/${LEGACY_SHADOW_IGNORE_FILE}`)} ${shellQuote(ignoreFile)} 2>/dev/null || true; fi`,
     `mkdir -p "$G"`,
     ...SNAPSHOT_LOCK,
     `[ -f "$G/HEAD" ] || shadow_git init -q`,
@@ -125,13 +130,13 @@ export function shadowSnapshotScript(projectDir: string, label: string, retentio
     `    printf '%s\\n' "$entry" >> "$exclude"`,
     `  done`,
     `) 2>/dev/null || true; fi`,
-    `ignore="$G/acode-excludes"`,
+    `ignore="$G/pungoe-excludes"`,
     `if [ -f ${shellQuote(ignoreFile)} ]; then cat ${shellQuote(ignoreFile)} > "$ignore"; else printf '%s\\n' ${shellQuote(DEFAULT_SHADOW_IGNORE)} > "$ignore"; fi`,
     `printf '\\n%s\\n' '/${SHADOW_GIT_DIR}/' '/${SHADOW_IGNORE_FILE}' >> "$ignore"`,
     `shadow_git rm -qrf --cached --ignore-unmatch -- '${SHADOW_GIT_DIR}' '${SHADOW_IGNORE_FILE}'`,
     `shadow_git -c core.excludesFile="$ignore" check-ignore -q -- '${SHADOW_GIT_DIR}/'`,
     `shadow_git -c core.excludesFile="$ignore" -c core.autocrlf=false add -A`,
-    `shadow_git -c user.email=sovereign@local -c user.name='Acode Sovereign' -c gc.auto=0 commit -q --allow-empty -m ${shellQuote(message)}`,
+    `shadow_git -c user.email=sovereign@local -c user.name='Agent Pungoe' -c gc.auto=0 commit -q --allow-empty -m ${shellQuote(message)}`,
     `count=$(shadow_git rev-list --count HEAD)`,
     // The oldest retained commit becomes a shallow root. HEAD, trees and checkpoint IDs stay intact.
     `if [ "$count" -gt "${keep}" ]; then`,

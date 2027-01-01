@@ -23,7 +23,9 @@ const SUMMARY_SUFFIX = "\n</summary>";
 const PAGE = 500;
 
 /** The note telling the model a run's file changes were reverted; not shown as a message. */
-export const REVERT_ENTRY_KIND = "acode.revert";
+export const REVERT_ENTRY_KIND = "pungoe.revert";
+/** Pre-rename entry kind still present in older transcripts. */
+const LEGACY_REVERT_ENTRY_KINDS = new Set(["acode.revert"]);
 
 /**
  * UI messages for the active transcript: model messages, with compactions and resets as
@@ -47,7 +49,7 @@ export function transcriptFromEntries(
     open = undefined;
   };
   for (const entry of entries) {
-    if (entry.kind === REVERT_ENTRY_KIND) continue;
+    if (entry.kind === REVERT_ENTRY_KIND || LEGACY_REVERT_ENTRY_KINDS.has(entry.kind)) continue;
     if (UserEntry.is(entry)) {
       closeTurn();
       open = entry.id;

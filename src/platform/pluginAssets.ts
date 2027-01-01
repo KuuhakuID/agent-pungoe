@@ -8,11 +8,11 @@ export type DiffViewInput = {
   onApplySelection?: (nextContents: string) => void;
 };
 
-export type AcodeDiffViewRuntime = {
+export type PungoeDiffViewRuntime = {
   mount(container: HTMLElement, input: DiffViewInput): () => void;
 };
 
-export type AcodeMermaidRuntime = {
+export type PungoeMermaidRuntime = {
   /** Draws `source` into `container`; calls `onError` instead of throwing when it cannot. */
   mount(container: HTMLElement, source: string, onError: (error: unknown) => void): () => void;
 };
@@ -46,15 +46,15 @@ export async function readPluginTextAsset(
   return new TextDecoder().decode(await loadAsset(name));
 }
 
-export function loadDiffViewRuntime(): Promise<AcodeDiffViewRuntime> {
-  return loadRuntimeScript("diff-view.js", "diff viewer", () => window.acodeAiDiffViewRuntime);
+export function loadDiffViewRuntime(): Promise<PungoeDiffViewRuntime> {
+  return loadRuntimeScript("diff-view.js", "diff viewer", () => window.pungoeAiDiffViewRuntime);
 }
 
-export function loadMermaidRuntime(): Promise<AcodeMermaidRuntime> {
+export function loadMermaidRuntime(): Promise<PungoeMermaidRuntime> {
   return loadRuntimeScript(
     "mermaid-view.js",
     "diagram renderer",
-    () => window.acodeAiMermaidRuntime,
+    () => window.pungoeAiMermaidRuntime,
   );
 }
 
@@ -133,7 +133,7 @@ export function loadRuntimeScript<T>(
 
 declare global {
   interface Window {
-    acodeAiDiffViewRuntime?: AcodeDiffViewRuntime;
-    acodeAiMermaidRuntime?: AcodeMermaidRuntime;
+    pungoeAiDiffViewRuntime?: PungoeDiffViewRuntime;
+    pungoeAiMermaidRuntime?: PungoeMermaidRuntime;
   }
 }

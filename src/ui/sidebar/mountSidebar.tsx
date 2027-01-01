@@ -20,16 +20,16 @@ export function mountSidebar(
 ): void {
   container.replaceChildren();
   const style = document.createElement("style");
-  style.dataset.acodeAgentSidebar = "true";
+  style.dataset.pungoeAgentSidebar = "true";
   style.textContent = sidebarStyles;
   const root = document.createElement("div");
-  root.className = "acode-agent-sidebar-host";
+  root.className = "pungoe-agent-sidebar-host";
   container.append(style, root);
   render(<SidebarApp controller={controller} {...actions} />, root);
 }
 
 export function unmountSidebar(container: HTMLElement): void {
-  const root = container.querySelector<HTMLElement>(".acode-agent-sidebar-host");
+  const root = container.querySelector<HTMLElement>(".pungoe-agent-sidebar-host");
   if (root) render(null, root);
   container.replaceChildren();
 }

@@ -1,20 +1,20 @@
 /**
- * How Acode and this agent work, by topic. Served by `acode_guide` on demand so none of it
+ * How Acode and this agent work, by topic. Served by `pungoe_guide` on demand so none of it
  * sits in the system prompt.
  */
-export const ACODE_GUIDE: Readonly<Record<string, string>> = {
+export const PUNGOE_GUIDE: Readonly<Record<string, string>> = {
   overview: [
     "Acode is a code editor for Android built on CodeMirror 6.",
     "- Header: ☰ opens the sidebar, ⋮ opens the main menu. Open files show as tabs (setting openFileListPos: header, sidebar or bottom).",
     "- Sidebar apps: Files (open folders: device storage, SAF, FTP, SFTP), Search (find and replace across the project), Extensions (plugins), Notifications, and apps that plugins add, such as AI Agent.",
     "- Quick tools: the toolbar above the keyboard (Tab, arrows, Ctrl/Shift, search, save, undo, redo). Settings → App settings → Quick tools reorders them.",
-    "- Command palette: Ctrl+Shift+P, or the main menu. It runs every command acode_commands lists.",
+    "- Command palette: Ctrl+Shift+P, or the main menu. It runs every command pungoe_commands lists.",
     "- Useful shortcuts: Ctrl+P find file, Ctrl+F find, Ctrl+R replace, Ctrl+S save, F5 run, Ctrl+, settings, Ctrl+Shift+X plugins, Ctrl+` terminal, Ctrl+Shift+M problems, Ctrl+Alt+F format.",
     "- Docs: https://docs.acode.app. Plugin store: https://acode.app.",
   ].join("\n"),
   settings: [
     "Main menu → Settings, or Ctrl+,. Pages: App settings, Editor settings (Scroll settings inside), Terminal settings, Preview settings, Theme, App icon, Formatter, Plugins, Language servers, Backup/restore, Edit settings (raw settings.json), Restore default settings.",
-    "Use acode_settings to find a setting, its current value and where it is; acode_update_settings changes it after the user approves.",
+    "Use pungoe_settings to find a setting, its current value and where it is; pungoe_update_settings changes it after the user approves.",
   ].join("\n"),
   run: [
     "Run (▶ in the header, or F5) previews the project: HTML from index.html (or the current file with useCurrentFileForPreview), Markdown as rendered text.",
@@ -29,7 +29,7 @@ export const ACODE_GUIDE: Readonly<Record<string, string>> = {
   plugins: [
     "Settings → Plugins, or the Extensions sidebar app. Install from the store, from a zip (+ → LOCAL) or a URL; each plugin page has enable, disable, uninstall and its settings.",
     "Plugins add commands, sidebar apps, themes, languages, formatters and settings. A plugin that breaks Acode can be disabled from the Plugins page; disabling applies after a restart.",
-    "Use acode_plugins to list installed plugins, search the store, or install one (Acode asks the user to confirm).",
+    "Use pungoe_plugins to list installed plugins, search the store, or install one (Acode asks the user to confirm).",
   ].join("\n"),
   themes: [
     "Settings → Theme has the app theme, the editor theme and the terminal theme. With the app theme set to 'system', Acode picks the editor theme to match the device and ignores a chosen one.",
@@ -50,7 +50,7 @@ export const ACODE_GUIDE: Readonly<Record<string, string>> = {
     "Unsaved tabs show a dot; Ctrl+S saves, save-all-changes saves every tab; autosave saves after a delay.",
   ].join("\n"),
   agent: [
-    "You are the Acode AI Agent plugin. How the user works with you:",
+    "You are the Agent Pungoe plugin. How the user works with you:",
     "- Open: the AI Agent sidebar app, or the command palette (AI Agent: Open, AI Agent: New conversation).",
     "- ⋮ in the agent tab: Provider access (API keys, subscription sign-in, local OpenAI-compatible endpoints) and agent settings.",
     "- The composer chip (e.g. 'Ask · Med · model'): permission mode (Ask approves every edit, delete and command; Allow edits; Full access), thinking level, and model.",
@@ -61,4 +61,4 @@ export const ACODE_GUIDE: Readonly<Record<string, string>> = {
   ].join("\n"),
 };
 
-export const GUIDE_TOPICS = Object.keys(ACODE_GUIDE);
+export const GUIDE_TOPICS = Object.keys(PUNGOE_GUIDE);

@@ -137,7 +137,7 @@ describe("Sovereign OpenCode bridge setup", () => {
       second.session.openCodeBridgeSetup(),
     ]);
     expect(startDaemon).toHaveBeenCalledExactlyOnceWith(
-      "exec node .acode/opencode/opencode-bridge.mjs >> .acode/opencode/bridge.log 2>&1",
+      "exec node .pungoe/opencode/opencode-bridge.mjs >> .pungoe/opencode/bridge.log 2>&1",
       {
         env: { OPENCODE_CLIENT: "desktop", OPENCODE_BRIDGE_TOKEN: expect.any(String) },
         onExit: expect.any(Function),
@@ -297,7 +297,7 @@ describe("Sovereign OpenCode bridge setup", () => {
       const { session, starts } = bridgeSession((command) => {
         if (command.includes("start-bridge.mjs")) {
           expect(command).toContain("setsid node");
-          expect(command).toContain("</dev/null >> .acode/opencode/bridge.log 2>&1");
+          expect(command).toContain("</dev/null >> .pungoe/opencode/bridge.log 2>&1");
           launches++;
           expect(probes).toBe(launches === 1 ? 0 : 3);
           return "";
@@ -348,7 +348,7 @@ describe("Sovereign Alpine shell scripts", () => {
 
   it("reclaims stale Git locks under the snapshot lock and appends missing excludes separately", () => {
     const dir = tempDir();
-    const git = join(dir, ".acode-shadow-git");
+    const git = join(dir, ".pungoe-shadow-git");
     const exclude = join(dir, ".git/info/exclude");
     mkdirSync(join(dir, ".git/info"), { recursive: true });
     mkdirSync(git);
@@ -360,17 +360,17 @@ describe("Sovereign Alpine shell scripts", () => {
       writeFileSync(file, "");
       utimesSync(file, stale, stale);
     }
-    writeFileSync(exclude, "project\n.acode-shadow-git/");
+    writeFileSync(exclude, "project\n.pungoe-shadow-git/");
     runShell(script);
     for (const name of ["shallow.lock", "index.lock", "HEAD.lock"])
       expect(existsSync(join(git, name))).toBe(false);
     expect(readFileSync(exclude, "utf8")).toBe(
-      "project\n.acode-shadow-git/\n.acode-shadow-ignore\n",
+      "project\n.pungoe-shadow-git/\n.pungoe-shadow-ignore\n",
     );
-    writeFileSync(exclude, ".acode-shadow-ignore\nproject");
+    writeFileSync(exclude, ".pungoe-shadow-ignore\nproject");
     runShell(script);
     expect(readFileSync(exclude, "utf8")).toBe(
-      ".acode-shadow-ignore\nproject\n.acode-shadow-git/\n",
+      ".pungoe-shadow-ignore\nproject\n.pungoe-shadow-git/\n",
     );
     expect(existsSync(join(git, "shallow.lock"))).toBe(false);
     expect(existsSync(join(git, "shallow"))).toBe(true);
@@ -378,19 +378,19 @@ describe("Sovereign Alpine shell scripts", () => {
 
   it("distinguishes invalid IDs, lock contention and reset errors without deleting fresh locks", () => {
     const dir = tempDir();
-    const git = join(dir, ".acode-shadow-git");
+    const git = join(dir, ".pungoe-shadow-git");
     const id = runShell(shadowSnapshotScript(dir, "snapshot", 2)).trim();
     expectRestoreFailure(dir, "bad-id", 3, "Invalid or pruned");
     writeFileSync(join(git, "index.lock"), "active");
     expectRestoreFailure(dir, id, 4, "reset failed");
     expect(readFileSync(join(git, "index.lock"), "utf8")).toBe("active");
-    mkdirSync(join(git, "acode-snapshot.lock"));
+    mkdirSync(join(git, "pungoe-snapshot.lock"));
     expectRestoreFailure(dir, id, 2, "lock unavailable");
   }, 10_000);
 
   it("preserves a fresh lock and reclaims stale locks on snapshot and restore", () => {
     const dir = tempDir();
-    const lock = join(dir, ".acode-shadow-git", "acode-snapshot.lock");
+    const lock = join(dir, ".pungoe-shadow-git", "pungoe-snapshot.lock");
     const file = join(dir, "tracked.txt");
     const snapshot = shadowSnapshotScript(dir, "checkpoint", 3);
     writeFileSync(file, "original\n");

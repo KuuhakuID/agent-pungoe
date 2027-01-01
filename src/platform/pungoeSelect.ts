@@ -1,4 +1,4 @@
-export function pickAcodeSelect(
+export function pickPungoeSelect(
   title: string,
   items: Acode.SelectItem[],
   current?: string,

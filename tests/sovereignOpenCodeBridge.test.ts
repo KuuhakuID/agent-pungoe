@@ -34,7 +34,7 @@ const user = { role: "user", content: "first" };
 const system = { role: "system", content: "instructions" };
 const done = { type: "assistant", content: "ok", finish: "stop" };
 const bridgeToken = "fixture-token";
-const tokenHeader = { "x-acode-bridge-token": bridgeToken };
+const tokenHeader = { "x-pungoe-bridge-token": bridgeToken };
 
 vi.mock("node:http", () => ({
   createServer(fn: typeof handler) {
@@ -190,7 +190,7 @@ async function request(
   abort: boolean | "refresh" = false,
   route: boolean | "health" | "options" = false,
   headers: Record<string, string> = {},
-  acode_bridge?: Record<string, unknown>,
+  pungoe_bridge?: Record<string, unknown>,
 ) {
   const req = Object.assign(new EventEmitter(), {
     method: route === "options" ? "OPTIONS" : route ? "GET" : "POST",
@@ -198,7 +198,7 @@ async function request(
     headers,
     setEncoding() {},
     async *[Symbol.asyncIterator]() {
-      yield JSON.stringify({ messages, stream, model: "opencode/big-pickle", acode_bridge });
+      yield JSON.stringify({ messages, stream, model: "opencode/big-pickle", pungoe_bridge });
     },
   });
   const res = Object.assign(new EventEmitter(), {
@@ -284,7 +284,7 @@ it.each([
 
 it("never resumes a wildcard session after switching back to Ask", async () => {
   seed = false;
-  await request([user], false, false, false, { ...tokenHeader, "x-acode-god-mode": "true" });
+  await request([user], false, false, false, { ...tokenHeader, "x-pungoe-god-mode": "true" });
   await request([user, { ...user, content: "again" }]);
   const creates = posts.filter(({ path }) => path === "/api/session");
   expect(creates).toHaveLength(2);
@@ -314,7 +314,7 @@ it("rejects in Ask immediately and appends a bounded notice to the stream", asyn
   expect(polls).toHaveLength(1);
 });
 
-it.each([{}, { "x-acode-bridge-token": "wrong-token!!" }])(
+it.each([{}, { "x-pungoe-bridge-token": "wrong-token!!" }])(
   "forces Ask and the workspace root for untrusted requests (%j)",
   async (headers) => {
     seed = false;
@@ -574,7 +574,11 @@ it("tolerates missing optional routes on older services", async () => {
 });
 
 it("isolates workspace and chat, preferring payload options and falling back for invalid paths", async () => {
-  const headers = { ...tokenHeader, "x-acode-session": "header", "x-acode-cwd": "/workspace/two" };
+  const headers = {
+    ...tokenHeader,
+    "x-pungoe-session": "header",
+    "x-pungoe-cwd": "/workspace/two",
+  };
   const ask = (opts: Record<string, unknown>, messages = [user]) =>
     request(messages, false, false, false, headers, opts);
   await ask({ sessionId: "chat", cwd: "/workspace/alias" });
@@ -690,8 +694,8 @@ it.each(["completed", "error"])("streams append-only tool snapshots through %s",
   const deltas = streamDeltas(res);
   expect(deltas).toEqual([
     "AB",
-    expect.stringMatching(/^\n\[\[ACODE_TOOL_START:.*\]\]\n$/),
-    expect.stringMatching(/^\+\n\[\[ACODE_TOOL_END:.*\]\]\n$/),
+    expect.stringMatching(/^\n\[\[PUNGOE_TOOL_START:.*\]\]\n$/),
+    expect.stringMatching(/^\+\n\[\[PUNGOE_TOOL_END:.*\]\]\n$/),
     "+",
   ]);
   const [start, end] = deltas
@@ -723,13 +727,13 @@ it("honors header options and sends both events on first sight of a completed to
   seed = false;
   const res = await request(undefined, true, false, false, {
     ...tokenHeader,
-    "x-acode-structured-tools": "1",
-    "x-acode-permission-mode": "full-access",
+    "x-pungoe-structured-tools": "1",
+    "x-pungoe-permission-mode": "full-access",
   });
   expect(posts.find(({ path }) => path === "/api/session")?.body).toHaveProperty("permissions");
   const text = streamDeltas(res).join("");
-  expect(text).toContain('ACODE_TOOL_START:{"id":"m_0","name":"shell","args":{"cmd":"id"}}');
-  expect(text).toMatch(/ACODE_TOOL_END:.*uid=2000.*"durationMs":2/);
+  expect(text).toContain('PUNGOE_TOOL_START:{"id":"m_0","name":"shell","args":{"cmd":"id"}}');
+  expect(text).toMatch(/PUNGOE_TOOL_END:.*uid=2000.*"durationMs":2/);
   const plain = await request();
   expect(JSON.parse(plain.chunks[0]!).choices[0].message.content).toBe(
     "\n> **shell** — id\n\n> uid=2000\n",
@@ -764,7 +768,7 @@ it.each(["127.0.0.1:8781", "localhost:8781", "[::1]:8781", "127.0.0.1", "localho
     expect(res.headers["access-control-allow-origin"]).toBe("https://localhost");
     expect(res.headers.vary).toBe("Origin");
     for (const header of ["permission-mode", "god-mode", "cwd", "structured-tools", "bridge-token"])
-      expect(res.headers["access-control-allow-headers"]).toContain("x-acode-" + header);
+      expect(res.headers["access-control-allow-headers"]).toContain("x-pungoe-" + header);
   },
 );
 
@@ -782,7 +786,7 @@ it("reports bridge version without cwd and checks a supplied health token", asyn
   expect(health.headers["access-control-allow-origin"]).toBeUndefined();
   expect((await request([], false, false, "health", tokenHeader)).status).toBe(200);
   expect(
-    (await request([], false, false, "health", { "x-acode-bridge-token": "wrong" })).status,
+    (await request([], false, false, "health", { "x-pungoe-bridge-token": "wrong" })).status,
   ).toBe(403);
 });
 
@@ -1000,7 +1004,7 @@ it("persists v3 turns, sends only new inputs, and repeats changed system context
 
 it("separates identical greetings by client session header and resumes the matching history", async () => {
   const greeting = { role: "user", content: "hi" };
-  const a = { "x-acode-session": "chat-a" };
+  const a = { "x-pungoe-session": "chat-a" };
   const b = { "x-opencode-session": "chat-b" };
   await request([greeting], false, false, false, a);
   await request([greeting], false, false, false, b);

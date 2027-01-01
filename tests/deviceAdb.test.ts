@@ -4,7 +4,7 @@ import { BUNDLED_GLOBAL_FILES } from "../src/bundled/assets";
 import { sovereignSettings } from "../src/core/sovereignSettings";
 import { MutationGate } from "../src/permissions/mutationGate";
 import { createWirelessAdbTools, parseMdnsTlsEndpoints } from "../src/tools/deviceAgentBridge";
-import type { AcodeWorkspace } from "../src/workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../src/workspace/pungoeWorkspace";
 import { runTool } from "./toolHarness";
 
 const local = "127.0.0.1:5555";
@@ -16,7 +16,7 @@ const unauthorized = `${local}\tunauthorized\n`;
 const identity = "uid=2000(shell) gid=2000(shell)";
 const rishEnv =
   'RISH_APPLICATION_ID="${RISH_APPLICATION_ID:-com.foxdebug.acode}"\nexport RISH_APPLICATION_ID\n';
-const workspace = {} as AcodeWorkspace;
+const workspace = {} as PungoeWorkspace;
 
 function fixture(
   devices = [connected],

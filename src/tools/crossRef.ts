@@ -1,4 +1,4 @@
-import type { AcodeWorkspace } from "../workspace/acodeWorkspace";
+import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 import { isSearchableFile, workspaceIgnoreMatcher } from "./glob";
 
 const SOURCE_FILE =
@@ -22,7 +22,7 @@ export type CrossReference = {
 
 /** Bounded lexical search of source files and tests for an identifier. */
 export async function findCrossReferences(
-  workspace: Pick<AcodeWorkspace, "readText" | "walk">,
+  workspace: Pick<PungoeWorkspace, "readText" | "walk">,
   symbol: string,
   path = "",
   signal?: AbortSignal,

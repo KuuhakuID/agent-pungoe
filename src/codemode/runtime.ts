@@ -62,7 +62,7 @@ export function loadCodemodeRuntime(): Promise<PooledRuntime> {
     ]);
     const wasm = await WebAssembly.compile(bytes);
     const url = URL.createObjectURL(new Blob([script], { type: "text/javascript" }));
-    const pool = createWorkerPool(wasm, () => new Worker(url, { name: "acode-ai-codemode" }));
+    const pool = createWorkerPool(wasm, () => new Worker(url, { name: "pungoe-codemode" }));
     pool.disposeSignal.addEventListener(
       "abort",
       () => {

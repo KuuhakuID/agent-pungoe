@@ -19,7 +19,7 @@ declare module "*plain" {
   export default content;
 }
 
-declare module "*/.acode-shadow-ignore" {
+declare module "*/.pungoe-shadow-ignore" {
   const content: string;
   export default content;
 }

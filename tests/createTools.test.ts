@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createWorkspaceTools } from "../src/tools/createTools.ts";
 import { WorkspaceExecutionEnv } from "../src/tools/workspaceEnv.ts";
 import { legacyTool } from "./toolHarness.ts";
-import type { AcodeWorkspace, FileEntry } from "../src/workspace/acodeWorkspace.ts";
+import type { PungoeWorkspace, FileEntry } from "../src/workspace/pungoeWorkspace.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -209,7 +209,7 @@ function fakeWorkspace(
   files: Record<string, string>,
   remote = true,
   binaryFiles: Record<string, Uint8Array> = {},
-): AcodeWorkspace {
+): PungoeWorkspace {
   return {
     info: {
       id: "workspace",
@@ -245,12 +245,12 @@ function fakeWorkspace(
       }
       return { visited, truncated: false, source: "filesystem", skippedFolders: [] };
     },
-  } as unknown as AcodeWorkspace;
+  } as unknown as PungoeWorkspace;
 }
 
 /** Workspace tools with the old `execute(id, args, signal)` shape, run against the workspace. */
 function legacyWorkspaceTools(
-  workspace: AcodeWorkspace,
+  workspace: PungoeWorkspace,
   options: Parameters<typeof createWorkspaceTools>[1],
 ) {
   const env = new WorkspaceExecutionEnv(workspace, null);
