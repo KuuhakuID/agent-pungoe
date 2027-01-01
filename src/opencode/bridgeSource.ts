@@ -36,6 +36,8 @@ export type OpenCodeBridgeHealth = {
   version?: string;
   models: string[];
   error?: string;
+  /** Set when the health probe itself was rejected for a bad/missing bridge token. */
+  authFailed?: boolean;
   cooldownCount?: number;
   nextResetMs?: number;
   healthyCount?: number;

@@ -2,19 +2,28 @@ import { CircleAlert, ChevronDown } from "lucide-preact";
 import { useState } from "preact/hooks";
 import { Collapse, RotateIcon } from "./Collapse";
 
+export type ErrorNoticeAction = { label: string; onClick: () => void; disabled?: boolean };
+
 export function ErrorNotice({
   message,
   title = "Request failed",
   action,
   secondaryAction,
+  actions,
 }: {
   message: string;
   title?: string;
-  action?: { label: string; onClick: () => void; disabled?: boolean };
-  secondaryAction?: { label: string; onClick: () => void; disabled?: boolean };
+  action?: ErrorNoticeAction;
+  secondaryAction?: ErrorNoticeAction;
+  /** Ordered offers from the failure contract; replaces action/secondaryAction when present. */
+  actions?: ErrorNoticeAction[];
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const error = presentError(message);
+  const offered: ErrorNoticeAction[] =
+    actions && actions.length
+      ? actions
+      : [secondaryAction, action].filter((item): item is ErrorNoticeAction => Boolean(item));
   return (
     <div class="error-notice" role="alert">
       <div class="error-notice-main">
@@ -42,28 +51,19 @@ export function ErrorNotice({
           </Collapse>
         </>
       )}
-      {(action || secondaryAction) && (
+      {offered.length > 0 && (
         <div class="error-notice-actions">
-          {secondaryAction && (
+          {offered.map((item, index) => (
             <button
               type="button"
-              class="error-notice-action secondary"
-              disabled={secondaryAction.disabled}
-              onClick={secondaryAction.onClick}
+              key={`${item.label}-${index}`}
+              class={index === offered.length - 1 ? "error-notice-action" : "error-notice-action secondary"}
+              disabled={item.disabled}
+              onClick={item.onClick}
             >
-              {secondaryAction.label}
+              {item.label}
             </button>
-          )}
-          {action && (
-            <button
-              type="button"
-              class="error-notice-action"
-              disabled={action.disabled}
-              onClick={action.onClick}
-            >
-              {action.label}
-            </button>
-          )}
+          ))}
         </div>
       )}
     </div>

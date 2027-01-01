@@ -5,6 +5,7 @@ import { getBootSnapshot as localBootSnapshot } from "../core/bootMetrics";
 import { buildDiagnosticsReport } from "../core/diagnosticsReport";
 import { classifyError, formatUtcResetCountdown } from "../core/errorClassifier";
 import { scanDiffForLeaks, type LeakFinding } from "../core/leakGuard";
+import type { RouteHealthEntry } from "../core/routeHealth";
 import type { ShadowCheckpoint } from "../core/shadowGit";
 import { sovereignSettings } from "../core/sovereignSettings";
 import {
@@ -18,7 +19,9 @@ import {
   OPENCODE_BRIDGE_PROVIDER_ID,
   type OpenCodeBridgeHealth,
 } from "../opencode/bridgeSource";
+import type { BridgeReadiness } from "../opencode/bridgePreflight";
 import { getAutoRecoveryLog, type AutoRecoveryLogEntry } from "../core/autoRecovery";
+import { t } from "../i18n";
 import { redactSecrets } from "../platform/secretRedaction";
 import { AbCompareModal, type AbCompareModelOption, type AbCompareSide } from "./AbCompareModal";
 import { CopyButton } from "./CopyButton";
@@ -75,6 +78,35 @@ function formatCooldown(ms: number): string {
   return `${(ms / 1000).toFixed(ms % 1000 === 0 ? 0 : 2)} s`;
 }
 
+type RouteHealthViewEntry = RouteHealthEntry & { free?: boolean };
+
+/** Redact secrets and mask raw IPv4 addresses in route/readiness/error text. */
+function redactRouteText(value: unknown): string {
+  const text = value === undefined || value === null ? "" : String(value);
+  return redactSecrets(text).replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[REDACTED_IP]");
+}
+
+function routeErrorText(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return redactRouteText(message || "—");
+}
+
+/** Compact, deterministic UTC time (e.g. "12-31 09:45 UTC"); "—" when absent. */
+function shortRouteTime(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return `${date.toISOString().slice(5, 16).replace("T", " ")} UTC`;
+}
+
+/** i18n label for a bridge readiness code plus its already-redacted detail. */
+function bridgeReadinessText(readiness: BridgeReadiness | undefined): string {
+  if (!readiness) return "—";
+  const label = t(`routes.bridge.${readiness.code}`);
+  const detail = readiness.detail ? redactRouteText(readiness.detail) : "";
+  return detail ? `${label} · ${detail}` : label;
+}
+
 function finiteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
@@ -126,12 +158,14 @@ export function BridgeHealthStatus({ health }: { health?: BridgeHealthDetails })
         ).length
       : undefined;
   const healthyCount = finiteNumber(health?.healthyCount) ?? rankedHealthy;
-  const totalModels = Math.max(modelCount, healthyCount ?? 0, finiteNumber(health?.slowCount) ?? 0);
+  const slowCount = finiteNumber(health?.slowCount);
+  const totalModels = Math.max(modelCount, healthyCount ?? 0, slowCount ?? 0);
   const healthyPart =
     healthyCount !== undefined ? `${healthyCount}/${totalModels} healthy` : undefined;
   const egressGeneration = finiteNumber(health?.egressGeneration);
   const statusParts: string[] = [];
   if (healthyPart) statusParts.push(healthyPart);
+  if (slowCount !== undefined && slowCount > 0) statusParts.push(`${slowCount} slow`);
   if (egressGeneration !== undefined && egressGeneration > 0) {
     statusParts.push(`egress gen ${egressGeneration}`);
   }
@@ -1333,6 +1367,64 @@ function UsageHealthTab({
 }) {
   const [usageWindow, setUsageWindow] = useState<UsageWindow>("24h");
   const [resetting, setResetting] = useState(false);
+  const [routes, setRoutes] = useState<RouteHealthViewEntry[]>([]);
+  const [bridgeReadiness, setBridgeReadiness] = useState<BridgeReadiness>();
+  const [routesLoading, setRoutesLoading] = useState(false);
+  const [routesError, setRoutesError] = useState("");
+  const [routesResetting, setRoutesResetting] = useState(false);
+  const routesRequest = useRef(0);
+  const loadRoutes = useCallback(
+    async (refreshReadiness = false): Promise<void> => {
+      const request = ++routesRequest.current;
+      setRoutesLoading(true);
+      setRoutesError("");
+      try {
+        const [routeResult, readinessResult] = await Promise.allSettled([
+          controller.getRouteHealthView(),
+          controller.getBridgeReadiness(refreshReadiness),
+        ]);
+        if (routesRequest.current !== request) return;
+        const errors: string[] = [];
+        if (routeResult.status === "fulfilled") {
+          setRoutes(Array.isArray(routeResult.value) ? routeResult.value : []);
+        } else {
+          errors.push(routeErrorText(routeResult.reason));
+        }
+        if (readinessResult.status === "fulfilled") {
+          setBridgeReadiness(readinessResult.value);
+        } else {
+          setBridgeReadiness(undefined);
+          errors.push(routeErrorText(readinessResult.reason));
+        }
+        setRoutesError(errors.filter(Boolean).join(" · "));
+      } catch (error) {
+        if (routesRequest.current === request) setRoutesError(routeErrorText(error));
+      } finally {
+        if (routesRequest.current === request) setRoutesLoading(false);
+      }
+    },
+    [controller],
+  );
+  useEffect(() => {
+    void loadRoutes(false);
+    return () => {
+      routesRequest.current += 1;
+    };
+  }, [loadRoutes]);
+  const runRouteReset = async () => {
+    if (routesResetting || routesLoading) return;
+    setRoutesResetting(true);
+    let resetError = "";
+    try {
+      await controller.resetRouteHealth();
+    } catch (error) {
+      resetError = routeErrorText(error);
+    } finally {
+      setRoutesResetting(false);
+    }
+    await loadRoutes(false);
+    if (resetError) setRoutesError(resetError);
+  };
   const events = readLocalUsageEvents(controller);
   const summary = computeUsageSummary(events, usageWindow, Date.now());
   const errorCounts = diagnostics?.errorCounts ?? bridge?.errorCounts ?? {};
@@ -1452,6 +1544,124 @@ function UsageHealthTab({
           )}
         </>
       )}
+      <div class="route-health-panel" role="region" aria-label={t("routes.title")}>
+        <div class="route-health-head">
+          <div>
+            <h4>{t("routes.title")}</h4>
+            <p class="route-health-hint">{t("routes.hint")}</p>
+          </div>
+          <div class="route-health-actions">
+            <button
+              type="button"
+              class="sovereign-chip route-health-refresh"
+              disabled={routesLoading || routesResetting}
+              onClick={() => void loadRoutes(true)}
+            >
+              {t("routes.refresh")}
+            </button>
+            <button
+              type="button"
+              class="sovereign-chip route-health-reset"
+              disabled={routesLoading || routesResetting}
+              onClick={() => void runRouteReset()}
+            >
+              {t("routes.resetHealth")}
+            </button>
+          </div>
+        </div>
+        {routesLoading && (
+          <p class="route-health-status" role="status">
+            {t("routes.loading")}
+          </p>
+        )}
+        {routesError && (
+          <p class="route-health-status route-health-error" role="status">
+            {routesError}
+          </p>
+        )}
+        {bridgeReadiness && !bridgeReadiness.ok && (
+          <p
+            class="route-health-bridge"
+            role="status"
+            data-bridge-code={bridgeReadiness.code}
+          >
+            {t("routes.bridgeReason", { reason: bridgeReadinessText(bridgeReadiness) })}
+          </p>
+        )}
+        {!routesLoading && routes.length === 0 ? (
+          <p class="route-health-empty">{t("routes.empty")}</p>
+        ) : routes.length > 0 ? (
+          <ul class="route-health-list" aria-label={t("routes.title")}>
+            {routes.map((entry, index) => {
+              const providerId = redactRouteText(entry.providerId || "unknown");
+              const modelId = redactRouteText(entry.modelId || "unknown");
+              const freeLabel =
+                entry.free === true
+                  ? t("routes.free")
+                  : entry.free === false
+                    ? t("routes.paid")
+                    : "—";
+              const until = finiteNumber(entry.quarantinedUntilMs);
+              const coolingDown = until !== undefined && until > Date.now();
+              const failures = finiteNumber(entry.failures);
+              const isBridgeRoute = entry.providerId === OPENCODE_BRIDGE_PROVIDER_ID;
+              const showBridgeReason =
+                bridgeReadiness !== undefined && (isBridgeRoute || !bridgeReadiness.ok);
+              return (
+                <li
+                  class="route-health-row"
+                  key={entry.key || `${providerId}::${modelId}::${index}`}
+                  data-status={coolingDown ? "quarantined" : "ready"}
+                >
+                  <div class="route-health-row-head">
+                    <code class="route-health-id">
+                      {providerId} / {modelId}
+                    </code>
+                    <span class="route-health-pills">
+                      <span class="route-health-pill" data-kind="cost">
+                        {freeLabel}
+                      </span>
+                      <span
+                        class="health-pill"
+                        data-status={coolingDown ? "cooldown" : "ready"}
+                      >
+                        {coolingDown ? t("routes.quarantined") : t("routes.ready")}
+                      </span>
+                    </span>
+                  </div>
+                  <div class="route-health-meta">
+                    <span>{t("routes.failures", { count: failures ?? 0 })}</span>
+                    <span>
+                      {t("routes.lastFailure", {
+                        kind: entry.lastFailureKind
+                          ? redactRouteText(entry.lastFailureKind)
+                          : "—",
+                      })}
+                    </span>
+                    <span>
+                      {t("routes.lastSuccess", {
+                        time: shortRouteTime(entry.lastSuccessAt),
+                      })}
+                    </span>
+                    <span>
+                      {t("routes.nextTry", {
+                        time: shortRouteTime(coolingDown ? until : undefined),
+                      })}
+                    </span>
+                  </div>
+                  {showBridgeReason && bridgeReadiness && (
+                    <p class="route-health-bridge-reason">
+                      {t("routes.bridgeReason", {
+                        reason: bridgeReadinessText(bridgeReadiness),
+                      })}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+      </div>
       <div class="usage-health-matrix">
         <div class="usage-health-matrix-head">
           <div>
@@ -1600,6 +1810,11 @@ export function DeviceDoctorSheet({
   const userAgent = navigator.userAgent;
   const [oem, setOem] = useState(OEM_GUIDES.findIndex((guide) => guide.hint.test(userAgent)));
   const [bridge, setBridge] = useState<BridgeHealthDetails>();
+  const [bridgeReadiness, setBridgeReadiness] = useState<BridgeReadiness>();
+  const [readinessLoading, setReadinessLoading] = useState(false);
+  const [readinessError, setReadinessError] = useState("");
+  const [routeHealth, setRouteHealth] = useState<RouteHealthViewEntry[]>([]);
+  const readinessRequest = useRef(0);
   const [diagnostics, setDiagnostics] = useState<BridgeDiagnostics>();
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const [diagnosticsError, setDiagnosticsError] = useState("");
@@ -1710,6 +1925,33 @@ export function DeviceDoctorSheet({
     }
   }, []);
 
+  const loadReadiness = useCallback(
+    async (refreshCheck = true): Promise<void> => {
+      const request = ++readinessRequest.current;
+      setReadinessLoading(true);
+      setReadinessError("");
+      try {
+        const result = await controller.getBridgeReadiness(refreshCheck);
+        if (readinessRequest.current !== request) return;
+        setBridgeReadiness(result);
+      } catch (error) {
+        if (readinessRequest.current !== request) return;
+        setReadinessError(routeErrorText(error));
+      } finally {
+        if (readinessRequest.current === request) setReadinessLoading(false);
+      }
+    },
+    [controller],
+  );
+  const loadRouteHealthView = useCallback(async (): Promise<void> => {
+    try {
+      const entries = await controller.getRouteHealthView();
+      if (Array.isArray(entries)) setRouteHealth(entries);
+    } catch {
+      // Keep the previous route-health snapshot when the shared store is unavailable.
+    }
+  }, [controller]);
+
   useEffect(() => {
     let active = true;
     void controller.getOpenCodeBridgeHealth().then((health) => {
@@ -1717,10 +1959,13 @@ export function DeviceDoctorSheet({
       setBridge(health);
       setRefreshing(false);
     });
+    void loadReadiness(true);
+    void loadRouteHealthView();
     return () => {
       active = false;
+      readinessRequest.current += 1;
     };
-  }, [controller]);
+  }, [controller, loadReadiness, loadRouteHealthView]);
   useEffect(() => {
     if (view === "Usage & Health") void loadDiagnostics();
   }, [view, loadDiagnostics]);
@@ -1743,7 +1988,14 @@ export function DeviceDoctorSheet({
     setRefreshing(true);
     setBridge(undefined);
     try {
-      setBridge(await controller.getOpenCodeBridgeHealth());
+      const [health] = await Promise.all([
+        Promise.resolve()
+          .then(() => controller.getOpenCodeBridgeHealth())
+          .catch(() => undefined),
+        loadReadiness(true),
+        loadRouteHealthView(),
+      ]);
+      if (health) setBridge(health);
     } finally {
       setRefreshing(false);
     }
@@ -1834,6 +2086,19 @@ export function DeviceDoctorSheet({
   };
   const report = () => {
     const { providerId, modelId } = controller.state.settings;
+    let recoveryLog: AutoRecoveryLogEntry[] = [];
+    try {
+      const capable = controller as unknown as {
+        getAutoRecoveryLog?: () => AutoRecoveryLogEntry[];
+      };
+      const entries =
+        typeof capable.getAutoRecoveryLog === "function"
+          ? capable.getAutoRecoveryLog()
+          : getAutoRecoveryLog();
+      if (Array.isArray(entries)) recoveryLog = entries;
+    } catch {
+      recoveryLog = [];
+    }
     return buildDiagnosticsReport({
       timestamp: new Date().toISOString(),
       boot: getBootSnapshot(),
@@ -1843,6 +2108,9 @@ export function DeviceDoctorSheet({
       bridge,
       deviceStatus,
       userAgent,
+      recoveryLog,
+      routeHealth,
+      ...(bridgeReadiness ? { bridgeReadiness } : {}),
     });
   };
   const save = async () => {
@@ -2143,6 +2411,55 @@ export function DeviceDoctorSheet({
               >
                 Refresh
               </button>
+            </section>
+            <section
+              class="bridge-readiness"
+              aria-label={t("routes.readinessTitle")}
+              data-readiness-code={bridgeReadiness?.code ?? "pending"}
+            >
+              <div class="bridge-readiness-head">
+                <h3>{t("routes.readinessTitle")}</h3>
+                {bridgeReadiness && (
+                  <span
+                    class="health-pill bridge-readiness-pill"
+                    data-status={bridgeReadiness.ok ? "ready" : "stalled"}
+                  >
+                    {t(`routes.bridge.${bridgeReadiness.code}`)}
+                  </span>
+                )}
+              </div>
+              {!bridgeReadiness && readinessLoading && (
+                <p class="bridge-readiness-detail" role="status">
+                  {t("routes.loading")}
+                </p>
+              )}
+              {readinessError && (
+                <p class="bridge-readiness-detail bridge-readiness-error" role="status">
+                  {readinessError}
+                </p>
+              )}
+              {bridgeReadiness && (
+                <>
+                  {bridgeReadiness.detail && (
+                    <p class="bridge-readiness-detail">
+                      {redactRouteText(bridgeReadiness.detail)}
+                    </p>
+                  )}
+                  {bridgeReadiness.code === "version_mismatch" && (
+                    <p class="bridge-readiness-meta">
+                      {t("routes.bridgeVersion", {
+                        version: redactRouteText(bridgeReadiness.version ?? "—"),
+                        expected: redactRouteText(bridgeReadiness.expectedVersion ?? "—"),
+                      })}
+                    </p>
+                  )}
+                  {bridgeReadiness.ok && Array.isArray(bridgeReadiness.models) && (
+                    <p class="bridge-readiness-meta">
+                      {t("routes.bridgeModels", { count: bridgeReadiness.models.length })}
+                    </p>
+                  )}
+                </>
+              )}
             </section>
             <section>
               <div class="diagnostics-row">

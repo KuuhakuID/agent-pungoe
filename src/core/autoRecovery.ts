@@ -1,4 +1,9 @@
-import { classifyError, type ErrorKind } from "./errorClassifier";
+import {
+  classifyError,
+  classifyRecoveryFailure,
+  type ErrorKind,
+  type RecoveryFailureKind,
+} from "./errorClassifier";
 import { isContextOverflowError } from "./contextFitter";
 
 export type RecoveryAction =
@@ -15,6 +20,8 @@ export type RecoveryPlan = {
   reason: string;
   delayMs?: number;
   allowByok?: boolean;
+  failureKind?: RecoveryFailureKind;
+  resetAtMs?: number;
 };
 
 export type RecoveryBudget = {
@@ -36,6 +43,10 @@ export type PlanAutoRecoveryInput = {
   budget: RecoveryBudget;
   bridgeAlreadyTried?: boolean;
   egressAlreadyRechecked?: boolean;
+  bridgeReady?: boolean;
+  failureKind?: RecoveryFailureKind;
+  resetAtMs?: number;
+  alternateSameProvider?: boolean;
   nowMs?: number;
 };
 
@@ -241,41 +252,76 @@ function nonRecoverableReason(kind: ErrorKind): string {
 }
 
 export function planAutoRecovery(input: PlanAutoRecoveryInput): RecoveryPlan {
-  if (!input.autoHealErrors) return stopPlan("Auto-heal is disabled in settings.");
+  const recovery = classifyRecoveryFailure(input.error, input.nowMs);
+  const failureKind: RecoveryFailureKind = input.failureKind ?? recovery.kind;
+  const resetAtMs = input.resetAtMs ?? recovery.resetAtMs;
+  const withMeta = (plan: RecoveryPlan): RecoveryPlan => {
+    const result: RecoveryPlan = { ...plan, failureKind };
+    if (resetAtMs !== undefined) result.resetAtMs = resetAtMs;
+    return result;
+  };
+  const stop = (reason: string): RecoveryPlan => withMeta(stopPlan(reason));
+
+  if (!input.autoHealErrors) return stop("Auto-heal is disabled in settings.");
 
   const classified = classifyError(input.error);
   const kind = classified.kind;
   const text = errorText(input.error);
 
   if (TERMINAL_KINDS.has(kind)) {
-    return stopPlan(terminalReason(kind) ?? classified.advice);
+    return stop(terminalReason(kind) ?? classified.advice);
   }
   if (hasCaptivePortal(input.error, text)) {
-    return stopPlan("Captive portal detected; sign in to the network before retrying.");
+    return stop("Captive portal detected; sign in to the network before retrying.");
   }
   if (input.budget.remaining() <= 0) {
-    return stopPlan("Auto-recovery budget exhausted; stopping to avoid a retry loop.");
+    return stop("Auto-recovery budget exhausted; stopping to avoid a retry loop.");
   }
 
   const now = finiteNow(input.nowMs);
   const bridgeAlreadyTried = input.bridgeAlreadyTried === true;
   const egressAlreadyRechecked = input.egressAlreadyRechecked === true;
+  const bridgeReady = input.bridgeReady !== false;
+  const freeQuota = failureKind === "free-quota";
+  const alternateAvailable = input.hasHealthyAlternate && input.alternateSameProvider !== true;
   let plan: RecoveryPlan | undefined;
 
   if (
     input.providerId === OPENCODE_ZEN_PROVIDER_ID &&
-    (kind === "shape-rejected" || kind === "rate-limit") &&
+    (kind === "shape-rejected" || kind === "rate-limit" || freeQuota) &&
     input.hasShell &&
     input.autoSwitchZenToBridge &&
-    !bridgeAlreadyTried
+    !bridgeAlreadyTried &&
+    bridgeReady
   ) {
     plan = {
       action: "switch-to-bridge",
-      reason:
-        kind === "shape-rejected"
+      reason: freeQuota
+        ? "OpenCode Zen free quota is exhausted; switching to OpenCode Bridge."
+        : kind === "shape-rejected"
           ? "OpenCode Zen rejected the request shape; switching to OpenCode Bridge."
           : "OpenCode Zen rate-limited the request; switching to OpenCode Bridge.",
     };
+  } else if (freeQuota) {
+    // A same-provider sibling shares the free quota and cannot recover it.
+    if (alternateAvailable) {
+      plan = {
+        action: "rotate-model",
+        reason: "Provider free quota is exhausted; rotating to a healthy alternate route.",
+      };
+    } else if (input.autoFailoverToByok && input.hasByok) {
+      plan = {
+        action: "rotate-model",
+        reason: "Provider free quota is exhausted; rotating to a BYOK route.",
+        allowByok: true,
+      };
+    } else {
+      return stop(
+        input.hasHealthyAlternate && input.alternateSameProvider === true
+          ? "Provider free quota is exhausted and the only healthy alternate is a same-provider sibling; no eligible alternate route is available."
+          : "Provider free quota is exhausted and no eligible alternate route is available.",
+      );
+    }
   } else if (
     input.providerId === OPENCODE_ACODE_PROVIDER_ID &&
     kind === "network-offline" &&
@@ -325,32 +371,32 @@ export function planAutoRecovery(input: PlanAutoRecoveryInput): RecoveryPlan {
       kind === "network-offline" &&
       bridgeAlreadyTried
     ) {
-      return stopPlan("Bridge repair was already attempted; stopping to avoid a loop.");
+      return stop("Bridge repair was already attempted; stopping to avoid a loop.");
     }
     if (
       kind === "network-offline" &&
       input.providerId === OPENCODE_ACODE_PROVIDER_ID &&
       !input.hasShell
     ) {
-      return stopPlan("No shell is available to repair OpenCode Bridge.");
+      return stop("No shell is available to repair OpenCode Bridge.");
     }
     if (kind === "rate-limit" && input.autoFailoverToByok && !input.hasByok) {
-      return stopPlan("Provider is rate-limited and no BYOK route is configured.");
+      return stop("Provider is rate-limited and no BYOK route is configured.");
     }
-    return stopPlan(nonRecoverableReason(kind));
+    return stop(nonRecoverableReason(kind));
   }
 
   if (!input.budget.canTake(plan.action, now)) {
-    return stopPlan(
+    return stop(
       plan.action === "repair-bridge"
         ? "Bridge repair is cooling down or the recovery budget is exhausted."
         : "Auto-recovery budget exhausted; stopping to avoid a retry loop.",
     );
   }
   if (!input.budget.consume(plan.action, now)) {
-    return stopPlan("Auto-recovery budget could not be consumed; stopping.");
+    return stop("Auto-recovery budget could not be consumed; stopping.");
   }
-  return plan;
+  return withMeta(plan);
 }
 
 const ACTION_SUMMARIES: Record<RecoveryAction, string> = {

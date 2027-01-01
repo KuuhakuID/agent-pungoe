@@ -107,7 +107,6 @@ test("isolated Preact bundles run hooks, share main settings and boot marks, and
   const agent = await openApp();
   const stop = vi.spyOn(agent, "stopOpenCode").mockImplementation(() => {});
   vi.spyOn(agent, "getOpenCodeBridgeHealth").mockResolvedValue({ ok: true, models: [] });
-  vi.spyOn(agent, "getZenHealth").mockResolvedValue("Offline (Cached)");
   markBoot("shared_mark");
   // Bundle each entry separately, including its own Preact and hooks.
   const bundles = buildSync({
@@ -133,7 +132,7 @@ test("isolated Preact bundles run hooks, share main settings and boot marks, and
   await vi.waitFor(() => expect(sovereignSettings().value.lanUnlock).toBe(true));
   expect(root.querySelector(".sovereign-lan")?.getAttribute("aria-pressed")).toBe("true");
   await click('[aria-label="Open OpenCode panel"]');
-  await vi.waitFor(() => expect(agent.getZenHealth).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(agent.getOpenCodeBridgeHealth).toHaveBeenCalled());
   const input = root.querySelector<HTMLTextAreaElement>(".oc-textarea")!;
   input.value = "example";
   input.dispatchEvent(new Event("input", { bubbles: true }));

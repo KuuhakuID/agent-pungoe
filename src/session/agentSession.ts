@@ -48,8 +48,19 @@ import {
   recordAutoRecovery,
 } from "../core/autoRecovery";
 import { Signal } from "../core/events";
-import { computeContextPlan, createResumeGuard } from "../core/contextFitter";
-import { classifyError, formatUtcResetCountdown } from "../core/errorClassifier";
+import {
+  computeContextPlan,
+  createResumeGuard,
+  createTokenCalibrator,
+  fitMessagesToBudget,
+  summarizeToolResults,
+} from "../core/contextFitter";
+import {
+  classifyError,
+  classifyRecoveryFailure,
+  formatUtcResetCountdown,
+  type RecoveryFailureKind,
+} from "../core/errorClassifier";
 import {
   createFailoverState,
   isCoolingDown,
@@ -57,6 +68,17 @@ import {
   recordSuccess,
   type FailoverState,
 } from "../core/failoverChain";
+import {
+  hashCredentialRef,
+  isRouteQuarantined,
+  type RouteFailureKind,
+  type RouteRef,
+} from "../core/routeHealth";
+import {
+  getRouteHealthStore,
+  noteRouteFailure,
+  noteRouteSuccess,
+} from "../core/routeHealthRuntime";
 import type { ExtensionRegistry } from "../core/extensionRegistry";
 import { browserImageProcessor } from "../platform/readImageProcessor";
 import { nativeFetch } from "../platform/nativeHttp";
@@ -181,6 +203,7 @@ import {
   parseOpenCodeBridgeResponse,
   type OpenCodeBridgeHealth,
 } from "../opencode/bridgeSource";
+import { preflightBridge, type BridgeReadiness } from "../opencode/bridgePreflight";
 import { isZenFreeModel, OPENCODE_ZEN_PROVIDER_ID, zenRateLimitGuidance } from "../opencode/zen";
 import { showToast } from "../platform/toast";
 import { checkDeviceAdb, createDeviceBridgeTools } from "../tools/deviceAgentBridge";
@@ -231,6 +254,78 @@ type ZenToBridgeHandler = (
   canSwitch: () => boolean,
 ) => Promise<string>;
 const openCodeBridges = new Map<string, BridgeState>();
+
+/** Tools known to inspect state without changing anything they read. */
+const READ_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "read",
+  "read_file",
+  "list_dir",
+  "grep",
+  "glob",
+  "symbol_outline",
+  "cross_ref",
+  "acode_guide",
+  "acode_settings",
+  "acode_commands",
+  "acode_plugins",
+  "web_search",
+  "web_fetch",
+  "load_skill",
+  "tool_search",
+  "ask",
+  "ask_user",
+]);
+
+/**
+ * Conservative side-effect check: a known read-only tool is safe to replay; anything else,
+ * including MCP tools with unknown behavior, counts as a possible side effect.
+ */
+function toolMayHaveSideEffects(toolName: string): boolean {
+  return !READ_ONLY_TOOL_NAMES.has(toolName);
+}
+
+/**
+ * Derive possible side effects from the persisted transcript of the newest turn, so a
+ * reopened session still requires an explicit Resume instead of transparently retrying.
+ */
+function transcriptTurnHasSideEffects(messages: readonly TranscriptMessage[]): boolean {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]!;
+    if (message.role === "user") break;
+    if (message.role === "toolResult") {
+      const toolName = (message as { toolName?: unknown }).toolName;
+      if (typeof toolName === "string" && toolMayHaveSideEffects(toolName)) return true;
+      continue;
+    }
+    if (message.role !== "assistant") continue;
+    const content = (message as { content?: unknown }).content;
+    if (Array.isArray(content)) {
+      for (const part of content) {
+        if (!part || typeof part !== "object") continue;
+        const record = part as { type?: unknown; name?: unknown };
+        if (
+          (record.type === "toolCall" || record.type === "tool_use") &&
+          typeof record.name === "string" &&
+          toolMayHaveSideEffects(record.name)
+        )
+          return true;
+      }
+    }
+    const calls = (message as { toolCalls?: unknown }).toolCalls;
+    if (Array.isArray(calls)) {
+      for (const call of calls as Array<{ name?: unknown; function?: { name?: unknown } }>) {
+        const name =
+          typeof call?.function?.name === "string" ? call.function.name : call?.name;
+        if (typeof name === "string" && toolMayHaveSideEffects(name)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function toRouteFailureKind(kind: RecoveryFailureKind): RouteFailureKind {
+  return kind === "bridge-not-ready" ? "unknown" : kind;
+}
 
 function clearBridgeFailoverState(state: FailoverState): FailoverState {
   let changed = false;
@@ -340,6 +435,14 @@ export class AgentSession {
   #bridgeRecoveryTried = false;
   #egressRechecked = false;
   #contextResumes = createResumeGuard({ maxResumes: 3, cooldownMs: 0 });
+  /** Calibrates char-based context estimates against provider-reported usage when observed. */
+  #tokenCalibrator = createTokenCalibrator();
+  /** Last bridge preflight result, used for the failure notice's bridge reason. */
+  #bridgeReadiness?: BridgeReadiness;
+  /** Whether a tool that can change state ran in the current turn (blocks transparent retry). */
+  #sideEffectsThisTurn = false;
+  /** Same-route transient retries within the current turn, keyed by provider/model. */
+  #transientRetries = new Map<string, number>();
   #cancelRecoveryBackoff?: () => void;
   #switchZenToBridge?: ZenToBridgeHandler;
   #storage?: Storage;
@@ -782,6 +885,8 @@ export class AgentSession {
     this.#bridgeRecoveryTried = false;
     this.#egressRechecked = false;
     this.#contextResumes.reset();
+    this.#sideEffectsThisTurn = false;
+    this.#transientRetries.clear();
     const attachments = toPiImages(images ?? []);
     const content = attachments.length
       ? [...(text ? [{ type: "text" as const, text }] : []), ...attachments]
@@ -1060,17 +1165,25 @@ export class AgentSession {
     try {
       const settled = await submission.wait(context);
       if (!isCurrent()) return;
-      if (settled.status === "done")
+      if (settled.status === "done") {
         this.#failoverState = recordSuccess(this.#failoverState, current);
+        this.#sideEffectsThisTurn = false;
+        this.#transientRetries.delete(`${current.providerId}/${current.modelId}`);
+        void this.#routeRefFor(current)
+          .then((ref) => noteRouteSuccess(ref))
+          .catch(() => undefined);
+      }
       // The view feed may still be publishing the terminal assistant entry.
       const turnError = lastTurnError(this.#snapshot.messages);
       const detail = settled.status === "unanswered" ? (settled.detail ?? turnError) : undefined;
       const kind = classifyError(detail).kind;
+      const recoveryInfo = classifyRecoveryFailure(detail);
       const bridgeFreeLimit =
         current.providerId === OPENCODE_BRIDGE_PROVIDER_ID &&
         kind === "unknown" &&
         /free usage limit|provider\.free-limit/i.test(describeUnanswered("model_error", detail));
-      const rateLimited = kind === "rate-limit" || bridgeFreeLimit;
+      const rateLimited =
+        kind === "rate-limit" || recoveryInfo.kind === "free-quota" || bridgeFreeLimit;
       if (
         settled.status === "unanswered" &&
         settled.reason === "model_error" &&
@@ -1089,9 +1202,13 @@ export class AgentSession {
         !(settled.reason === "model_error" && turnError && !rateLimited)
       ) {
         const message = describeUnanswered(settled.reason, detail ?? settled.detail);
+        const resetDelayMs =
+          recoveryInfo.resetAtMs !== undefined
+            ? Math.max(0, recoveryInfo.resetAtMs - Date.now())
+            : recoveryInfo.retryAfterMs;
         this.#runError =
-          rateLimited && !message.includes("Resets in")
-            ? `${message}\n${formatUtcResetCountdown()}`
+          rateLimited && !message.includes("Resets in") && resetDelayMs !== undefined
+            ? `${message}\n${formatUtcResetCountdown(Date.now(), resetDelayMs)}`
             : message;
       }
       if (this.#meta.title === "New chat") {
@@ -1114,32 +1231,64 @@ export class AgentSession {
   ): Promise<boolean> {
     const settings = sovereignSettings().value;
     if (!settings.autoHealErrors) return false;
+    if (
+      this.#sideEffectsThisTurn ||
+      transcriptTurnHasSideEffects(this.#snapshot.messages)
+    ) {
+      // A tool that can change state already ran in this turn. Transparent recovery would
+      // risk running it twice, so the UI offers an explicit Resume instead.
+      recordAutoRecovery({
+        action: "stop",
+        reason:
+          "A tool with possible side effects already ran in this turn; transparent retry is blocked.",
+        providerId: current.providerId,
+      });
+      return false;
+    }
 
     const canRecover = () => isCurrent() && sameRef(current, this.model);
     const customEndpoints = this.#settings().customEndpoints ?? [];
-    const rateLimited = classifyError(error).kind === "rate-limit";
+    const recovery = classifyRecoveryFailure(error);
+    const freeQuota = recovery.kind === "free-quota";
+    const rateLimited = classifyError(error).kind === "rate-limit" || freeQuota;
     const bridgeLimited = rateLimited && current.providerId === OPENCODE_BRIDGE_PROVIDER_ID;
     const now = Date.now();
+    const profileId = settings.profileId;
+    const routeRef = await this.#routeRefFor(current);
+    const shared = await getRouteHealthStore();
+    const quarantined = (candidate: RoleModelRef): boolean =>
+      Object.values(shared.entries).some(
+        (entry) =>
+          entry.profileId === profileId &&
+          entry.providerId === candidate.providerId &&
+          entry.modelId === candidate.modelId &&
+          (entry.quarantinedUntilMs ?? 0) > now,
+      );
     const configured = chain ?? fallbackChain({ current, customEndpoints });
     const currentIndex = configured.findIndex((candidate) => sameRef(candidate, current));
     const remaining = (currentIndex < 0 ? [] : configured.slice(currentIndex + 1)).filter(
       (candidate) =>
         (!(bridgeLimited || (rateLimited && current.providerId === OPENCODE_ZEN_PROVIDER_ID)) ||
           candidate.providerId !== current.providerId) &&
-        !isCoolingDown(this.#failoverState, candidate, now),
+        !isCoolingDown(this.#failoverState, candidate, now) &&
+        !quarantined(candidate),
     );
-    // A model change within the current provider keeps the existing credential route.
-    const alternate = remaining.find(
-      (candidate) =>
+    // A model change within the current provider keeps the existing credential route. A
+    // free daily quota is shared by the provider's free models, so siblings are never alternates.
+    const alternate = remaining.find((candidate) => {
+      if (freeQuota && candidate.providerId === current.providerId) return false;
+      return (
         candidate.providerId === current.providerId ||
-        isFreeBridgeFallback(candidate, customEndpoints),
-    );
+        isFreeBridgeFallback(candidate, customEndpoints)
+      );
+    });
     let byok: RoleModelRef | undefined;
-    if (rateLimited && !alternate && settings.autoFailoverToByok) {
+    if ((rateLimited || freeQuota) && !alternate && settings.autoFailoverToByok) {
       for (const candidate of remaining) {
         if (
-          settings.keyPools[candidate.providerId]?.length ||
-          (await this.#providers.models.checkAuth(candidate.providerId).catch(() => false))
+          candidate.providerId !== current.providerId &&
+          (settings.keyPools[candidate.providerId]?.length ||
+            (await this.#providers.models.checkAuth(candidate.providerId).catch(() => false)))
         ) {
           byok = candidate;
           break;
@@ -1148,6 +1297,17 @@ export class AgentSession {
       }
     }
     if (!canRecover()) return false;
+
+    let bridgeReady: boolean | undefined;
+    if (
+      current.providerId === OPENCODE_ZEN_PROVIDER_ID &&
+      settings.autoSwitchZenToBridge &&
+      this.#env.shell &&
+      this.#switchZenToBridge
+    ) {
+      const readiness = await this.getBridgeReadiness(true);
+      bridgeReady = readiness.ok;
+    }
 
     let plan = planAutoRecovery({
       error,
@@ -1163,22 +1323,55 @@ export class AgentSession {
       budget: this.#recoveryBudget,
       bridgeAlreadyTried: this.#bridgeRecoveryTried,
       egressAlreadyRechecked: this.#egressRechecked,
+      bridgeReady,
+      failureKind: recovery.kind,
+      resetAtMs: recovery.resetAtMs,
     });
     const stop = (reason: string): false => {
       recordAutoRecovery({ action: "stop", reason, providerId: current.providerId });
       return false;
     };
-    if (rateLimited || plan.action !== "stop")
+    if (recovery.kind !== "unknown" || plan.action !== "stop") {
       this.#failoverState = recordFailure(this.#failoverState, current, "model_error", now);
+      void noteRouteFailure(
+        routeRef,
+        {
+          kind: toRouteFailureKind(recovery.kind),
+          resetAtMs: recovery.resetAtMs,
+          retryAfterMs: recovery.retryAfterMs,
+        },
+        now,
+      ).catch(() => undefined);
+    }
+    const routeKey = `${current.providerId}/${current.modelId}`;
     if (plan.action === "backoff-retry") {
       // Preserve the configured fallback order for transient errors. Both actions
       // consume one recovery step, and a consumed chain cannot restart at its head.
-      if (alternate)
+      const alreadyRetried = (this.#transientRetries.get(routeKey) ?? 0) >= 1;
+      if (alternate) {
         plan = {
           action: "rotate-model",
           reason: "Transient provider error; using a configured alternate model.",
+          failureKind: plan.failureKind,
+          resetAtMs: plan.resetAtMs,
         };
-      else if (chain) return stop("The configured fallback chain is exhausted.");
+      } else if (chain || alreadyRetried || isRouteQuarantined(shared, routeRef, now)) {
+        return stop(
+          alreadyRetried
+            ? "Transient error was already retried once on this route; no alternate is available."
+            : "The configured fallback chain is exhausted.",
+        );
+      }
+      if (plan.action === "backoff-retry") {
+        if (recovery.retryAfterMs !== undefined && recovery.retryAfterMs > 60_000) {
+          return stop("Provider asked to wait longer than a minute before retrying this route.");
+        }
+        plan = {
+          ...plan,
+          delayMs: Math.max(plan.delayMs ?? 0, recovery.retryAfterMs ?? 0),
+        };
+        this.#transientRetries.set(routeKey, (this.#transientRetries.get(routeKey) ?? 0) + 1);
+      }
     }
     let retryChain = chain;
     let detail: string | undefined;
@@ -1191,7 +1384,7 @@ export class AgentSession {
             !detail ||
             !sameRef({ providerId: OPENCODE_BRIDGE_PROVIDER_ID, modelId: detail }, this.model)
           )
-            return false;
+            return stop("OpenCode Bridge switch did not complete.");
           retryChain = undefined;
           break;
         case "repair-bridge":
@@ -1249,8 +1442,15 @@ export class AgentSession {
       }
       await this.#continueRun(this.#abortEpoch, retryChain);
       return true;
-    } catch {
-      return isCurrent() && stop(`Could not complete ${plan.action}. The run stopped.`);
+    } catch (error) {
+      if (!isCurrent()) return false;
+      const message = error instanceof Error ? error.message : String(error);
+      const readiness = await this.getBridgeReadiness(true).catch(() => undefined);
+      const bridgeReason =
+        readiness && !readiness.ok
+          ? ` (${readiness.code}${readiness.detail ? `: ${readiness.detail}` : ""})`
+          : "";
+      return stop(`Could not complete ${plan.action}: ${message}${bridgeReason}`);
     }
   }
 
@@ -1412,7 +1612,11 @@ export class AgentSession {
               );
               if (block) return { block };
               if (isMutatingTool(call.name)) {
+                this.#sideEffectsThisTurn = true;
                 await this.#maybeShadowSnapshot(call.name, toolContext.abortSignal);
+              } else if (toolMayHaveSideEffects(call.name)) {
+                // Unknown tools may have side effects; keep transparent retry closed on ambiguity.
+                this.#sideEffectsThisTurn = true;
               }
               void this.#hookEngine.fire("PreToolUse", {
                 toolName: call.name,
@@ -1451,17 +1655,32 @@ export class AgentSession {
           hook(GenerationTask, {
             beforeRequest: (request, api) => {
               const messages = restoreThinkingSignatures(request.messages);
+              // Old, large tool outputs become receipts before any budget trimming; IDs and
+              // tool-call pairs are preserved so the provider never sees orphan results.
+              const guarded = summarizeToolResults(messages, {
+                olderThanTurns: 2,
+                minTokens: 400,
+              });
+              const window = this.#contextWindow;
+              const fitted =
+                window && window > 0
+                  ? fitMessagesToBudget(guarded, {
+                      contextLimit: window,
+                      outputReserve: this.#settings().compactionReserveTokens,
+                      tokenFactor: this.#tokenCalibrator.factor,
+                    })
+                  : guarded;
               if (api.conversationId === this.#conversation?.id) {
                 return {
                   messages: redactOutboundMessages(
-                    this.#beforeRequest(messages)?.messages ?? messages,
+                    this.#beforeRequest(fitted)?.messages ?? fitted,
                   ),
                 };
               }
               // Any other running conversation is a subagent: keep it within its (Sovereign) budget.
-              const reminder = wrapUpReminder(messages, sovereignSettings().value.subagentMaxTurns);
+              const reminder = wrapUpReminder(fitted, sovereignSettings().value.subagentMaxTurns);
               return {
-                messages: redactOutboundMessages(reminder ? [...messages, reminder] : messages),
+                messages: redactOutboundMessages(reminder ? [...fitted, reminder] : fitted),
               };
             },
             // Sovereign Interleaved Thinking: replay reasoning verbatim for OpenAI-compatible APIs.
@@ -1918,7 +2137,18 @@ export class AgentSession {
     try {
       const result = await pending;
       ready = true;
+      this.#bridgeReadiness = undefined;
       return result;
+    } catch (error) {
+      // Keep the original error and append the structured preflight cause when it helps.
+      const failed = await this.getBridgeReadiness(true).catch(() => undefined);
+      const message = error instanceof Error ? error.message : String(error);
+      if (failed && !failed.ok && !message.includes(failed.code)) {
+        throw new Error(
+          `${message} (${failed.code}${failed.detail ? `: ${failed.detail}` : ""})`,
+        );
+      }
+      throw error;
     } finally {
       if (state.pending === pending) {
         state.pending = undefined;
@@ -1939,10 +2169,44 @@ export class AgentSession {
     this.#failoverState = clearBridgeFailoverState(this.#failoverState);
   }
 
+  /** Shared route identity: profile + provider + model + an opaque credential reference. */
+  async #routeRefFor(current: ModelSelection): Promise<RouteRef> {
+    const profileId = sovereignSettings().value.profileId;
+    let credentialRef: string | undefined;
+    try {
+      const credential = await this.#providers.credentialFor(current.providerId);
+      const secret = credential?.type === "api_key" ? credential.key : undefined;
+      credentialRef = secret ? hashCredentialRef(secret) : credential?.type;
+    } catch {
+      credentialRef = undefined;
+    }
+    return { profileId, providerId: current.providerId, modelId: current.modelId, credentialRef };
+  }
+
+  /** Shared bridge preflight used by auto-recovery, the setup action, and Device Doctor. */
+  async getBridgeReadiness(refresh = false): Promise<BridgeReadiness> {
+    if (!refresh && this.#bridgeReadiness) return this.#bridgeReadiness;
+    const shell = this.#env.shell;
+    const readiness = await preflightBridge({
+      hasShell: Boolean(shell),
+      probeHealth: () => probeOpenCodeBridgeHealth(shell),
+      runShell: shell
+        ? (command, timeoutSec = 10) => openCodeShell(shell, command, undefined, timeoutSec)
+        : undefined,
+    });
+    this.#bridgeReadiness = readiness;
+    return readiness;
+  }
+
   async getOpenCodeBridgeHealth(): Promise<OpenCodeBridgeHealth> {
     const health = await probeOpenCodeBridgeHealth(this.#env.shell);
     this.#noteBridgeEgressGeneration(health.egressGeneration);
     return health;
+  }
+
+  /** Whether this workspace can run the bundled OpenCode CLI bridge in its Terminal shell. */
+  hasTerminalShell(): boolean {
+    return Boolean(this.#env.shell);
   }
 
   async resetOpenCodeBridgeHealth(options?: { restart?: boolean }): Promise<boolean> {
@@ -2234,7 +2498,20 @@ export class AgentSession {
           : undefined,
       chatAutoCompaction: this.#meta.autoCompaction,
       hasEarlier: view?.hasEarlier ?? false,
-      failure: running || paused ? undefined : failureNotice(live?.runFailure, error),
+      failure:
+        running || paused
+          ? undefined
+          : failureNotice(live?.runFailure, error, {
+              providerId: this.model.providerId,
+              modelId: this.model.modelId,
+              bridgeReason:
+                this.#bridgeReadiness && !this.#bridgeReadiness.ok
+                  ? `${this.#bridgeReadiness.code}${this.#bridgeReadiness.detail ? `: ${this.#bridgeReadiness.detail}` : ""}`
+                  : undefined,
+              hasSideEffects:
+                this.#sideEffectsThisTurn ||
+                transcriptTurnHasSideEffects(this.#snapshot.messages),
+            }),
       error,
     };
     this.changes.emit(this.snapshot);

@@ -13,6 +13,7 @@ import type { PermissionMode } from "./schema";
 import type { SlashCommand } from "./slashCommands";
 import type { CustomEndpoint } from "../providers/customEndpoints";
 import type { Task } from "../tasks/types";
+import type { RecoveryFailureKind } from "./errorClassifier";
 
 /** Built-ins use known IDs; extensions may register any stable provider ID. */
 export type ProviderId = string;
@@ -161,6 +162,15 @@ export type RunRecovery = {
   message: string;
 };
 
+/** Recovery actions the UI may offer for a failed run without guessing from error text. */
+export type RunFailureAction =
+  | "try-another-route"
+  | "setup-bridge"
+  | "wait-retry"
+  | "reset-bridge"
+  | "resume"
+  | "compact-retry";
+
 /** The newest run ended without an answer; Pi can continue it from the context as it is. */
 export type RunFailureNotice = {
   title: string;
@@ -170,6 +180,20 @@ export type RunFailureNotice = {
   retryable: boolean;
   /** The failure reads as an expired or rejected sign-in. */
   signIn: boolean;
+  /** Provider that failed when the caller supplied the active route. */
+  providerId?: string;
+  /** Model that failed when the caller supplied the active route. */
+  modelId?: string;
+  /** Structured failure class; UI actions must follow `actions`, not error text. */
+  failureKind?: RecoveryFailureKind;
+  /** Provider-supplied reset time, never invented by the app. */
+  resetAtMs?: number;
+  /** Provider-supplied delay before a retry is allowed. */
+  retryAfterMs?: number;
+  /** Bridge readiness detail passed through by the caller. */
+  bridgeReason?: string;
+  /** UI actions for this failure; `reset-bridge` is only ever offered for the bridge provider. */
+  actions?: RunFailureAction[];
 };
 
 export type RunRetry = {

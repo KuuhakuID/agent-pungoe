@@ -101,31 +101,27 @@ describe("formatUtcResetCountdown", () => {
 
 describe("zenRateLimitGuidance", () => {
   const rateLimitText =
-    "OpenCode Zen is rate-limited. Free models have a daily limit per network. Retry later, switch networks, or add your own OpenCode Go or Zen API key in Provider access.";
+    "OpenCode Zen is rate-limited. Free models have a daily limit per network. Retry later or add your own OpenCode Go or Zen API key in Provider access.";
+  const transientText =
+    "OpenCode Zen is temporarily rate-limited. Wait a moment and retry, or configure another provider in Provider access.";
 
-  it("adds the UTC reset countdown for 429 and rate-limit errors", () => {
+  it("adds a countdown only when the provider supplied reset or retry timing", () => {
     vi.useFakeTimers();
     const at = Date.UTC(2026, 4, 10, 10, 0, 0);
     vi.setSystemTime(new Date(at));
 
-    expect(zenRateLimitGuidance({ status: 429 })).toBe(
-      `${rateLimitText} ${formatUtcResetCountdown(at)}`,
-    );
-    expect(zenRateLimitGuidance({ name: "FreeUsageLimitError" })).toBe(
-      `${rateLimitText} ${formatUtcResetCountdown(at)}`,
-    );
+    expect(zenRateLimitGuidance({ status: 429 })).toBe(transientText);
+    expect(zenRateLimitGuidance({ name: "FreeUsageLimitError" })).toBe(rateLimitText);
     expect(zenRateLimitGuidance({ statusCode: 429, retryAfterMs: 120_000 })).toBe(
-      `${rateLimitText} ${formatUtcResetCountdown(at, 120_000)}`,
+      `${transientText} ${formatUtcResetCountdown(at, 120_000)}`,
     );
     expect(zenRateLimitGuidance({ message: "HTTP 429 Too Many Requests", retryAfter: 2 })).toBe(
-      `${rateLimitText} ${formatUtcResetCountdown(at, 2_000)}`,
+      `${transientText} ${formatUtcResetCountdown(at, 2_000)}`,
     );
-    expect(zenRateLimitGuidance({ message: "quota exceeded" })).toBe(
-      `${rateLimitText} ${formatUtcResetCountdown(at)}`,
-    );
+    expect(zenRateLimitGuidance({ message: "quota exceeded" })).toBe(transientText);
     const headers = { get: (name: string) => (name === "retry-after" ? "5" : null) };
     expect(zenRateLimitGuidance({ status: 429, headers })).toBe(
-      `${rateLimitText} ${formatUtcResetCountdown(at, 5_000)}`,
+      `${transientText} ${formatUtcResetCountdown(at, 5_000)}`,
     );
   });
 

@@ -172,38 +172,18 @@ describe("OpenCode Zen onboarding", () => {
     expect(await controller.credentials.read(zenId)).toBeUndefined();
   });
 
-  it("registers and selects Zen on fresh startup before the catalog responds", async () => {
-    let reply!: (value: Response) => void;
-    request.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          reply = resolve;
-        }),
-    );
+  it("does not register Zen on fresh startup", async () => {
     await controller.initialize();
-    expect(controller.state.settings).toMatchObject({ providerId: zenId, modelId: preferred });
-    expect(controller.providers.customEndpoint(zenId)?.models).toEqual(
-      OPENCODE_ZEN_DEFAULT_FREE_MODELS,
-    );
-    expect(await controller.providers.models.checkAuth(zenId)).toMatchObject({
-      source: "stored credential",
-    });
-    reply(catalog("big-pickle", preferred));
-    await vi.waitFor(() =>
-      expect(controller.providers.customEndpoint(zenId)?.models).toEqual([preferred, "big-pickle"]),
-    );
-    expect(controller.state.settings.modelId).toBe(preferred);
+    expect(controller.providers.customEndpoint(zenId)).toBeUndefined();
+    expect(controller.state.settings.providerId).not.toBe(zenId);
   });
 
-  it("registers Zen without switching a configured default provider", async () => {
+  it("does not register Zen when another provider is configured", async () => {
     const { providerId, modelId } = controller.settings.value;
     await controller.credentials.setApiKey(providerId, "fixture-key");
     await controller.initialize();
     expect(controller.state.settings).toMatchObject({ providerId, modelId });
-    expect(controller.providers.customEndpoint(zenId)?.models).toEqual(
-      OPENCODE_ZEN_DEFAULT_FREE_MODELS,
-    );
-    expect((await controller.providers.models.getAuth(zenId))?.auth.apiKey).toBe("public");
+    expect(controller.providers.customEndpoint(zenId)).toBeUndefined();
   });
 
   it("keeps every existing endpoint and the active keyless model at full capacity", async () => {
@@ -222,10 +202,9 @@ describe("OpenCode Zen onboarding", () => {
       providerId: "local-19",
       modelId: "custom-model",
     });
-    expect(controller.settings.value.customEndpoints.map(({ id }) => id)).toEqual([
-      zenId,
-      ...customEndpoints.map(({ id }) => id),
-    ]);
+    expect(controller.settings.value.customEndpoints.map(({ id }) => id)).toEqual(
+      customEndpoints.map(({ id }) => id),
+    );
   });
 
   it("streams through chat without Terminal and surfaces the network limit on the next turn", async () => {
@@ -259,6 +238,7 @@ describe("OpenCode Zen onboarding", () => {
       );
     });
     await controller.initialize();
+    await controller.installOpenCodeZen();
     expect(controller.state.settings).toMatchObject({ providerId: zenId, modelId: preferred });
     await controller.send("Hello");
     await vi.waitFor(

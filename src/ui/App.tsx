@@ -28,8 +28,10 @@ import type {
   MutationRequest,
   ProviderId,
   PublicAgentState,
+  RunFailureAction,
   WorkspaceInfo,
 } from "../core/types";
+import { t } from "../i18n";
 import { isLoopbackUrl, type CustomEndpoint } from "../providers/customEndpoints";
 import { providerDescriptors } from "../providers/providerRegistry";
 import { thinkingLevelsFor } from "../providers/thinkingLevels";
@@ -39,7 +41,7 @@ import { Combobox } from "./Combobox";
 import { Composer, UserMessage, type ComposerHandle } from "./Composer";
 import { CopyButton, copyText } from "./CopyButton";
 import { MessageAction, MessageMeta, VersionSwitcher } from "./MessageMeta";
-import { ErrorNotice } from "./ErrorNotice";
+import { ErrorNotice, type ErrorNoticeAction } from "./ErrorNotice";
 import { fadeInUp, fadeSlide } from "./motion";
 import { Markdown } from "./markdown";
 import { Sheet } from "./Sheet";
@@ -464,11 +466,11 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
   }, [controller]);
 
   const resetCooldowns = useCallback(async () => {
-    let message = "Bridge cooldowns reset. Network re-checked.";
+    let message = t("failure.resetBridgeToast");
     try {
       const ok = await controller.resetOpenCodeBridgeHealth({ restart: true });
       if (!ok) {
-        message = "Open a Terminal-backed folder to reset bridge health.";
+        message = t("failure.resetBridgeUnavailable");
       }
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
@@ -478,46 +480,129 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
     } catch {
       // The host toast bridge may be unavailable in a bare test or preview host.
     }
-  }, []);
+  }, [controller]);
+
+  const tryAnotherRoute = useCallback(async () => {
+    setRetrying(true);
+    try {
+      const name = await controller.failoverOpenCode();
+      try {
+        showToast(t("failure.switchedRoute", { name }));
+      } catch {
+        // The host toast bridge may be unavailable in a bare test or preview host.
+      }
+      await controller.continueRun();
+    } catch (error) {
+      try {
+        showToast(error instanceof Error ? error.message : String(error));
+      } catch {
+        // The host toast bridge may be unavailable in a bare test or preview host.
+      }
+    } finally {
+      setRetrying(false);
+    }
+  }, [controller]);
+
+  const setupBridge = useCallback(async () => {
+    setRetrying(true);
+    try {
+      await controller.repairOpenCodeBridge();
+      try {
+        showToast(t("failure.bridgeReadyToast"));
+      } catch {
+        // The host toast bridge may be unavailable in a bare test or preview host.
+      }
+    } catch (error) {
+      try {
+        showToast(error instanceof Error ? error.message : String(error));
+      } catch {
+        // The host toast bridge may be unavailable in a bare test or preview host.
+      }
+    } finally {
+      setRetrying(false);
+    }
+  }, [controller]);
 
   const isCooldownError = (message?: string, title?: string) =>
     /free usage limit|free[-_ ]?limit|FreeUsageLimitError|\b429\b|rate[ -]?limit|too many requests|quota exceed|resource_exhausted/i.test(
       `${title ?? ""}\n${message ?? ""}`,
     );
+  // Only the local bridge route has resettable bridge health; a direct Zen quota is not.
+  const bridgeRouteActive = state.settings?.providerId === "opencode-acode";
   const resetAction = () => ({
-    label: "Reset Cooldowns",
+    label: t("failure.resetBridge"),
     onClick: () => void resetCooldowns(),
   });
 
-  // The newest failure gets Retry (and Sign in for a rejected login) on whichever notice shows it.
-  const failure = !running && !state.recovery ? state.failure : undefined;
-  const failureActions = failure && {
-    title: failure.title,
-    action: failure.retryable
-      ? {
-          label: retrying ? "Retrying…" : "Retry",
-          disabled: retrying,
+  const actionFor = (id: RunFailureAction): ErrorNoticeAction | undefined => {
+    const busy = retrying || running;
+    switch (id) {
+      case "try-another-route":
+        return {
+          label: t("failure.tryAnotherRoute"),
+          disabled: busy,
+          onClick: () => void tryAnotherRoute(),
+        };
+      case "setup-bridge":
+        return {
+          label: t("failure.setupBridge"),
+          disabled: busy,
+          onClick: () => void setupBridge(),
+        };
+      case "wait-retry":
+        return {
+          label: t("failure.waitRetry"),
+          disabled: busy,
           onClick: () => void retryRun(),
-        }
-      : undefined,
-    secondaryAction: failure.signIn
-      ? { label: "Sign in", onClick: () => setSettingsOpen(true) }
-      : isCooldownError(failure.message, failure.title)
-        ? resetAction()
-        : undefined,
+        };
+      case "reset-bridge":
+        return { label: t("failure.resetBridge"), onClick: () => void resetCooldowns() };
+      case "resume":
+        return { label: t("failure.resume"), disabled: busy, onClick: () => void retryRun() };
+      case "compact-retry":
+        return {
+          label: t("failure.compactRetry"),
+          disabled: busy,
+          onClick: () => void retryRun(),
+        };
+      default:
+        return undefined;
+    }
   };
+
+  // The newest failure renders its actions from the failure contract, never from error text.
+  const failure = !running && !state.recovery ? state.failure : undefined;
+  const failureOffers = (failure?.actions ?? [])
+    .map(actionFor)
+    .filter((item): item is ErrorNoticeAction => Boolean(item));
+  const offeredActions: ErrorNoticeAction[] = [
+    ...(failure?.signIn
+      ? [{ label: t("failure.signIn"), onClick: () => setSettingsOpen(true) }]
+      : []),
+    ...(failureOffers.length
+      ? failureOffers
+      : failure?.retryable
+        ? [
+            {
+              label: retrying ? t("failure.retrying") : t("failure.retry"),
+              disabled: retrying,
+              onClick: () => void retryRun(),
+            },
+          ]
+        : []),
+  ];
   const noticeActionProps = (message?: string, title?: string) => {
     const base: {
       title?: string;
       action?: { label: string; onClick: () => void; disabled?: boolean };
       secondaryAction?: { label: string; onClick: () => void; disabled?: boolean };
-    } = failureActions ? { ...failureActions } : title ? { title } : {};
-    if (!isCooldownError(message, base.title ?? title)) return base;
-    if (base.secondaryAction) return base;
+    } = title ? { title } : {};
+    if (!bridgeRouteActive) return base;
+    if (!isCooldownError(message, title)) return base;
     return { ...base, secondaryAction: resetAction() };
   };
   const quotaResetProps = (message?: string) =>
-    isCooldownError(message) ? { secondaryAction: resetAction() } : {};
+    bridgeRouteActive && isCooldownError(message) ? { secondaryAction: resetAction() } : {};
   const stateErrorShown = Boolean(state.error && !turns.some((turn) => turn.error === state.error));
   const lastTurnError = turns[turns.length - 1]?.error;
 
@@ -723,7 +808,10 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
                   <ErrorNotice
                     message={turn.error}
                     {...(turnIndex === turns.length - 1 && !stateErrorShown
-                      ? noticeActionProps(turn.error)
+                      ? {
+                          ...noticeActionProps(turn.error),
+                          ...(failure ? { actions: offeredActions } : {}),
+                        }
                       : stateErrorShown && turnIndex === turns.length - 1
                         ? {}
                         : quotaResetProps(turn.error))}
@@ -753,12 +841,17 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
           </div>
         )}
         {stateErrorShown && (
-          <ErrorNotice message={state.error!} {...noticeActionProps(state.error)} />
+          <ErrorNotice
+            message={state.error!}
+            title={failure?.title}
+            {...(failure ? { actions: offeredActions } : noticeActionProps(state.error))}
+          />
         )}
         {failure && !stateErrorShown && !lastTurnError && (
           <ErrorNotice
+            title={failure.title}
             message={failure.message}
-            {...noticeActionProps(failure.message, failure.title)}
+            actions={offeredActions}
           />
         )}
         {state.recovery && (

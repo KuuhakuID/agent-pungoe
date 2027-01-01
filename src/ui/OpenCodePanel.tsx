@@ -1,9 +1,8 @@
-import { Play, Square, Terminal, Wand2, Wrench } from "lucide-preact";
+import { Play, Square, Terminal, Wrench } from "lucide-preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { AgentController } from "../app/agentController";
 import type { OpenCodeBridgeHealth } from "../opencode/bridgeSource";
 import type { OpenCodeStep } from "../opencode/runtime";
-import { OPENCODE_ZEN_PROVIDER_ID, zenHealthLabel, type ZenHealth } from "../opencode/zen";
 import { redactSecrets } from "../platform/secretRedaction";
 import { CopyButton } from "./CopyButton";
 import { Sheet } from "./Sheet";
@@ -38,9 +37,7 @@ export function OpenCodePanel({
   const [allowBash, setAllowBash] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
   const [installNode, setInstallNode] = useState(true);
-  const [connecting, setConnecting] = useState<"zen" | "bridge" | "repair" | "failover" | null>(
-    null,
-  );
+  const [connecting, setConnecting] = useState<"bridge" | "repair" | "failover" | null>(null);
   const [busy, setBusy] = useState<"prepare" | "run" | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -48,26 +45,10 @@ export function OpenCodePanel({
   const [steps, setSteps] = useState<OpenCodeStep[]>([]);
   const [startedAt, setStartedAt] = useState(0);
   const [elapsed, setElapsed] = useState(0);
-  const [zenProbe, setZenProbe] = useState<ZenHealth>();
   const [bridgeHealth, setBridgeHealth] = useState<OpenCodeBridgeHealth>();
-  const latestZen = useMemo(() => {
-    for (let i = state.messages.length - 1; i >= 0; i--) {
-      const message = state.messages[i];
-      if (message?.role === "assistant" && message.provider === OPENCODE_ZEN_PROVIDER_ID)
-        return message;
-    }
-  }, [state.messages]);
-  const zenHealth = zenHealthLabel(
-    zenProbe ?? "Offline (Cached)",
-    (state.settings.providerId === OPENCODE_ZEN_PROVIDER_ID ? state.error : undefined) ??
-      latestZen?.errorMessage,
-  );
 
   useEffect(() => {
     let active = true;
-    void controller.getZenHealth().then((health) => {
-      if (active) setZenProbe(health);
-    });
     void controller.getOpenCodeBridgeHealth().then((health) => {
       if (active) setBridgeHealth(health);
     });
@@ -88,11 +69,6 @@ export function OpenCodePanel({
     setError("");
     setStatus("");
     try {
-      if (target === "zen") {
-        await controller.installOpenCodeZen();
-        onClose();
-        return;
-      }
       if (target === "repair") {
         const health = await controller.repairOpenCodeBridge();
         setBridgeHealth(health);
@@ -197,23 +173,6 @@ export function OpenCodePanel({
 
           <div class="oc-body">
             <div class="diagnostics-row">
-              <span
-                class="health-badge"
-                data-health={zenHealth === "Zen Ready" ? "ok" : "warn"}
-                role="status"
-              >
-                {zenProbe || zenHealth === "429 Rate Limited" ? zenHealth : "Checking Zen…"}
-              </span>
-              <button
-                type="button"
-                class="sovereign-chip"
-                disabled={Boolean(connecting || busy || state.status === "running")}
-                onClick={() => void connect("failover")}
-              >
-                {connecting === "failover" ? "Switching…" : "Failover"}
-              </button>
-            </div>
-            <div class="diagnostics-row">
               <BridgeHealthStatus health={bridgeHealth} />
               <button
                 type="button"
@@ -227,15 +186,6 @@ export function OpenCodePanel({
             <div class="oc-official">
               <button
                 type="button"
-                class="oc-official-btn"
-                onClick={() => void connect("zen")}
-                disabled={Boolean(connecting || busy)}
-              >
-                <Wand2 size={15} strokeWidth={2} aria-hidden="true" />
-                {connecting === "zen" ? "Connecting to Zen…" : "Use OpenCode Zen (Free — No Setup)"}
-              </button>
-              <button
-                type="button"
                 class="oc-official-btn oc-bridge-btn"
                 onClick={() => void connect("bridge")}
                 disabled={Boolean(connecting || busy)}
@@ -246,9 +196,10 @@ export function OpenCodePanel({
                   : "Use OpenCode Bridge (Local CLI)"}
               </button>
               <span>
-                Zen works in any Acode folder with internet access. Free use has a daily limit per
-                network. Bridge requires a Terminal-backed folder with <code>opencode</code>{" "}
-                installed.
+                OpenCode Bridge runs the official <code>opencode</code> CLI in this
+                Terminal-backed folder. It is prepared automatically when you send a message
+                from a folder with a shell; a folder without a shell can still use another
+                configured provider or API key.
               </span>
             </div>
 

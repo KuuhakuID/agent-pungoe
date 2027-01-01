@@ -58,8 +58,11 @@ import {
 } from "../core/catalogSync";
 import { sovereignSettings } from "../core/sovereignSettings";
 import { getAutoRecoveryLog } from "../core/autoRecovery";
+import type { RouteHealthEntry } from "../core/routeHealth";
+import { resetSharedRouteHealth, routeHealthEntries } from "../core/routeHealthRuntime";
 import { fallbackChain, nextInChain } from "../core/omniModelRouter";
 import type { OpenCodeRunResult, OpenCodeTaskOptions } from "../opencode/runtime";
+import type { BridgeReadiness } from "../opencode/bridgePreflight";
 import {
   OPENCODE_BRIDGE_BASE_URL,
   OPENCODE_BRIDGE_NAME,
@@ -72,7 +75,6 @@ import {
   OPENCODE_ZEN_PROVIDER_ID,
   OPENCODE_ZEN_PUBLIC_KEY,
   fetchZenFreeModels,
-  isZenFreeModel,
   probeZenHealth,
   zenEndpoint,
   zenRateLimitGuidance,
@@ -220,11 +222,11 @@ export class AgentController {
     } else if (pending) await this.credentials.clearPendingSignIn("openrouter", pending.state);
     await this.#sessionStore.hydrate();
     try {
-      await this.providers.restoreCatalogs();
-    } catch (error) {
+    await this.providers.restoreCatalogs();
+  } catch (error) {
       console.warn("Cached Pi model catalogs could not be restored", error);
     }
-    await this.#registerOpenCodeZen().catch(() => console.warn("OpenCode Zen setup failed"));
+    this.#removeLegacyZenEndpoint();
     const availableModels = await this.providers.refreshModelAvailability(
       this.settings.value.providerId,
     );
@@ -264,7 +266,6 @@ export class AgentController {
     void this.syncModelCatalogs().catch((error) =>
       console.warn("Sovereign catalog auto-sync failed", error),
     );
-    void this.#refreshZenModels().catch(() => undefined);
   }
 
   async send(
@@ -284,7 +285,31 @@ export class AgentController {
     if (this.settings.value.blockImages && attached.length)
       throw new Error("Images are blocked in Pi settings.");
     if (!prompt && !attached.length) return;
-    const { providerId } = session.model;
+    let { providerId } = session.model;
+    const currentAuthed = await this.providers.models
+      .checkAuth(providerId)
+      .catch(() => false);
+    const wantsBridge =
+      providerId === OPENCODE_ZEN_PROVIDER_ID ||
+      (providerId === DEFAULT_SETTINGS.providerId && !currentAuthed);
+    if (
+      wantsBridge &&
+      sovereignSettings().value.autoSwitchZenToBridge &&
+      session.hasTerminalShell()
+    ) {
+      // Bridge-first: a Terminal-backed workspace with the official OpenCode CLI uses the
+      // local bridge as the primary route, so an exhausted Zen free limit does not cost a
+      // failed first request. A failed setup keeps the Zen direct route and is not fatal.
+      try {
+        const switched = await this.switchZenToBridge(session.model.modelId);
+        if (switched) {
+          providerId = OPENCODE_BRIDGE_PROVIDER_ID;
+          this.#removeLegacyZenEndpoint();
+        }
+      } catch (error) {
+        console.warn("Sovereign bridge-first switch failed; trying Zen direct", error);
+      }
+    }
     if (providerId === OPENCODE_BRIDGE_PROVIDER_ID) {
       await session.openCodeBridgeSetup(true).catch((error) => {
         console.warn("Sovereign OpenCode bridge auto-start failed", error);
@@ -535,59 +560,21 @@ export class AgentController {
     });
   }
 
-  async #registerOpenCodeZen(): Promise<void> {
-    const { providerId, modelId, customEndpoints } = this.settings.value;
-    if (this.providers.customEndpoint(OPENCODE_ZEN_PROVIDER_ID)) return;
-    await this.#ensureZenCredential();
-    const fresh =
-      !customEndpoints.length &&
-      !this.#sessionStore.list().length &&
-      providerId === DEFAULT_SETTINGS.providerId &&
-      modelId === DEFAULT_SETTINGS.modelId &&
-      !(await this.hasCredential(providerId)) &&
-      !(await this.providers.models.checkAuth(providerId).catch(() => true));
-    if (this.#disposed || this.providers.customEndpoint(OPENCODE_ZEN_PROVIDER_ID)) return;
-    const endpoint = zenEndpoint(OPENCODE_ZEN_DEFAULT_FREE_MODELS);
-    const latest = this.settings.value;
-    this.settings.update({
-      customEndpoints: upsertCustomEndpoint(latest.customEndpoints, endpoint),
-      ...(fresh &&
-      !latest.customEndpoints.length &&
-      latest.providerId === providerId &&
-      latest.modelId === modelId
-        ? { providerId: endpoint.id, modelId: endpoint.models[0]! }
-        : {}),
-    });
-  }
-
-  async #refreshZenModels(): Promise<void> {
-    const id = OPENCODE_ZEN_PROVIDER_ID;
-    const initial = this.providers.customEndpoint(id);
-    if (
-      initial?.baseUrl !== OPENCODE_ZEN_BASE_URL ||
-      initial.fetchModels ||
-      !initial.models.every(isZenFreeModel)
-    )
-      return;
-    const models = await fetchZenFreeModels(nativeFetch);
-    if (this.#disposed || models === OPENCODE_ZEN_DEFAULT_FREE_MODELS) return;
+  /** Drop the legacy auto-created Zen free endpoint once the bridge is the active route. */
+  #removeLegacyZenEndpoint(): void {
     const settings = this.settings.value;
-    const endpoint = settings.customEndpoints.find((item) => item.id === id);
-    if (
-      endpoint?.baseUrl !== OPENCODE_ZEN_BASE_URL ||
-      endpoint.fetchModels ||
-      endpoint.headers?.["x-opencode-session"] !== initial.headers?.["x-opencode-session"] ||
-      endpoint.models.join(" ") !== initial.models.join(" ") ||
-      endpoint.models.join(" ") === models.join(" ") ||
-      [settings, this.#model()].some(
-        (selection) => selection.providerId === id && !models.includes(selection.modelId),
-      )
-    )
-      return;
+    const zen = settings.customEndpoints.find(
+      (item) => item.id === OPENCODE_ZEN_PROVIDER_ID,
+    );
+    if (!zen || zen.baseUrl !== OPENCODE_ZEN_BASE_URL) return;
+    if (settings.providerId === OPENCODE_ZEN_PROVIDER_ID) return;
     this.settings.update({
-      customEndpoints: upsertCustomEndpoint(settings.customEndpoints, { ...endpoint, models }),
+      customEndpoints: settings.customEndpoints.filter(
+        (item) => item.id !== OPENCODE_ZEN_PROVIDER_ID,
+      ),
     });
-    if (this.#model().providerId === id) this.#refreshModels();
+    this.providers.syncCustomEndpoints();
+    this.#refreshModels();
   }
 
   async installOpenCodeZen(): Promise<{
@@ -689,6 +676,7 @@ export class AgentController {
     if (this.#activeSession() === session && !this.#disposed) {
       this.#state.model = model;
       this.settings.update(selection);
+      this.#removeLegacyZenEndpoint();
       this.#refreshModels();
     }
     return {
@@ -705,6 +693,51 @@ export class AgentController {
 
   getOpenCodeBridgeHealth(): Promise<OpenCodeBridgeHealth> {
     return this.#activeSession()?.getOpenCodeBridgeHealth() ?? probeOpenCodeBridgeHealth();
+  }
+
+  /** Same structured preflight used by auto-recovery, the setup action, and Device Doctor. */
+  async getBridgeReadiness(refresh = false): Promise<BridgeReadiness> {
+    const session = this.#activeSession();
+    if (session) return session.getBridgeReadiness(refresh);
+    return {
+      ok: false,
+      code: "no_shell",
+      detail: "Open a Terminal-backed folder to check the OpenCode Bridge.",
+      checkedAt: Date.now(),
+    };
+  }
+
+  /** Shared route health across sessions and subagents, newest first. */
+  async getRouteHealth(): Promise<RouteHealthEntry[]> {
+    return routeHealthEntries();
+  }
+
+  /** Route health plus free/paid from provider/model metadata (never from the model name). */
+  async getRouteHealthView(): Promise<Array<RouteHealthEntry & { free?: boolean }>> {
+    const entries = await routeHealthEntries();
+    return entries.map((entry) => {
+      let free: boolean | undefined;
+      try {
+        const model = this.providers.resolveModel(entry.providerId, entry.modelId);
+        const cost = (model as { cost?: { input?: number; output?: number } }).cost;
+        if (cost) free = (cost.input ?? 0) <= 0 && (cost.output ?? 0) <= 0;
+      } catch {
+        free = undefined;
+      }
+      if (
+        entry.providerId === OPENCODE_ZEN_PROVIDER_ID ||
+        entry.providerId === OPENCODE_BRIDGE_PROVIDER_ID
+      ) {
+        free = true;
+      }
+      return { ...entry, free };
+    });
+  }
+
+  /** Explicit user action: clear quarantine for every route. */
+  async resetRouteHealth(): Promise<RouteHealthEntry[]> {
+    await resetSharedRouteHealth();
+    return routeHealthEntries();
   }
 
   async resetOpenCodeBridgeHealth(options?: { restart?: boolean }): Promise<boolean> {

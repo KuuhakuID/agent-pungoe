@@ -10,15 +10,19 @@ import { t } from "../i18n";
 
 export const FIRST_RUN_TOUR_STORAGE_KEY = "id.kuuhakuid.pungoe.firstRunTour.completed";
 export const FIRST_RUN_TOUR_STEP_COUNT = 3;
-export const FIRST_RUN_TOUR_STEP_IDS = ["opencode-zen", "non-root-uid-2000", "shadow-git"] as const;
+export const FIRST_RUN_TOUR_STEP_IDS = [
+  "opencode-bridge",
+  "non-root-uid-2000",
+  "shadow-git",
+] as const;
 
 export const FIRST_RUN_TOUR_STEPS = [
   {
-    id: "opencode-zen",
+    id: "opencode-bridge",
     titleKey: "tour.step1.title",
     bodyKey: "tour.step1.body",
-    title: "OpenCode Zen Free is ready",
-    body: "Chat with free hosted models out of the box. Open the OpenCode panel whenever you are ready.",
+    title: "OpenCode Bridge is ready",
+    body: "Chat through the official OpenCode CLI bridge in Terminal-backed folders. It is prepared automatically when you send a message.",
   },
   {
     id: "non-root-uid-2000",

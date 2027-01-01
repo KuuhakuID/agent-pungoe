@@ -34,6 +34,7 @@ export default defineConfig({
     // Elo's browser ESM uses extensionless relative imports, resolved by esbuild in production.
     server: { deps: { inline: ["@elo-ads/web-sdk"] } },
     include: ["tests/**/*.test.ts"],
+    setupFiles: ["./tests/setup.ts"],
     environment: "node",
   },
 });

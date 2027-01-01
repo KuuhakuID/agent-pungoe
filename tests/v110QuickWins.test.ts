@@ -209,7 +209,8 @@ it("distinguishes Zen readiness, cached fallback, and the latest quota signal", 
   await expect(probeZenHealth(fetchCatalog)).resolves.toBe("Offline (Cached)");
   fetchCatalog.mockResolvedValueOnce(new Response(null, { status: 429 }));
   await expect(probeZenHealth(fetchCatalog)).resolves.toBe("429 Rate Limited");
-  expect(zenHealthLabel("Zen Ready", zenRateLimitGuidance({ status: 429 }))).toBe(
+  expect(zenHealthLabel("Zen Ready", zenRateLimitGuidance({ status: 429 }))).toBe("Zen Ready");
+  expect(zenHealthLabel("Offline (Cached)", zenRateLimitGuidance({ status: 429 }))).toBe(
     "429 Rate Limited",
   );
   expect(zenHealthLabel("Zen Ready", "HTTP 503")).toBe("Zen Ready");
@@ -230,4 +231,67 @@ it("gives sovereign tools readable WorkLog labels", () => {
     presentTool("codemode", { code: "await tools.device_adb({ action: 'status' });" }),
   ).toEqual({ kind: "other", label: "Ran a script", detail: "device_adb" });
   expect(toolDisplayName("acode_run_command")).toBe("Acode run command");
+});
+
+it("summarizes recovery decisions, route health, and bridge readiness with redaction", () => {
+  const report = buildDiagnosticsReport({
+    timestamp: "2025-12-29T01:02:03.000Z",
+    boot: { startedAt: 1, totalMs: 12.5, marks: [] },
+    settings: {},
+    recoveryLog: [
+      { timestamp: 1766970000000, action: "stop", reason: "r1-old" },
+      { timestamp: 1766970001000, action: "stop", reason: "r2-old" },
+      { timestamp: 1766970002000, action: "stop", reason: "r3" },
+      { timestamp: 1766970003000, action: "stop", reason: "r4" },
+      { timestamp: 1766970004000, action: "stop", reason: "r5" },
+      { timestamp: 1766970005000, action: "stop", reason: "r6" },
+      {
+        timestamp: 1766970006000,
+        action: "switch-to-bridge",
+        reason: "r7 quota at 10.0.0.7 token=opaque-recovery",
+        providerId: "opencode-zen",
+      },
+    ],
+    routeHealth: [
+      {
+        key: "route-key",
+        profileId: "default",
+        providerId: "opencode-zen",
+        modelId: "big-pickle",
+        credentialRef: "default",
+        failures: 3,
+        lastFailureKind: "free-quota",
+        lastSuccessAt: 1766970000000,
+        lastFailureAt: 1766970100000,
+        quarantinedUntilMs: 1766973600000,
+        updatedAt: 1766970100000,
+        free: true,
+      },
+    ],
+    bridgeReadiness: {
+      ok: false,
+      code: "auth_mismatch",
+      detail: "Bridge rejected token=opaque-bridge-token from 10.0.0.7",
+      checkedAt: 1766970100000,
+    },
+  });
+  expect(report).toContain("## Recovery decisions");
+  expect(report).toContain("### Recent auto-recovery (up to 5, newest first)");
+  expect(report).toContain("switch-to-bridge");
+  expect(report).toContain("r7 quota at [REDACTED_IP] token=[REDACTED]");
+  expect(report).toContain("provider opencode-zen");
+  expect(report).toContain("r3");
+  expect(report.indexOf("r7 quota")).toBeLessThan(report.indexOf("r6"));
+  expect(report).not.toContain("r1-old");
+  expect(report).not.toContain("r2-old");
+  expect(report).toContain("Recorded routes: 1");
+  expect(report).toContain("Cooling down: 1");
+  expect(report).toContain("Last failure kinds: free-quota x1");
+  expect(report).toContain(
+    "opencode-zen / big-pickle · free · cooling down · failures: 3 · last failure: free-quota",
+  );
+  expect(report).toContain("next try: 2025-12-29T02:00:00.000Z");
+  expect(report).toContain("- Code: auth_mismatch");
+  expect(report).toContain("- Detail: Bridge rejected token=[REDACTED] from [REDACTED_IP]");
+  expect(report).not.toMatch(/opaque-recovery|opaque-bridge-token|10\.0\.0\.7/);
 });

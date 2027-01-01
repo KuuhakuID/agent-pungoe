@@ -1,5 +1,7 @@
 const CHARS_PER_TOKEN = 4;
 const MIDDLE_MARKER = "…";
+const MIN_TOKEN_FACTOR = 0.5;
+const MAX_TOKEN_FACTOR = 2.5;
 
 export function estimateTokens(text: string): number {
   let ascii = 0;
@@ -9,6 +11,65 @@ export function estimateTokens(text: string): number {
     else ascii += 1;
   }
   return Math.ceil(ascii / CHARS_PER_TOKEN + wide);
+}
+
+/** Clamp a token multiplier into a sane band; non-positive or non-finite values fall back. */
+function clampTokenFactor(value: number, fallback = 1): number {
+  if (!Number.isFinite(value) || value <= 0) return fallback;
+  return Math.min(MAX_TOKEN_FACTOR, Math.max(MIN_TOKEN_FACTOR, value));
+}
+
+function scaleTokens(estimated: number, factor: number): number {
+  const safe = Number.isFinite(estimated) && estimated > 0 ? estimated : 0;
+  return Math.ceil(safe * factor);
+}
+
+/**
+ * Pure calibration step: turn a provider-reported token count into the next multiplier
+ * for the local char estimate. Without `previousFactor` the clamped ratio is returned
+ * directly; with it, the ratio moves halfway from the previous factor (bounded EMA).
+ * Non-positive or non-finite observations keep the previous factor (char-estimate fallback).
+ */
+export function calibrateEstimate(
+  estimated: number,
+  actual: number,
+  previousFactor?: number,
+): number {
+  const previous = clampTokenFactor(previousFactor ?? 1);
+  if (!Number.isFinite(estimated) || estimated <= 0 || !Number.isFinite(actual) || actual <= 0) {
+    return previous;
+  }
+  const ratio = actual / estimated;
+  if (previousFactor === undefined) return clampTokenFactor(ratio, previous);
+  return clampTokenFactor(previous + (ratio - previous) * 0.5, previous);
+}
+
+export type TokenCalibrator = {
+  /** Feed provider-reported usage and return the updated multiplier. */
+  observe(estimated: number, actual: number): number;
+  /** Scale a local estimate by the current multiplier (ceil), char estimate as fallback. */
+  estimate(estimated: number): number;
+  readonly factor: number;
+};
+
+/** Bounded moving token calibration, seeded with an optional initial multiplier. */
+export function createTokenCalibrator(initial = 1): TokenCalibrator {
+  let factor = clampTokenFactor(initial, 1);
+  const calibrator = {
+    observe(estimated: number, actual: number): number {
+      factor = calibrateEstimate(estimated, actual, factor);
+      return factor;
+    },
+    estimate(estimated: number): number {
+      return scaleTokens(estimated, factor);
+    },
+  };
+  Object.defineProperty(calibrator, "factor", {
+    get: () => factor,
+    enumerable: true,
+    configurable: true,
+  });
+  return calibrator as TokenCalibrator;
 }
 
 function takeHead(text: string, length: number): string {
@@ -59,22 +120,38 @@ export function fitTextToBudget(
   return { text: fitted, truncated: true, estimatedTokens: fittedEstimate };
 }
 
+export type ContextPlan = {
+  safeInputTokens: number;
+  warningTokens: number;
+  compactTargetTokens: number;
+  readonly outputReserveTokens: number;
+};
+
 /** Reserve up to a quarter of the window (at most 4,096 tokens) for output by default. */
 export function computeContextPlan(
   contextWindow: number,
   reserveOutputTokens?: number,
-): { safeInputTokens: number; warningTokens: number; compactTargetTokens: number } {
+): ContextPlan {
   const window = Number.isFinite(contextWindow) ? Math.max(0, Math.floor(contextWindow)) : 0;
   const reserve = Math.max(
     0,
     Math.ceil(reserveOutputTokens ?? Math.min(Math.floor(window / 4), 4096)) || 0,
   );
   const safeInputTokens = Math.max(0, window - reserve);
-  return {
+  const plan = {
     safeInputTokens,
     warningTokens: Math.floor(safeInputTokens * 0.85),
     compactTargetTokens: Math.floor(safeInputTokens * 0.65),
-  };
+  } as ContextPlan;
+  // Older tests pin the three enumerable fields with toEqual, so expose the reserve
+  // additively as a readable (non-enumerable) property.
+  Object.defineProperty(plan, "outputReserveTokens", {
+    value: reserve,
+    enumerable: false,
+    writable: false,
+    configurable: true,
+  });
+  return plan;
 }
 
 function estimateContentTokens(content: unknown): number {
@@ -123,6 +200,8 @@ export type FitMessagesOptions = {
   outputReserve?: number;
   outputFloor?: number;
   compactAt?: number;
+  /** Calibrated token multiplier (e.g. from createTokenCalibrator) applied to char estimates. */
+  tokenFactor?: number;
 };
 
 export type FitMessagesResult<T> = T[] & {
@@ -169,6 +248,128 @@ function noticeFor<T>(elided: number): T {
   } as unknown as T;
 }
 
+type UnknownRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): UnknownRecord | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as UnknownRecord)
+    : undefined;
+}
+
+function messageRole(message: unknown): string | undefined {
+  const record = asRecord(message);
+  return record && typeof record.role === "string" ? record.role : undefined;
+}
+
+type MessageToolRefs = {
+  uses: string[];
+  results: string[];
+};
+
+/** Collect OpenAI `tool_calls` / `tool_call_id` and Anthropic content-part tool references. */
+function collectMessageToolRefs(message: unknown): MessageToolRefs {
+  const record = asRecord(message);
+  const refs: MessageToolRefs = { uses: [], results: [] };
+  if (!record) return refs;
+  if (Array.isArray(record.tool_calls)) {
+    for (const call of record.tool_calls) {
+      const callRecord = asRecord(call);
+      if (callRecord && typeof callRecord.id === "string") refs.uses.push(callRecord.id);
+    }
+  }
+  if (
+    (record.role === "tool" || record.role === "function") &&
+    typeof record.tool_call_id === "string"
+  ) {
+    refs.results.push(record.tool_call_id);
+  }
+  if (Array.isArray(record.content)) {
+    for (const part of record.content) {
+      const partRecord = asRecord(part);
+      if (!partRecord) continue;
+      if (partRecord.type === "tool_use" && typeof partRecord.id === "string") {
+        refs.uses.push(partRecord.id);
+      }
+      if (partRecord.type === "tool_result" && typeof partRecord.tool_use_id === "string") {
+        refs.results.push(partRecord.tool_use_id);
+      }
+    }
+  }
+  return refs;
+}
+
+type ToolPairIndex = {
+  messageUses: string[][];
+  messageResults: string[][];
+  useIndices: Map<string, number[]>;
+  resultIndices: Map<string, number[]>;
+};
+
+function addMessageIndex(map: Map<string, number[]>, id: string, index: number): void {
+  const existing = map.get(id);
+  if (existing) existing.push(index);
+  else map.set(id, [index]);
+}
+
+function buildToolPairIndex(messages: readonly unknown[]): ToolPairIndex {
+  const messageUses: string[][] = [];
+  const messageResults: string[][] = [];
+  const useIndices = new Map<string, number[]>();
+  const resultIndices = new Map<string, number[]>();
+  messages.forEach((message, index) => {
+    const refs = collectMessageToolRefs(message);
+    messageUses.push(refs.uses);
+    messageResults.push(refs.results);
+    for (const id of new Set(refs.uses)) addMessageIndex(useIndices, id, index);
+    for (const id of new Set(refs.results)) addMessageIndex(resultIndices, id, index);
+  });
+  return { messageUses, messageResults, useIndices, resultIndices };
+}
+
+/**
+ * Close a kept-message set under tool pairing: a kept tool_use pulls its later results,
+ * and a kept tool_result pulls its earlier use. A pair is therefore never split.
+ */
+function expandToolPairs(seed: Iterable<number>, index: ToolPairIndex): Set<number> {
+  const kept = new Set<number>(seed);
+  const queue = [...kept];
+  while (queue.length > 0) {
+    const current = queue.pop() as number;
+    for (const id of index.messageResults[current] ?? []) {
+      for (const useIndex of index.useIndices.get(id) ?? []) {
+        if (useIndex < current && !kept.has(useIndex)) {
+          kept.add(useIndex);
+          queue.push(useIndex);
+        }
+      }
+    }
+    for (const id of index.messageUses[current] ?? []) {
+      for (const resultIndex of index.resultIndices.get(id) ?? []) {
+        if (resultIndex > current && !kept.has(resultIndex)) {
+          kept.add(resultIndex);
+          queue.push(resultIndex);
+        }
+      }
+    }
+  }
+  return kept;
+}
+
+/** Messages holding a tool_use that has no later matching tool_result (an unfinished pair). */
+function pendingToolUseMessages(index: ToolPairIndex): Set<number> {
+  const pending = new Set<number>();
+  index.messageUses.forEach((ids, messageIndex) => {
+    for (const id of ids) {
+      const results = index.resultIndices.get(id) ?? [];
+      if (!results.some((resultIndex) => resultIndex > messageIndex)) {
+        pending.add(messageIndex);
+        break;
+      }
+    }
+  });
+  return pending;
+}
+
 function fitMessageTail<T>(message: T, maxTokens: number): T {
   const budget = Math.max(0, Math.floor(maxTokens) || 0);
   if (!message || typeof message !== "object") return message;
@@ -181,31 +382,53 @@ function fitMessageTail<T>(message: T, maxTokens: number): T {
     const parts = record.content;
     const kept: unknown[] = [];
     let remaining = budget;
+    let overflowed = false;
     for (let index = parts.length - 1; index >= 0; index--) {
       const part = parts[index];
+      const partRecord = asRecord(part);
+      // Tool-call structures are never dropped or rewritten; only text is trimmed.
+      const structural =
+        partRecord !== undefined &&
+        (partRecord.type === "tool_use" || partRecord.type === "tool_result");
+      if (overflowed && !structural) continue;
       if (typeof part === "string") {
-        if (estimateTokens(part) <= remaining) {
+        const tokens = estimateTokens(part);
+        if (tokens <= remaining) {
           kept.unshift(part);
-          remaining -= estimateTokens(part);
+          remaining -= tokens;
         } else {
           const fitted = fitTextToBudget(part, remaining, "tail").text;
           kept.unshift(fitted);
           remaining = 0;
-          break;
+          overflowed = true;
         }
         continue;
       }
-      if (!part || typeof part !== "object") continue;
-      const partRecord = part as Record<string, unknown>;
+      if (!partRecord) continue;
+      if (partRecord.type === "tool_use") {
+        kept.unshift(part);
+        continue;
+      }
+      if (partRecord.type === "tool_result") {
+        // Keep the wrapper (type, tool_use_id, is_error); trim only its nested content.
+        const nested = fitMessageTail({ content: partRecord.content }, remaining) as {
+          content?: unknown;
+        };
+        const rebuilt = { ...partRecord, content: nested.content };
+        kept.unshift(rebuilt);
+        remaining = Math.max(0, remaining - estimateMessageTokens(rebuilt));
+        continue;
+      }
       if (typeof partRecord.text === "string") {
-        if (estimateTokens(partRecord.text) <= remaining) {
+        const tokens = estimateTokens(partRecord.text);
+        if (tokens <= remaining) {
           kept.unshift(part);
-          remaining -= estimateTokens(partRecord.text);
+          remaining -= tokens;
         } else {
           const fitted = fitTextToBudget(partRecord.text, remaining, "tail").text;
           kept.unshift({ ...partRecord, text: fitted });
           remaining = 0;
-          break;
+          overflowed = true;
         }
       } else {
         const tokens = estimateMessageTokens(part);
@@ -227,6 +450,9 @@ function fitMessageTail<T>(message: T, maxTokens: number): T {
 /**
  * Keep the anchor/first message plus newest turns within the context budget. When older
  * messages are dropped, inserts a context-guard notice; an oversized newest turn is tail-trimmed.
+ * Tool pairs are trimmed as a unit: a kept tool_use keeps its results and a kept tool_result
+ * keeps its use. System messages and unfinished (pending) tool_use messages are never elided,
+ * and newest-message trimming only rewrites text, never tool-call structures.
  */
 export function fitMessagesToBudget<T>(
   messages: readonly T[],
@@ -248,9 +474,20 @@ export function fitMessagesToBudget<T>(
     options.compactAt !== undefined && Number.isFinite(options.compactAt)
       ? Math.max(0, Math.min(1, options.compactAt))
       : 0.92;
+  const tokenFactor =
+    options.tokenFactor !== undefined &&
+    Number.isFinite(options.tokenFactor) &&
+    options.tokenFactor > 0
+      ? options.tokenFactor
+      : 1;
   const budget = Math.max(0, Math.floor(Math.max(0, window - reserve) * compactAt));
 
-  const total = original.reduce((sum, message) => sum + estimateMessageTokens(message), 0);
+  const listTokens = original.map((message) =>
+    scaleTokens(estimateMessageTokens(message), tokenFactor),
+  );
+  const tokenCost = (message: T): number =>
+    scaleTokens(estimateMessageTokens(message), tokenFactor);
+  const total = listTokens.reduce((sum, value) => sum + value, 0);
   if (original.length === 0) {
     return attachResult([], { truncated: false, estimatedTokens: 0, elidedCount: 0 });
   }
@@ -262,61 +499,418 @@ export function fitMessagesToBudget<T>(
     });
   }
   if (original.length === 1) {
-    const trimmed = fitMessageTail(original[0], budget);
+    const trimmed = fitMessageTail(original[0], Math.floor(budget / tokenFactor));
     const list = [trimmed];
     return attachResult(list, {
       truncated: true,
-      estimatedTokens: estimateMessageTokens(trimmed),
+      estimatedTokens: tokenCost(trimmed),
       elidedCount: 0,
     });
   }
 
   const anchor = original[0];
-  const rest = original.slice(1);
-  const anchorTokens = estimateMessageTokens(anchor);
-  const tailTokens = rest.map((message) => estimateMessageTokens(message));
-  const suffix: number[] = Array.from({ length: rest.length + 1 }, () => 0);
-  for (let index = rest.length - 1; index >= 0; index--) {
-    suffix[index] = suffix[index + 1] + tailTokens[index];
-  }
+  const len = original.length;
+  const newestIndex = len - 1;
+  const pairIndex = buildToolPairIndex(original);
 
-  let chosenK = 0;
+  // Never elide the anchor, system messages, or unfinished (pending) tool_use messages.
+  const protectedIndices = new Set<number>([0]);
+  for (let index = 0; index < len; index++) {
+    if (messageRole(original[index]) === "system") protectedIndices.add(index);
+  }
+  for (const index of pendingToolUseMessages(pairIndex)) protectedIndices.add(index);
+  const baseKept = expandToolPairs(protectedIndices, pairIndex);
+
+  let chosenKept: Set<number> | undefined;
+  let chosenNotice: T | undefined;
+  let chosenCost = 0;
   let chosenElided = 0;
-  for (let k = rest.length - 1; k >= 1; k--) {
-    const elided = rest.length - k;
+  for (let k = len - 2; k >= 1; k--) {
+    const seed = new Set<number>(baseKept);
+    for (let index = len - k; index < len; index++) seed.add(index);
+    const kept = expandToolPairs(seed, pairIndex);
+    const elided = len - kept.size;
+    if (elided <= 0) continue;
     const notice = noticeFor<T>(elided);
-    const cost = anchorTokens + estimateMessageTokens(notice) + suffix[rest.length - k];
+    let cost = tokenCost(notice);
+    for (const index of kept) cost += listTokens[index];
     if (cost <= budget) {
-      chosenK = k;
+      chosenKept = kept;
+      chosenNotice = notice;
+      chosenCost = cost;
       chosenElided = elided;
       break;
     }
   }
 
-  if (chosenK >= 1) {
-    const notice = noticeFor<T>(chosenElided);
-    const keptTail = rest.slice(rest.length - chosenK);
-    const list = [anchor, notice, ...keptTail];
+  if (chosenKept && chosenNotice && chosenElided > 0) {
+    const list: T[] = [anchor, chosenNotice];
+    for (let index = 1; index < len; index++) {
+      if (chosenKept.has(index)) list.push(original[index]);
+    }
     return attachResult(list, {
       truncated: true,
-      estimatedTokens: list.reduce((sum, message) => sum + estimateMessageTokens(message), 0),
+      estimatedTokens: chosenCost,
       elidedCount: chosenElided,
     });
   }
 
-  const newest = rest[rest.length - 1];
-  const elided = rest.length - 1;
+  // Fallback: keep the protected core and the newest message, and tail-trim only the newest.
+  const seed = new Set<number>(baseKept);
+  seed.add(newestIndex);
+  const kept = expandToolPairs(seed, pairIndex);
+  const elided = len - kept.size;
   const notice = elided > 0 ? noticeFor<T>(elided) : undefined;
-  const overhead = anchorTokens + (notice ? estimateMessageTokens(notice) : 0);
-  const remaining = Math.max(0, budget - overhead);
+  let remaining = budget - listTokens[0] - (notice ? tokenCost(notice) : 0);
+  const keptBeforeNewest: number[] = [];
+  for (let index = 1; index < newestIndex; index++) {
+    if (!kept.has(index)) continue;
+    keptBeforeNewest.push(index);
+    remaining -= listTokens[index];
+  }
+  remaining = Math.max(0, remaining);
+  const newest = original[newestIndex];
   const keptNewest =
-    estimateMessageTokens(newest) > remaining ? fitMessageTail(newest, remaining) : newest;
-  const list = [...(notice ? [anchor, notice] : [anchor]), keptNewest];
+    listTokens[newestIndex] > remaining
+      ? fitMessageTail(newest, Math.floor(remaining / tokenFactor))
+      : newest;
+  const list: T[] = [anchor];
+  if (notice) list.push(notice);
+  for (const index of keptBeforeNewest) list.push(original[index]);
+  list.push(keptNewest);
   return attachResult(list, {
     truncated: true,
-    estimatedTokens: list.reduce((sum, message) => sum + estimateMessageTokens(message), 0),
+    estimatedTokens: list.reduce((sum, message) => sum + tokenCost(message), 0),
     elidedCount: elided,
   });
+}
+
+export type SummarizeToolResultsOptions = {
+  /** A tool result is only eligible when at least this many user/tool turns follow it. */
+  olderThanTurns?: number;
+  /** Replace only tool results whose text estimate is strictly above this many tokens. */
+  minTokens?: number;
+  /** Never rewrite the newest N messages, in addition to the turn and newest-result guards. */
+  preserveRecentMessages?: number;
+  /** Pointer label used when the tool message carries no id (default "WorkLog"). */
+  fullOutputLabel?: string;
+};
+
+type ToolUseRef = {
+  id: string;
+  name?: string;
+  input?: UnknownRecord;
+};
+
+const RECEIPT_PREFIX = "[tool receipt:";
+const PATH_KEYS = ["path", "file_path", "filePath", "target_file", "file", "filename"] as const;
+const COMMAND_KEYS = ["command", "cmd", "script"] as const;
+
+function collectToolUses(message: unknown): ToolUseRef[] {
+  const record = asRecord(message);
+  if (!record) return [];
+  const uses: ToolUseRef[] = [];
+  if (Array.isArray(record.tool_calls)) {
+    for (const call of record.tool_calls) {
+      const callRecord = asRecord(call);
+      if (!callRecord || typeof callRecord.id !== "string") continue;
+      const fn = asRecord(callRecord.function);
+      let input = asRecord(callRecord.input);
+      if (!input && fn && typeof fn.arguments === "string") {
+        try {
+          input = asRecord(JSON.parse(fn.arguments));
+        } catch {
+          input = undefined;
+        }
+      }
+      const name =
+        fn && typeof fn.name === "string"
+          ? fn.name
+          : typeof callRecord.name === "string"
+            ? callRecord.name
+            : undefined;
+      uses.push({ id: callRecord.id, name, input });
+    }
+  }
+  if (Array.isArray(record.content)) {
+    for (const part of record.content) {
+      const partRecord = asRecord(part);
+      if (!partRecord || partRecord.type !== "tool_use" || typeof partRecord.id !== "string") {
+        continue;
+      }
+      uses.push({
+        id: partRecord.id,
+        name: typeof partRecord.name === "string" ? partRecord.name : undefined,
+        input: asRecord(partRecord.input),
+      });
+    }
+  }
+  return uses;
+}
+
+/** Flatten text from strings, content parts, and nested tool_result content payloads. */
+function flattenContentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    let text = "";
+    for (const part of content) {
+      if (typeof part === "string") {
+        text += part;
+        continue;
+      }
+      const partRecord = asRecord(part);
+      if (!partRecord) continue;
+      if (typeof partRecord.text === "string") text += partRecord.text;
+      else if ("content" in partRecord) text += flattenContentText(partRecord.content);
+    }
+    return text;
+  }
+  const record = asRecord(content);
+  if (!record) return "";
+  if (typeof record.text === "string") return record.text;
+  if (typeof record.thinking === "string") return record.thinking;
+  if ("content" in record) return flattenContentText(record.content);
+  return "";
+}
+
+function firstStringField(
+  record: UnknownRecord | undefined,
+  keys: readonly string[],
+): string | undefined {
+  if (!record) return undefined;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+function compactField(value: string, maxLength = 120): string {
+  const normalized = value.replace(/\s+/g, " ").trim().replace(/"/g, "'");
+  return normalized.length <= maxLength ? normalized : `${normalized.slice(0, maxLength - 1)}…`;
+}
+
+function tailPreview(text: string, maxChars = 200): string {
+  const normalized = text.replace(/\s+/g, " ").trim().replace(/"/g, "'");
+  if (normalized.length <= maxChars) return normalized;
+  return `…${normalized.slice(-maxChars)}`;
+}
+
+function numericField(
+  record: UnknownRecord | undefined,
+  keys: readonly string[],
+): number | undefined {
+  if (!record) return undefined;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isFinite(value)) return Math.trunc(value);
+    if (typeof value === "string" && /^-?\d+$/.test(value.trim())) return Number(value.trim());
+  }
+  return undefined;
+}
+
+function detectExitCode(
+  text: string,
+  ...records: Array<UnknownRecord | undefined>
+): number | undefined {
+  for (const record of records) {
+    const value = numericField(record, ["exitCode", "exit_code", "exitcode"]);
+    if (value !== undefined) return value;
+  }
+  const pattern =
+    /(?:\bexit(?:\s+code|\s+status)?\s*[:=]?\s*|["']?exitCode["']?\s*:\s*)(-?\d+)\b/gi;
+  let last: number | undefined;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) last = Number(match[1]);
+  return last;
+}
+
+function isToolResultMessage(message: unknown): boolean {
+  const record = asRecord(message);
+  if (!record) return false;
+  if (record.role === "tool" || record.role === "function") return true;
+  if (!Array.isArray(record.content)) return false;
+  return record.content.some((part) => asRecord(part)?.type === "tool_result");
+}
+
+function toolNameFor(
+  toolUse: ToolUseRef,
+  messageRecord: UnknownRecord,
+  partRecord?: UnknownRecord,
+): string {
+  return (
+    toolUse.name ??
+    firstStringField(messageRecord, ["toolName"]) ??
+    firstStringField(messageRecord, ["name"]) ??
+    firstStringField(partRecord, ["toolName", "name"]) ??
+    "unknown"
+  );
+}
+
+function pointerFor(messageRecord: UnknownRecord, fallback: string): string {
+  const id = messageRecord.id;
+  return typeof id === "string" && id.trim() ? id.trim() : fallback;
+}
+
+function shouldSummarize(content: unknown, minTokens: number): boolean {
+  const text = flattenContentText(content);
+  if (!text) return false;
+  if (text.trimStart().startsWith(RECEIPT_PREFIX)) return false;
+  return estimateTokens(text) > minTokens;
+}
+
+function buildToolReceipt(params: {
+  name: string;
+  content: unknown;
+  partRecord?: UnknownRecord;
+  messageRecord: UnknownRecord;
+  toolUse: ToolUseRef;
+  pointer: string;
+}): string {
+  const { name, content, partRecord, messageRecord, toolUse, pointer } = params;
+  const text = flattenContentText(content);
+  const input =
+    toolUse.input ??
+    asRecord(messageRecord.toolInput) ??
+    asRecord(messageRecord.input) ??
+    asRecord(partRecord?.input);
+  const path =
+    firstStringField(input, PATH_KEYS) ??
+    firstStringField(partRecord, PATH_KEYS) ??
+    firstStringField(messageRecord, PATH_KEYS);
+  const command =
+    firstStringField(input, COMMAND_KEYS) ??
+    firstStringField(partRecord, COMMAND_KEYS) ??
+    firstStringField(messageRecord, COMMAND_KEYS);
+  const exitCode = detectExitCode(text, partRecord, messageRecord, input);
+  const flagged = [partRecord, messageRecord].some((record) => {
+    if (!record) return false;
+    if (record.is_error === true || record.isError === true) return true;
+    return record.status === "error" || record.status === "failed" || record.status === "failure";
+  });
+  const looksLikeError =
+    !flagged && exitCode === undefined && /^(?:error|fatal|failed)\b[\s:!]/i.test(text.trim());
+  const failed = flagged || looksLikeError || (exitCode !== undefined && exitCode !== 0);
+  const segments = [`tool receipt: ${name}`, `status=${failed ? "error" : "ok"}`];
+  if (path) segments.push(`path=${compactField(path)}`);
+  if (command) segments.push(`command=${compactField(command)}`);
+  if (exitCode !== undefined) segments.push(`exit=${exitCode}`);
+  segments.push(`tail="${tailPreview(text)}"`);
+  return `[${segments.join(" | ")}] [full output: ${pointer}]`;
+}
+
+/**
+ * Replace old, large tool results with compact receipts. System messages, the newest
+ * user/tool turns, the newest tool result, preserved tail messages, and unfinished
+ * tool-call pairs (tool_use without result, or tool_result without a preceding tool_use)
+ * are never touched. Returns a new array; input messages are not mutated.
+ */
+export function summarizeToolResults<T>(
+  messages: readonly T[],
+  options: SummarizeToolResultsOptions = {},
+): T[] {
+  const list = [...messages];
+  if (list.length === 0) return list;
+  const olderThanTurns =
+    options.olderThanTurns !== undefined && Number.isFinite(options.olderThanTurns)
+      ? Math.max(0, Math.floor(options.olderThanTurns))
+      : 2;
+  const minTokens =
+    options.minTokens !== undefined && Number.isFinite(options.minTokens)
+      ? Math.max(0, options.minTokens)
+      : 400;
+  const preserveRecentMessages =
+    options.preserveRecentMessages !== undefined && Number.isFinite(options.preserveRecentMessages)
+      ? Math.max(0, Math.floor(options.preserveRecentMessages))
+      : 0;
+  const fullOutputLabel =
+    typeof options.fullOutputLabel === "string" && options.fullOutputLabel.trim()
+      ? options.fullOutputLabel.trim()
+      : "WorkLog";
+
+  // Suffix count of user/tool turns: a tool result is eligible only when at least
+  // `olderThanTurns` user/tool turns follow it (the newest N turns stay untouched).
+  const suffix: number[] = Array.from({ length: list.length + 1 }, () => 0);
+  for (let index = list.length - 1; index >= 0; index--) {
+    const isTurn = messageRole(list[index]) === "user" || isToolResultMessage(list[index]);
+    suffix[index] = suffix[index + 1] + (isTurn ? 1 : 0);
+  }
+  let newestToolResultIndex = -1;
+  for (let index = list.length - 1; index >= 0; index--) {
+    if (isToolResultMessage(list[index])) {
+      newestToolResultIndex = index;
+      break;
+    }
+  }
+
+  const precedingUses = new Map<string, ToolUseRef>();
+  const result: T[] = [];
+  for (let index = 0; index < list.length; index++) {
+    const message = list[index];
+    const record = asRecord(message);
+    const role = messageRole(message);
+    const uses = collectToolUses(message);
+    const eligible =
+      record !== undefined &&
+      role !== "system" &&
+      index !== newestToolResultIndex &&
+      index < list.length - preserveRecentMessages &&
+      suffix[index + 1] >= olderThanTurns;
+
+    let output = message;
+    if (eligible && record) {
+      const parts = Array.isArray(record.content) ? record.content : undefined;
+      const hasResultPart =
+        parts !== undefined && parts.some((part) => asRecord(part)?.type === "tool_result");
+      if (hasResultPart && parts) {
+        let changed = false;
+        const nextParts = parts.map((part) => {
+          const partRecord = asRecord(part);
+          if (
+            !partRecord ||
+            partRecord.type !== "tool_result" ||
+            typeof partRecord.tool_use_id !== "string"
+          ) {
+            return part;
+          }
+          const toolUse = precedingUses.get(partRecord.tool_use_id);
+          if (!toolUse) return part; // orphan tool_result: unfinished pair stays untouched
+          if (!shouldSummarize(partRecord.content, minTokens)) return part;
+          const replacement = buildToolReceipt({
+            name: toolNameFor(toolUse, record, partRecord),
+            content: partRecord.content,
+            partRecord,
+            messageRecord: record,
+            toolUse,
+            pointer: pointerFor(record, fullOutputLabel),
+          });
+          changed = true;
+          return { ...partRecord, content: replacement };
+        });
+        if (changed) output = { ...record, content: nextParts } as T;
+      } else if (role === "tool" || role === "function") {
+        const toolCallId =
+          typeof record.tool_call_id === "string" ? record.tool_call_id : undefined;
+        const toolUse = toolCallId ? precedingUses.get(toolCallId) : undefined;
+        if (toolUse && shouldSummarize(record.content, minTokens)) {
+          output = {
+            ...record,
+            content: buildToolReceipt({
+              name: toolNameFor(toolUse, record),
+              content: record.content,
+              messageRecord: record,
+              toolUse,
+              pointer: pointerFor(record, fullOutputLabel),
+            }),
+          } as T;
+        }
+      }
+    }
+    result.push(output);
+    // Results only pair with a tool_use from an earlier message; the closest preceding wins.
+    for (const use of uses) precedingUses.set(use.id, use);
+  }
+  return result;
 }
 
 export function shouldProactivelyCompact(

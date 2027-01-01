@@ -519,7 +519,7 @@ describe("#105 First Run Tour", () => {
   test("renders three skippable cards and persists completion in localStorage", async () => {
     expect(SidecarFirstRunTour).toBe(FirstRunTour);
     expect(firstRunTourSteps().map((step) => step.id)).toEqual([
-      "opencode-zen",
+      "opencode-bridge",
       "non-root-uid-2000",
       "shadow-git",
     ]);
@@ -527,7 +527,7 @@ describe("#105 First Run Tour", () => {
     const onSkip = vi.fn();
     act(() => render(h(SidecarFirstRunTour, { onDone, onSkip }), root));
     expect(root.querySelector(".first-run-tour")).toBeTruthy();
-    expect(root.textContent).toContain("OpenCode Zen Free is ready");
+    expect(root.textContent).toContain("OpenCode Bridge is ready");
     expect(root.textContent).toContain("Step 1 of 3");
 
     act(() => root.querySelector<HTMLButtonElement>(".first-run-tour-next")!.click());
@@ -537,7 +537,7 @@ describe("#105 First Run Tour", () => {
     );
 
     act(() => root.querySelector<HTMLButtonElement>(".first-run-tour-back")!.click());
-    expect(root.textContent).toContain("OpenCode Zen Free is ready");
+    expect(root.textContent).toContain("OpenCode Bridge is ready");
 
     act(() => root.querySelector<HTMLButtonElement>(".first-run-tour-next")!.click());
     act(() => root.querySelector<HTMLButtonElement>(".first-run-tour-next")!.click());

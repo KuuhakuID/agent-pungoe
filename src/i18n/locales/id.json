@@ -76,8 +76,8 @@
   "tour": {
     "title": "Selamat datang di Agent Pungoe",
     "step1": {
-      "title": "OpenCode Zen Gratis sudah siap",
-      "body": "Ngobrol dengan model gratis langsung tanpa penyiapan. Buka panel OpenCode kapan pun kamu siap."
+      "title": "Bridge OpenCode sudah siap",
+      "body": "Ngobrol lewat bridge resmi OpenCode CLI di folder yang punya Terminal. Bridge disiapkan otomatis saat kamu mengirim pesan."
     },
     "step2": {
       "title": "Opsional: jalankan sebagai non-root (uid=2000)",
@@ -125,5 +125,52 @@
     "installStarted": "Memasang {name}…",
     "configured": "{name} dikonfigurasi.",
     "healthFailed": "Pemeriksaan kesehatan gagal: {error}"
+  },
+  "failure": {
+    "title": "Permintaan gagal",
+    "retry": "Coba lagi",
+    "retrying": "Mencoba lagi…",
+    "tryAnotherRoute": "Coba route lain",
+    "setupBridge": "Siapkan bridge",
+    "waitRetry": "Tunggu dan coba lagi",
+    "resetBridge": "Reset kesehatan bridge",
+    "resume": "Lanjutkan (Resume)",
+    "compactRetry": "Ringkas dan coba lagi",
+    "signIn": "Masuk",
+    "resetBridgeToast": "Kesehatan bridge direset. Jaringan diperiksa ulang.",
+    "resetBridgeUnavailable": "Buka folder dengan Terminal untuk mereset kesehatan bridge.",
+    "switchedRoute": "Beralih ke {name}. Mencoba lagi…",
+    "bridgeReadyToast": "Bridge OpenCode siap."
+  },
+  "routes": {
+    "title": "Route",
+    "refresh": "Segarkan",
+    "empty": "Belum ada catatan kesehatan route.",
+    "free": "Gratis",
+    "paid": "Berbayar",
+    "ready": "Siap",
+    "quarantined": "Sedang jeda",
+    "nextTry": "Coba berikutnya {time}",
+    "lastFailure": "Kegagalan terakhir: {kind}",
+    "bridgeReason": "Bridge: {reason}",
+    "resetHealth": "Reset kesehatan route",
+    "hint": "Kesehatan berasal dari permintaan nyata dan dibagi lintas sesi dan subagent.",
+    "loading": "Memuat kesehatan route…",
+    "failures": "Kegagalan: {count}",
+    "lastSuccess": "Sukses terakhir: {time}",
+    "readinessTitle": "Kesiapan bridge",
+    "bridgeVersion": "Versi {version}, diharapkan {expected}",
+    "bridgeModels": "Model: {count}",
+    "bridge": {
+      "ready": "Bridge siap",
+      "no_shell": "Workspace ini tidak punya shell terminal.",
+      "no_node": "Node.js tidak tersedia di terminal.",
+      "no_cli": "CLI OpenCode belum terpasang di terminal.",
+      "port_busy": "Port 8781 dipakai proses lain.",
+      "auth_mismatch": "Bridge menolak token akses.",
+      "version_mismatch": "Versi bridge tidak cocok dengan plugin ini.",
+      "no_models": "Bridge berjalan tetapi tidak melaporkan model gratis.",
+      "unreachable": "Bridge tidak berjalan di port 8781."
+    }
   }
 }

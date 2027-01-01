@@ -76,8 +76,8 @@
   "tour": {
     "title": "Welcome to Agent Pungoe",
     "step1": {
-      "title": "OpenCode Zen Free is ready",
-      "body": "Chat with free hosted models out of the box. Open the OpenCode panel whenever you are ready."
+      "title": "OpenCode Bridge is ready",
+      "body": "Chat through the official OpenCode CLI bridge in Terminal-backed folders. It is prepared automatically when you send a message."
     },
     "step2": {
       "title": "Optional: run as non-root (uid=2000)",
@@ -125,5 +125,52 @@
     "installStarted": "Installing {name}…",
     "configured": "Configured {name}.",
     "healthFailed": "Health check failed: {error}"
+  },
+  "failure": {
+    "title": "Request failed",
+    "retry": "Retry",
+    "retrying": "Retrying…",
+    "tryAnotherRoute": "Try another route",
+    "setupBridge": "Set up bridge",
+    "waitRetry": "Wait and retry",
+    "resetBridge": "Reset bridge health",
+    "resume": "Resume",
+    "compactRetry": "Compact and retry",
+    "signIn": "Sign in",
+    "resetBridgeToast": "Bridge health reset. Network re-checked.",
+    "resetBridgeUnavailable": "Open a Terminal-backed folder to reset bridge health.",
+    "switchedRoute": "Switched to {name}. Retrying…",
+    "bridgeReadyToast": "OpenCode Bridge is ready."
+  },
+  "routes": {
+    "title": "Routes",
+    "refresh": "Refresh",
+    "empty": "No route health recorded yet.",
+    "free": "Free",
+    "paid": "Paid",
+    "ready": "Ready",
+    "quarantined": "Cooling down",
+    "nextTry": "Next try {time}",
+    "lastFailure": "Last failure: {kind}",
+    "bridgeReason": "Bridge: {reason}",
+    "resetHealth": "Reset route health",
+    "hint": "Health comes from real requests and is shared across sessions and subagents.",
+    "loading": "Loading route health…",
+    "failures": "Failures: {count}",
+    "lastSuccess": "Last success: {time}",
+    "readinessTitle": "Bridge readiness",
+    "bridgeVersion": "Version {version}, expected {expected}",
+    "bridgeModels": "Models: {count}",
+    "bridge": {
+      "ready": "Bridge ready",
+      "no_shell": "This workspace has no terminal shell.",
+      "no_node": "Node.js is not available in the terminal.",
+      "no_cli": "The OpenCode CLI is not installed in the terminal.",
+      "port_busy": "Port 8781 is used by another process.",
+      "auth_mismatch": "The bridge rejected the access token.",
+      "version_mismatch": "The bridge version does not match this plugin.",
+      "no_models": "The bridge is running but reported no free models.",
+      "unreachable": "The bridge is not running on port 8781."
+    }
   }
 }
