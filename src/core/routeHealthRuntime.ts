@@ -94,10 +94,18 @@ export function noteRouteFailure(
 }
 
 export function resetSharedRouteHealth(
-  ref?: RouteRef,
+  ref?: RouteRef | { allModelsForProvider: string },
   nowMs = Date.now(),
 ): Promise<RouteHealthStore> {
-  return mutate((store) => resetRouteHealth(store, ref, nowMs));
+  return mutate((store) => {
+    if (!ref || !("allModelsForProvider" in ref)) return resetRouteHealth(store, ref, nowMs);
+    // Reset the provider in one queued write, including failures still waiting to be saved.
+    const entries = { ...store.entries };
+    for (const [key, entry] of Object.entries(entries)) {
+      if (entry.providerId === ref.allModelsForProvider) delete entries[key];
+    }
+    return { ...store, entries };
+  });
 }
 
 export async function routeHealthEntries(nowMs = Date.now()): Promise<RouteHealthEntry[]> {

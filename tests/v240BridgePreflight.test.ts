@@ -148,6 +148,22 @@ describe("preflightBridge prerequisites", () => {
 });
 
 describe("preflightBridge health classification", () => {
+  it.each([new Error("HTTP 403"), { status: 403 }])(
+    "recognizes a rejected health probe (%j) before checking listeners",
+    async (error) => {
+      const runShell = fakeShell({ ss: SS_LISTENER_8781 });
+      const result = await preflightBridge({
+        hasShell: true,
+        runShell,
+        probeHealth: async () => {
+          throw error;
+        },
+      });
+      expect(result).toMatchObject({ ok: false, code: "auth_mismatch", expectedVersion: "1.5.0" });
+      expect(shellCalls(runShell)).toEqual([BRIDGE_NODE_PROBE_COMMAND, BRIDGE_CLI_PROBE_COMMAND]);
+    },
+  );
+
   it("reports ready with models and version when the bridge is healthy", async () => {
     const runShell = fakeShell();
     const probeHealth = vi.fn(async () => healthy());
@@ -191,14 +207,14 @@ describe("preflightBridge health classification", () => {
     const result = await preflightBridge({
       hasShell: true,
       probeHealth: async () => ({ ok: true, version: "1.3.9", models: ["opencode/old"] }),
-      expectedVersion: "1.4.0",
+      expectedVersion: "1.5.0",
       nowMs: NOW,
     });
     expect(result).toMatchObject({
       ok: false,
       code: "version_mismatch",
       version: "1.3.9",
-      expectedVersion: "1.4.0",
+      expectedVersion: "1.5.0",
       checkedAt: NOW,
     });
     expect(result.detail).toMatch(/version/i);
@@ -605,7 +621,7 @@ describe("bridge preflight pure helpers", () => {
       ),
     ).toMatchObject({ code: "ready", ok: true, models: ["m"], checkedAt: NOW });
     expect(
-      classifyBridgeHealth({ ok: true, version: "wrong", models: ["m"] }, "1.4.0", NOW),
-    ).toMatchObject({ code: "version_mismatch", expectedVersion: "1.4.0" });
+      classifyBridgeHealth({ ok: true, version: "wrong", models: ["m"] }, "1.5.0", NOW),
+    ).toMatchObject({ code: "version_mismatch", expectedVersion: "1.5.0" });
   });
 });

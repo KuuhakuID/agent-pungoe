@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 // Exercise the packaged HTTP handler with synthetic I/O only.
@@ -16,6 +16,7 @@ let serviceReads: number;
 let malformedFirst: boolean;
 let onServiceRead: (() => void) | undefined;
 let accessed: string[];
+let reads: string[];
 let executed: string[];
 let failRename: boolean;
 let pending: Map<string, string>;
@@ -76,6 +77,7 @@ vi.mock("node:fs/promises", () => ({
     return file;
   },
   async readFile(file: string) {
+    reads.push(file);
     if (file.endsWith("service.json")) {
       serviceReads++;
       onServiceRead?.();
@@ -129,6 +131,7 @@ beforeEach(async () => {
   malformedFirst = failRename = false;
   onServiceRead = undefined;
   accessed = [];
+  reads = [];
   executed = [];
   pending = new Map();
   writes = [];
@@ -776,7 +779,7 @@ it("reports bridge version without cwd and checks a supplied health token", asyn
   const health = await request([], false, false, "health");
   expect(JSON.parse(health.chunks[0]!)).toMatchObject({
     ok: true,
-    version: "1.4.0",
+    version: "1.5.0",
     models: expect.any(Number),
     cooldownCount: 0,
     nextResetMs: 0,
@@ -853,6 +856,20 @@ it("aborts through the prompt's service while a 401 refresh has cleared the cach
     "/api/session/fork1/interrupt",
   ]);
   expect(restarts).toBe(0);
+});
+
+it("uses the Pungoe workspace directory for runtime state and diagnostics", async () => {
+  const dir = join("/workspace", ".pungoe", "opencode");
+  await request();
+  expect(renamed).toContain(join(dir, "sessions.json"));
+  expect(reads).toEqual(
+    expect.arrayContaining(
+      ["sessions.json", "seed-session.json", "model-health.json"].map((name) => join(dir, name)),
+    ),
+  );
+  const { readRecentErrorLogs } = await import("../src/bundled/bootstrap/opencode-bridge.mjs");
+  await readRecentErrorLogs();
+  expect(reads).toContain(join(dir, "bridge.log"));
 });
 
 it("serializes parallel cache updates through unique same-directory files and cleans failed writes", async () => {
@@ -947,6 +964,90 @@ it("does not extend the idle deadline for unchanged tool progress", async () => 
   expect((await request()).status).toBe(504);
   expect(posts.filter(({ path }) => path.endsWith("/interrupt"))).toHaveLength(1);
   expect(restarts).toBe(0);
+});
+
+it("keeps the fallback probe armed for 22 seconds past acceptance and empty assistant polls", async () => {
+  vi.useFakeTimers();
+  const start = Date.now();
+  const elapsed: number[] = [];
+  tick = () => vi.advanceTimersByTime(1_000);
+  promptReply = () => {
+    elapsed.push(Date.now() - start);
+    return Response.json({ data: { id: "p" } });
+  };
+  polls = [
+    [{ type: "assistant", error: { message: "Step interrupted" } }],
+    ...Array.from({ length: 21 }, () => [{ type: "assistant", content: " " }]),
+    [done],
+  ];
+  const res = await request(undefined, true);
+  expect(elapsed).toEqual([0, 1_000, 23_000]);
+  expect(posts.filter(({ path }) => path.endsWith("/interrupt"))).toHaveLength(1);
+  expect(res.headers["x-agent-pungoe-model"]).toBe("opencode/flint-v1.1-free");
+  expect(streamDeltas(res)).toEqual(["ok"]);
+  expect(res.chunks.join("")).not.toContain("deepseek");
+  expect(res.chunks.join("")).not.toContain(": ping");
+  const health = JSON.parse((await request([], false, false, "health")).chunks[0]!);
+  expect(health.autoRecoveries.transientRotations).toBe(2);
+  expect(health.errorCounts.timeout).toBe(1);
+  expect(health.rankedModels).toContainEqual(
+    expect.objectContaining({
+      id: "opencode/deepseek-v4.1-flash-free",
+      status: "cooldown",
+      until: start + 143_000,
+    }),
+  );
+});
+
+it("interrupts an accepted prompt before rotating on a reset while polling", async () => {
+  respond = (path) => {
+    if (path.includes("fork1/message?")) throw new TypeError("ECONNRESET");
+  };
+  const res = await request(undefined, true);
+  expect(res.status).toBe(200);
+  expect(streamDeltas(res)).toEqual(["ok"]);
+  expect(
+    posts.filter(({ path }) => /\/(prompt|interrupt)$/.test(path)).map(({ path }) => path),
+  ).toEqual([
+    "/api/session/fork1/prompt",
+    "/api/session/fork1/interrupt",
+    "/api/session/fork2/prompt",
+  ]);
+  expect(restarts).toBe(0);
+});
+
+it("does not replay a stalled fallback after tool activity without a text delta", async () => {
+  vi.useFakeTimers();
+  tick = () => vi.advanceTimersByTime(11_000);
+  polls = [
+    [{ type: "assistant", error: { message: "Step interrupted" } }],
+    [{ type: "tool", tool: "write" }],
+    [done],
+  ];
+  const res = await request(undefined, true);
+  expect(res.status).toBe(504);
+  expect(res.headers["content-type"]).toContain("application/json");
+  expect(prompts).toHaveLength(2);
+  expect(posts.filter(({ path }) => path.endsWith("/interrupt"))).toHaveLength(1);
+});
+
+it("ranks a long fallback stream by its first token and disarms the probe at that token", async () => {
+  vi.useFakeTimers();
+  tick = () => vi.advanceTimersByTime(5_000);
+  polls = [
+    [{ type: "assistant", error: { message: "ECONNRESET" } }],
+    ...Array.from({ length: 5 }, () => [{ type: "assistant", content: "o" }]),
+    [done],
+  ];
+  const res = await request(undefined, true);
+  expect(streamDeltas(res)).toEqual(["o", "k"]);
+  expect(prompts).toHaveLength(2);
+  const health = JSON.parse((await request([], false, false, "health")).chunks[0]!);
+  expect(health.rankedModels[0]).toMatchObject({
+    id: res.headers["x-agent-pungoe-model"],
+    status: "healthy",
+    ewmaMs: 5_000,
+  });
 });
 
 it("streams growing text, tool summaries, idle tail, heartbeat and stop exactly once", async () => {
@@ -1081,15 +1182,20 @@ it("accepts the fast trace probe when ipify is invalid", async () => {
   ]);
 });
 
-it("rejects captive portal HTML and malformed IPs before SSE or restart", async () => {
+it("treats captive portal HTML and malformed IPs as unknown egress without blocking SSE", async () => {
   probe = (url) =>
     url.includes("ipify")
       ? Response.json({ ip: "999.1.2.3" })
       : new Response("<html>\nip=192.0.2.1\n</html>");
   const res = await request(undefined, true);
-  expect(res.status).toBe(503);
-  expect(JSON.parse(res.chunks[0]!).error.type).toBe("network");
-  expect(calls).toHaveLength(2);
+  expect(res.status).toBe(200);
+  expect(streamDeltas(res)).toEqual(["ok"]);
+  expect(prompts).toHaveLength(1);
+  const health = await request([], false, false, "health");
+  expect(JSON.parse(health.chunks[0]!)).toMatchObject({
+    egressHash: null,
+    errorCounts: { network: 0 },
+  });
   expect(restarts).toBe(0);
 });
 
@@ -1117,7 +1223,8 @@ it.each([404, 405, 501, "network"])(
     ]);
     expect(calls.some((p) => p.includes("fork1/message"))).toBe(false);
     expect(res.writableEnded).toBe(false);
-    expect(res.chunks).toHaveLength(1);
+    expect(res.chunks).toHaveLength(0);
+    expect(res.headersSent).toBe(false);
     expect(restarts).toBe(0);
     expect(forks).toBe(1);
   },
@@ -1149,11 +1256,10 @@ it.each([true, false])("surfaces assistant free quota without retry, stream=%s",
     [{ type: "assistant", error: { name: "FreeUsageLimitError", data: { retryAfterMs: 4100 } } }],
   ];
   const res = await request(undefined, stream, false, false, { "x-opencode-no-rotate": "1" });
-  expect(res.status).toBe(stream ? 200 : 429);
+  expect(res.status).toBe(429);
   expect(res.chunks.at(-1)).toContain('"retryAfterMs":4100');
   expect(res.chunks.at(-1)).toContain("provider.free-limit");
-  if (stream) expect(res.chunks.at(-1)).toContain("[DONE]");
-  else expect(res.headers).toMatchObject({ "retry-after-ms": "4100", "retry-after": "5" });
+  expect(res.headers).toMatchObject({ "retry-after-ms": "4100", "retry-after": "5" });
   expect(restarts).toBe(0);
 });
 
@@ -1174,7 +1280,7 @@ it.each([
   [{ detail: "x".repeat(1500) }, `{"detail":"${"x".repeat(1189)}`],
 ])("formats non-quota assistant errors safely", async (error, expected) => {
   polls = [[{ type: "assistant", error }]];
-  const res = await request();
+  const res = await request(undefined, false, false, false, { "x-opencode-no-rotate": "1" });
   expect(JSON.parse(res.chunks[0]!).error.message).toBe(expected);
 });
 
@@ -1208,12 +1314,24 @@ it("recovers a transient first request without a known previous egress", async (
   expect(prompts[1]).toBe(prompts[0]);
 });
 
-it("returns offline immediately when both probes fail", async () => {
+it("does not turn a provider probe message into an offline report on unknown egress", async () => {
+  probe = () => new Response("unavailable", { status: 503 });
+  polls = [[{ type: "assistant", error: { message: "Model probe failed" } }]];
+  const res = await request(undefined, true, false, false, { "x-opencode-no-rotate": "1" });
+  expect(JSON.parse(res.chunks[0]!).error.message).toBe("Model probe failed");
+  expect(prompts).toHaveLength(1);
+});
+
+it("only reports offline after failed probes when the provider also has a network failure", async () => {
   probe = () => {
     throw new TypeError("fetch failed");
   };
-  const res = await request();
+  expect((await request()).status).toBe(200);
+  expect(prompts).toHaveLength(1);
+  polls = [[{ type: "assistant", error: { message: "ECONNRESET" } }]];
+  const res = await request(undefined, true, false, false, { "x-opencode-no-rotate": "1" });
   expect(res.status).toBe(503);
-  expect(calls.length).toBe(2);
+  expect(JSON.parse(res.chunks[0]!).error.type).toBe("network");
+  expect(prompts).toHaveLength(2);
   expect(restarts).toBe(0);
 });

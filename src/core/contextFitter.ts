@@ -127,16 +127,18 @@ export type ContextPlan = {
   readonly outputReserveTokens: number;
 };
 
-/** Reserve up to a quarter of the window (at most 4,096 tokens) for output by default. */
+function cappedReserve(window: number, requested: number): number {
+  const reserve = Math.max(0, Math.ceil(requested) || 0);
+  return window > 0 ? Math.min(reserve, Math.floor(window / 4)) : reserve;
+}
+
+/** Reserve up to a quarter of the window, defaulting to at most 4,096 tokens. */
 export function computeContextPlan(
   contextWindow: number,
   reserveOutputTokens?: number,
 ): ContextPlan {
   const window = Number.isFinite(contextWindow) ? Math.max(0, Math.floor(contextWindow)) : 0;
-  const reserve = Math.max(
-    0,
-    Math.ceil(reserveOutputTokens ?? Math.min(Math.floor(window / 4), 4096)) || 0,
-  );
+  const reserve = cappedReserve(window, reserveOutputTokens ?? Math.min(window, 4096));
   const safeInputTokens = Math.max(0, window - reserve);
   const plan = {
     safeInputTokens,
@@ -154,6 +156,13 @@ export function computeContextPlan(
   return plan;
 }
 
+function piArgumentTokens(part: unknown): number {
+  const record = asRecord(part);
+  return record?.type === "toolCall" && record.arguments !== undefined
+    ? estimateTokens(JSON.stringify(record.arguments))
+    : 0;
+}
+
 function estimateContentTokens(content: unknown): number {
   if (typeof content === "string") return estimateTokens(content);
   if (Array.isArray(content)) {
@@ -165,7 +174,9 @@ function estimateContentTokens(content: unknown): number {
       }
       if (!part || typeof part !== "object") continue;
       const record = part as Record<string, unknown>;
-      if (typeof record.text === "string") {
+      if (record.type === "toolCall") {
+        total += piArgumentTokens(record);
+      } else if (typeof record.text === "string") {
         total += estimateTokens(record.text);
       } else if (typeof record.thinking === "string") {
         total += estimateTokens(record.thinking);
@@ -200,6 +211,8 @@ export type FitMessagesOptions = {
   outputReserve?: number;
   outputFloor?: number;
   compactAt?: number;
+  /** Defaults to a user text part for Pi transcripts and a system notice otherwise. */
+  noticeFormat?: "system" | "pi-user";
   /** Calibrated token multiplier (e.g. from createTokenCalibrator) applied to char estimates. */
   tokenFactor?: number;
 };
@@ -241,11 +254,31 @@ function attachResult<T>(
   return result;
 }
 
-function noticeFor<T>(elided: number): T {
-  return {
-    role: "system",
-    content: `[context-guard: ${elided} older messages elided to fit context window]`,
-  } as unknown as T;
+function noticeTimestamp(messages: readonly unknown[], format: FitMessagesOptions["noticeFormat"]) {
+  if (format === "system") return undefined;
+  let pi = format === "pi-user";
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const record = asRecord(messages[index]);
+    if (!record) continue;
+    if (typeof record.timestamp === "number") return record.timestamp;
+    if (
+      record.role === "toolResult" ||
+      (Array.isArray(record.content) &&
+        record.content.some((part) => asRecord(part)?.type === "toolCall"))
+    ) {
+      pi = true;
+    }
+  }
+  return pi ? 0 : undefined;
+}
+
+function noticeFor<T>(elided: number, timestamp: number | undefined): T {
+  const text = `[context-guard: ${elided} older messages elided to fit context window]`;
+  return (
+    timestamp === undefined
+      ? { role: "system", content: text }
+      : { role: "user", content: [{ type: "text", text }], timestamp }
+  ) as T;
 }
 
 type UnknownRecord = Record<string, unknown>;
@@ -266,7 +299,23 @@ type MessageToolRefs = {
   results: string[];
 };
 
-/** Collect OpenAI `tool_calls` / `tool_call_id` and Anthropic content-part tool references. */
+function toolResultId(record: UnknownRecord): string | undefined {
+  if (record.role === "toolResult" && typeof record.toolCallId === "string")
+    return record.toolCallId;
+  if (
+    (record.role === "tool" || record.role === "function") &&
+    typeof record.tool_call_id === "string"
+  ) {
+    return record.tool_call_id;
+  }
+  return undefined;
+}
+
+function isToolCallPart(part: UnknownRecord): boolean {
+  return part.type === "tool_use" || part.type === "toolCall";
+}
+
+/** Collect OpenAI, Anthropic and native Pi tool references. */
 function collectMessageToolRefs(message: unknown): MessageToolRefs {
   const record = asRecord(message);
   const refs: MessageToolRefs = { uses: [], results: [] };
@@ -277,17 +326,13 @@ function collectMessageToolRefs(message: unknown): MessageToolRefs {
       if (callRecord && typeof callRecord.id === "string") refs.uses.push(callRecord.id);
     }
   }
-  if (
-    (record.role === "tool" || record.role === "function") &&
-    typeof record.tool_call_id === "string"
-  ) {
-    refs.results.push(record.tool_call_id);
-  }
+  const resultId = toolResultId(record);
+  if (resultId !== undefined) refs.results.push(resultId);
   if (Array.isArray(record.content)) {
     for (const part of record.content) {
       const partRecord = asRecord(part);
       if (!partRecord) continue;
-      if (partRecord.type === "tool_use" && typeof partRecord.id === "string") {
+      if (isToolCallPart(partRecord) && typeof partRecord.id === "string") {
         refs.uses.push(partRecord.id);
       }
       if (partRecord.type === "tool_result" && typeof partRecord.tool_use_id === "string") {
@@ -370,8 +415,8 @@ function pendingToolUseMessages(index: ToolPairIndex): Set<number> {
   return pending;
 }
 
-function fitMessageTail<T>(message: T, maxTokens: number): T {
-  const budget = Math.max(0, Math.floor(maxTokens) || 0);
+function fitMessageTail<T>(message: T, maxTokens: number, textFloor = 0): T {
+  const budget = Math.max(textFloor, Math.floor(maxTokens) || 0);
   if (!message || typeof message !== "object") return message;
   const record = message as Record<string, unknown>;
   if (typeof record.content === "string") {
@@ -381,7 +426,9 @@ function fitMessageTail<T>(message: T, maxTokens: number): T {
   if (Array.isArray(record.content)) {
     const parts = record.content;
     const kept: unknown[] = [];
-    let remaining = budget;
+    // Charge immutable Pi arguments before allocating space to text, regardless of part order.
+    const argumentCost = parts.reduce((sum, part) => sum + piArgumentTokens(part), 0);
+    let remaining = Math.max(textFloor, budget - argumentCost);
     let overflowed = false;
     for (let index = parts.length - 1; index >= 0; index--) {
       const part = parts[index];
@@ -389,7 +436,7 @@ function fitMessageTail<T>(message: T, maxTokens: number): T {
       // Tool-call structures are never dropped or rewritten; only text is trimmed.
       const structural =
         partRecord !== undefined &&
-        (partRecord.type === "tool_use" || partRecord.type === "tool_result");
+        (isToolCallPart(partRecord) || partRecord.type === "tool_result");
       if (overflowed && !structural) continue;
       if (typeof part === "string") {
         const tokens = estimateTokens(part);
@@ -405,7 +452,7 @@ function fitMessageTail<T>(message: T, maxTokens: number): T {
         continue;
       }
       if (!partRecord) continue;
-      if (partRecord.type === "tool_use") {
+      if (isToolCallPart(partRecord)) {
         kept.unshift(part);
         continue;
       }
@@ -466,10 +513,12 @@ export function fitMessagesToBudget<T>(
     options.outputFloor !== undefined && Number.isFinite(options.outputFloor)
       ? Math.max(0, Math.ceil(options.outputFloor))
       : 4096;
-  const reserve =
+  const reserve = cappedReserve(
+    window,
     options.outputReserve !== undefined && Number.isFinite(options.outputReserve)
-      ? Math.max(0, Math.ceil(options.outputReserve))
-      : Math.min(Math.floor(window / 4), outputFloor);
+      ? options.outputReserve
+      : outputFloor,
+  );
   const compactAt =
     options.compactAt !== undefined && Number.isFinite(options.compactAt)
       ? Math.max(0, Math.min(1, options.compactAt))
@@ -481,6 +530,9 @@ export function fitMessagesToBudget<T>(
       ? options.tokenFactor
       : 1;
   const budget = Math.max(0, Math.floor(Math.max(0, window - reserve) * compactAt));
+  // Protected history may exhaust the budget. Keep a readable newest tail even then.
+  const newestFloor = window >= 512 ? Math.min(128, Math.floor(window / 4)) : 0;
+  const textFloor = Math.ceil(newestFloor / tokenFactor);
 
   const listTokens = original.map((message) =>
     scaleTokens(estimateMessageTokens(message), tokenFactor),
@@ -491,7 +543,7 @@ export function fitMessagesToBudget<T>(
   if (original.length === 0) {
     return attachResult([], { truncated: false, estimatedTokens: 0, elidedCount: 0 });
   }
-  if (total <= budget) {
+  if (total <= budget || (original.length === 1 && total <= newestFloor)) {
     return attachResult(original, {
       truncated: false,
       estimatedTokens: total,
@@ -499,7 +551,7 @@ export function fitMessagesToBudget<T>(
     });
   }
   if (original.length === 1) {
-    const trimmed = fitMessageTail(original[0], Math.floor(budget / tokenFactor));
+    const trimmed = fitMessageTail(original[0], budget / tokenFactor, textFloor);
     const list = [trimmed];
     return attachResult(list, {
       truncated: true,
@@ -512,6 +564,7 @@ export function fitMessagesToBudget<T>(
   const len = original.length;
   const newestIndex = len - 1;
   const pairIndex = buildToolPairIndex(original);
+  const timestamp = noticeTimestamp(original, options.noticeFormat);
 
   // Never elide the anchor, system messages, or unfinished (pending) tool_use messages.
   const protectedIndices = new Set<number>([0]);
@@ -531,7 +584,7 @@ export function fitMessagesToBudget<T>(
     const kept = expandToolPairs(seed, pairIndex);
     const elided = len - kept.size;
     if (elided <= 0) continue;
-    const notice = noticeFor<T>(elided);
+    const notice = noticeFor<T>(elided, timestamp);
     let cost = tokenCost(notice);
     for (const index of kept) cost += listTokens[index];
     if (cost <= budget) {
@@ -543,11 +596,19 @@ export function fitMessagesToBudget<T>(
     }
   }
 
+  // A user notice between an anchored Pi call and its results triggers synthetic results.
+  function insertNotice(list: T[], notice: T) {
+    let index = 1;
+    while (index < list.length && messageRole(list[index]) === "toolResult") index++;
+    list.splice(index, 0, notice);
+  }
+
   if (chosenKept && chosenNotice && chosenElided > 0) {
-    const list: T[] = [anchor, chosenNotice];
+    const list: T[] = [anchor];
     for (let index = 1; index < len; index++) {
       if (chosenKept.has(index)) list.push(original[index]);
     }
+    insertNotice(list, chosenNotice);
     return attachResult(list, {
       truncated: true,
       estimatedTokens: chosenCost,
@@ -560,7 +621,7 @@ export function fitMessagesToBudget<T>(
   seed.add(newestIndex);
   const kept = expandToolPairs(seed, pairIndex);
   const elided = len - kept.size;
-  const notice = elided > 0 ? noticeFor<T>(elided) : undefined;
+  const notice = elided > 0 ? noticeFor<T>(elided, timestamp) : undefined;
   let remaining = budget - listTokens[0] - (notice ? tokenCost(notice) : 0);
   const keptBeforeNewest: number[] = [];
   for (let index = 1; index < newestIndex; index++) {
@@ -568,16 +629,16 @@ export function fitMessagesToBudget<T>(
     keptBeforeNewest.push(index);
     remaining -= listTokens[index];
   }
-  remaining = Math.max(0, remaining);
+  remaining = Math.max(newestFloor, remaining);
   const newest = original[newestIndex];
   const keptNewest =
     listTokens[newestIndex] > remaining
-      ? fitMessageTail(newest, Math.floor(remaining / tokenFactor))
+      ? fitMessageTail(newest, remaining / tokenFactor, textFloor)
       : newest;
   const list: T[] = [anchor];
-  if (notice) list.push(notice);
   for (const index of keptBeforeNewest) list.push(original[index]);
   list.push(keptNewest);
+  if (notice) insertNotice(list, notice);
   return attachResult(list, {
     truncated: true,
     estimatedTokens: list.reduce((sum, message) => sum + tokenCost(message), 0),
@@ -635,13 +696,13 @@ function collectToolUses(message: unknown): ToolUseRef[] {
   if (Array.isArray(record.content)) {
     for (const part of record.content) {
       const partRecord = asRecord(part);
-      if (!partRecord || partRecord.type !== "tool_use" || typeof partRecord.id !== "string") {
+      if (!partRecord || !isToolCallPart(partRecord) || typeof partRecord.id !== "string") {
         continue;
       }
       uses.push({
         id: partRecord.id,
         name: typeof partRecord.name === "string" ? partRecord.name : undefined,
-        input: asRecord(partRecord.input),
+        input: asRecord(partRecord.type === "toolCall" ? partRecord.arguments : partRecord.input),
       });
     }
   }
@@ -728,7 +789,8 @@ function detectExitCode(
 function isToolResultMessage(message: unknown): boolean {
   const record = asRecord(message);
   if (!record) return false;
-  if (record.role === "tool" || record.role === "function") return true;
+  if (record.role === "tool" || record.role === "function" || record.role === "toolResult")
+    return true;
   if (!Array.isArray(record.content)) return false;
   return record.content.some((part) => asRecord(part)?.type === "tool_result");
 }
@@ -738,6 +800,9 @@ function toolNameFor(
   messageRecord: UnknownRecord,
   partRecord?: UnknownRecord,
 ): string {
+  if (messageRecord.role === "toolResult") {
+    return firstStringField(messageRecord, ["toolName"]) ?? toolUse.name ?? "unknown";
+  }
   return (
     toolUse.name ??
     firstStringField(messageRecord, ["toolName"]) ??
@@ -888,20 +953,20 @@ export function summarizeToolResults<T>(
           return { ...partRecord, content: replacement };
         });
         if (changed) output = { ...record, content: nextParts } as T;
-      } else if (role === "tool" || role === "function") {
-        const toolCallId =
-          typeof record.tool_call_id === "string" ? record.tool_call_id : undefined;
+      } else {
+        const toolCallId = toolResultId(record);
         const toolUse = toolCallId ? precedingUses.get(toolCallId) : undefined;
         if (toolUse && shouldSummarize(record.content, minTokens)) {
+          const receipt = buildToolReceipt({
+            name: toolNameFor(toolUse, record),
+            content: record.content,
+            messageRecord: record,
+            toolUse,
+            pointer: pointerFor(record, fullOutputLabel),
+          });
           output = {
             ...record,
-            content: buildToolReceipt({
-              name: toolNameFor(toolUse, record),
-              content: record.content,
-              messageRecord: record,
-              toolUse,
-              pointer: pointerFor(record, fullOutputLabel),
-            }),
+            content: role === "toolResult" ? [{ type: "text", text: receipt }] : receipt,
           } as T;
         }
       }

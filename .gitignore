@@ -6,4 +6,11 @@ plugin.zip
 .env*
 !.env.example
 .pungoe/opencode/sessions.json
+**/opencode/sessions.json
+**/opencode/sessions/
+**/opencode/config.json
+**/opencode/bridge.log
+**/opencode/model-health.json
+**/opencode/seed-session.json
+.commandcode/
 src/bundled/bootstrap/opencode-seed.json

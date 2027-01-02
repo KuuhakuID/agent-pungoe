@@ -78,12 +78,14 @@ import {
   getRouteHealthStore,
   noteRouteFailure,
   noteRouteSuccess,
+  resetSharedRouteHealth,
 } from "../core/routeHealthRuntime";
 import type { ExtensionRegistry } from "../core/extensionRegistry";
 import { browserImageProcessor } from "../platform/readImageProcessor";
 import { nativeFetch } from "../platform/nativeHttp";
 import { redactOutboundMessages, redactProviderExtras } from "../platform/secretRedaction";
 import { resourceSlashCommands, type SlashCommand } from "../core/slashCommands";
+import { normalizeProviderId } from "../core/settings";
 import type {
   AgentSettings,
   ModelSelection,
@@ -254,6 +256,29 @@ type ZenToBridgeHandler = (
   canSwitch: () => boolean,
 ) => Promise<string>;
 const openCodeBridges = new Map<string, BridgeState>();
+
+function schemaHintFromTool(tool: ToolRegistration): ToolSchemaHint | undefined {
+  const { properties } = tool.parameters as { properties?: Record<string, { type?: unknown }> };
+  if (!properties) return undefined;
+  const hints: Record<string, string> = {};
+  for (const [key, schema] of Object.entries(properties)) {
+    if (typeof schema?.type === "string")
+      hints[key] = schema.type === "integer" ? "number" : schema.type;
+  }
+  return { properties: hints };
+}
+
+function withArgumentRepair(tool: ToolRegistration): ToolRegistration {
+  const hint = schemaHintFromTool(tool);
+  return {
+    ...tool,
+    prepareArguments(args) {
+      // Pi validates the prepared arguments before invoking the beforeTool hook.
+      const repaired = repairToolArguments(args, hint) ?? args;
+      return tool.prepareArguments ? tool.prepareArguments(repaired) : repaired;
+    },
+  };
+}
 
 /** Tools known to inspect state without changing anything they read. */
 const READ_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
@@ -528,7 +553,7 @@ export class AgentSession {
   /** The model this chat runs on. */
   get model(): ModelSelection {
     const { providerId, modelId, thinkingLevel } = this.#meta.model ?? this.#defaults();
-    return { providerId, modelId, thinkingLevel };
+    return { providerId: normalizeProviderId(providerId), modelId, thinkingLevel };
   }
 
   get snapshot(): AgentSessionSnapshot {
@@ -594,14 +619,15 @@ export class AgentSession {
         this.#publish();
       }),
     );
-    if (!this.#meta.model) {
+    const savedModel = this.#meta.model;
+    if (!savedModel) {
       // Chats saved before they kept their own model stay on the one Pi recorded for them.
       const agent = await conversation.agent(context);
       await this.#saveMeta(
         {
           model: agent.model
             ? {
-                providerId: agent.model.provider,
+                providerId: normalizeProviderId(agent.model.provider),
                 modelId: agent.model.modelId,
                 thinkingLevel: agent.thinkingLevel,
               }
@@ -609,6 +635,8 @@ export class AgentSession {
         },
         false,
       );
+    } else if (savedModel.providerId !== this.model.providerId) {
+      await this.#saveMeta({ model: this.model }, false);
     }
     await this.#refreshStopped();
     await this.#activate(conversation);
@@ -1249,26 +1277,24 @@ export class AgentSession {
     const rateLimited = classifyError(error).kind === "rate-limit" || freeQuota;
     const bridgeLimited = rateLimited && current.providerId === OPENCODE_BRIDGE_PROVIDER_ID;
     const now = Date.now();
-    const profileId = settings.profileId;
     const routeRef = await this.#routeRefFor(current);
     const shared = await getRouteHealthStore();
-    const quarantined = (candidate: RoleModelRef): boolean =>
-      Object.values(shared.entries).some(
-        (entry) =>
-          entry.profileId === profileId &&
-          entry.providerId === candidate.providerId &&
-          entry.modelId === candidate.modelId &&
-          (entry.quarantinedUntilMs ?? 0) > now,
-      );
     const configured = chain ?? fallbackChain({ current, customEndpoints });
     const currentIndex = configured.findIndex((candidate) => sameRef(candidate, current));
-    const remaining = (currentIndex < 0 ? [] : configured.slice(currentIndex + 1)).filter(
-      (candidate) =>
-        (!(bridgeLimited || (rateLimited && current.providerId === OPENCODE_ZEN_PROVIDER_ID)) ||
-          candidate.providerId !== current.providerId) &&
-        !isCoolingDown(this.#failoverState, candidate, now) &&
-        !quarantined(candidate),
-    );
+    const remaining: RoleModelRef[] = [];
+    const routes = new Map([[current.providerId, routeRef]]);
+    for (const candidate of currentIndex < 0 ? [] : configured.slice(currentIndex + 1)) {
+      if (
+        ((bridgeLimited || (rateLimited && current.providerId === OPENCODE_ZEN_PROVIDER_ID)) &&
+          candidate.providerId === current.providerId) ||
+        isCoolingDown(this.#failoverState, candidate, now)
+      )
+        continue;
+      const route = routes.get(candidate.providerId) ?? (await this.#routeRefFor(candidate));
+      routes.set(candidate.providerId, route);
+      if (!isRouteQuarantined(shared, { ...route, modelId: candidate.modelId }, now))
+        remaining.push(candidate);
+    }
     // A model change within the current provider keeps the existing credential route. A
     // free daily quota is shared by the provider's free models, so siblings are never alternates.
     const alternate = remaining.find((candidate) => {
@@ -1519,7 +1545,7 @@ export class AgentSession {
     ];
     // With codemode, every tool scripts can call says how, here and in subagents.
     const declared = (list: ToolRegistration[]) =>
-      this.#codemodeInstalled ? list.map(withScriptCall) : list;
+      list.map((tool) => withArgumentRepair(this.#codemodeInstalled ? withScriptCall(tool) : tool));
     // A subagent picks from every tool its parent has, filtered by its profile.
     // Sovereign: nested delegation only in God Mode, depth-limited (see subagents.ts).
     tools.push(
@@ -1564,7 +1590,7 @@ export class AgentSession {
       tools.push(
         withReadableErrors(
           createCodemodeTool({
-            tools: [...tools, ...pluginTools],
+            tools: [...tools, ...pluginTools].map(withArgumentRepair),
             deferred: new Set(this.#deferredTools),
             saveImage: (path, image, api, signal) => this.#saveImage(path, image, api, signal),
             approve: (name, args, api, signal, onPrompt) =>
@@ -1738,11 +1764,11 @@ export class AgentSession {
                 this.#env.shell?.root ?? this.workspace.info.rootUri,
               )?.token;
               const isBridgeRequest = url === `${OPENCODE_BRIDGE_BASE_URL}/chat/completions`;
-              const noteEgress = (response: Response) => {
+              const noteEgress = async (response: Response) => {
                 try {
                   const raw = response?.headers?.get?.("x-agent-pungoe-egress-gen");
                   if (raw !== null && raw !== undefined && raw !== "") {
-                    this.#noteBridgeEgressGeneration(Number(raw));
+                    await this.#noteBridgeEgressGeneration(Number(raw));
                   }
                 } catch {
                   // Some transports expose a minimal response.
@@ -1768,32 +1794,16 @@ export class AgentSession {
     });
   }
 
-  /**
-   * Declared top-level parameter types for a tool, used by Sovereign tool-call repair to
-   * coerce primitives (e.g. `"5"` -> 5) when a model emits the wrong JSON type.
-   */
   /** Cached schema hints (registry snapshot is expensive; tools change only on reinstall). */
   #schemaHintCache = new Map<string, ToolSchemaHint | undefined>();
 
   #schemaHint(toolName: string): ToolSchemaHint | undefined {
     if (this.#schemaHintCache.has(toolName)) return this.#schemaHintCache.get(toolName);
-    let hint: ToolSchemaHint | undefined;
-    try {
-      const entries = this.#registry.snapshot() as unknown as Array<{
-        tool?: { name?: string; parameters?: { properties?: Record<string, { type?: string }> } };
-      }>;
-      const tool = entries.find((entry) => entry.tool?.name === toolName)?.tool;
-      const properties = tool?.parameters?.properties;
-      if (properties) {
-        const hints: Record<string, string> = {};
-        for (const [key, schema] of Object.entries(properties)) {
-          if (typeof schema?.type === "string") hints[key] = schema.type;
-        }
-        hint = Object.keys(hints).length ? { properties: hints } : undefined;
-      }
-    } catch {
-      hint = undefined;
-    }
+    const tool = this.#registry
+      .snapshot()
+      .tools()
+      .find((entry) => entry.tool.name === toolName)?.tool;
+    const hint = tool && schemaHintFromTool(tool);
     this.#schemaHintCache.set(toolName, hint);
     return hint;
   }
@@ -2150,19 +2160,20 @@ export class AgentSession {
     }
   }
 
-  #noteBridgeEgressGeneration(egressGeneration: number | undefined | null): void {
+  async #noteBridgeEgressGeneration(egressGeneration?: number, reset = false): Promise<void> {
     if (
-      typeof egressGeneration !== "number" ||
-      !Number.isFinite(egressGeneration) ||
-      egressGeneration <= this.#lastBridgeEgressGen
+      typeof egressGeneration === "number" &&
+      Number.isFinite(egressGeneration) &&
+      (reset || egressGeneration > this.#lastBridgeEgressGen)
     )
-      return;
-    this.#lastBridgeEgressGen = egressGeneration;
+      this.#lastBridgeEgressGen = egressGeneration;
+    else if (!reset) return;
     this.#failoverState = clearBridgeFailoverState(this.#failoverState);
+    await resetSharedRouteHealth({ allModelsForProvider: OPENCODE_BRIDGE_PROVIDER_ID });
   }
 
   /** Shared route identity: profile + provider + model + an opaque credential reference. */
-  async #routeRefFor(current: ModelSelection): Promise<RouteRef> {
+  async #routeRefFor(current: RoleModelRef): Promise<RouteRef> {
     const profileId = sovereignSettings().value.profileId;
     let credentialRef: string | undefined;
     try {
@@ -2181,7 +2192,7 @@ export class AgentSession {
     const shell = this.#env.shell;
     const readiness = await preflightBridge({
       hasShell: Boolean(shell),
-      probeHealth: () => probeOpenCodeBridgeHealth(shell),
+      probeHealth: () => this.getOpenCodeBridgeHealth(),
       runShell: shell
         ? (command, timeoutSec = 10) => openCodeShell(shell, command, undefined, timeoutSec)
         : undefined,
@@ -2191,8 +2202,8 @@ export class AgentSession {
   }
 
   async getOpenCodeBridgeHealth(): Promise<OpenCodeBridgeHealth> {
-    const health = await probeOpenCodeBridgeHealth(this.#env.shell);
-    this.#noteBridgeEgressGeneration(health.egressGeneration);
+    const health = await probeOpenCodeBridgeHealth(this.#env.shell, this.workspace.info.rootUri);
+    await this.#noteBridgeEgressGeneration(health.egressGeneration);
     return health;
   }
 
@@ -2205,9 +2216,10 @@ export class AgentSession {
     const shell = this.#env.shell;
     if (!shell) return false;
     const root = shell.root ?? this.workspace.info.rootUri;
-    const token = openCodeBridges.get(root)?.token;
-    if (!token) return false;
     try {
+      if (!openCodeBridges.get(root)?.token) await this.openCodeBridgeSetup(true);
+      const token = openCodeBridges.get(root)?.token;
+      if (!token) return false;
       const response = await fetch(OPENCODE_BRIDGE_RESET_URL, {
         method: "POST",
         redirect: "error",
@@ -2223,10 +2235,10 @@ export class AgentSession {
         egressGeneration?: number;
         restarted?: boolean;
       } | null;
-      if (payload?.ok !== true) return false;
-      this.#failoverState = clearBridgeFailoverState(this.#failoverState);
-      this.#noteBridgeEgressGeneration(payload.egressGeneration);
-      return !options?.restart || payload.restarted === true;
+      if (payload?.ok !== true || (options?.restart && payload.restarted !== true)) return false;
+      await this.#noteBridgeEgressGeneration(payload.egressGeneration, true);
+      this.#bridgeReadiness = undefined;
+      return true;
     } catch {
       return false;
     }
@@ -2754,8 +2766,12 @@ async function bridgeProbe(
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), timeout * 1000);
     try {
-      const response = await nativeFetch(url, { signal: abort.signal, redirect: "error" });
-      return response.ok ? await response.text() : "";
+      const response = await nativeFetch(url, {
+        signal: abort.signal,
+        redirect: "error",
+        headers: token ? { "x-pungoe-bridge-token": token } : undefined,
+      });
+      return response.ok ? await response.text() : `HTTP ${response.status}`;
     } finally {
       clearTimeout(timer);
     }
@@ -2786,6 +2802,7 @@ async function bridgeProbe(
 
 export async function probeOpenCodeBridgeHealth(
   shell?: TerminalShell,
+  workspaceRoot?: string,
 ): Promise<OpenCodeBridgeHealth> {
   let version: string | undefined;
   let cooldownCount: number | undefined;
@@ -2844,9 +2861,17 @@ export async function probeOpenCodeBridgeHealth(
   });
 
   try {
-    const health = parseOpenCodeBridgeResponse(
-      await bridgeProbe(shell, OPENCODE_BRIDGE_HEALTH_URL, 2),
-    );
+    const root = shell?.root ?? workspaceRoot;
+    const token = root ? openCodeBridges.get(root)?.token : undefined;
+    const raw = await bridgeProbe(shell, OPENCODE_BRIDGE_HEALTH_URL, 2, token);
+    if (/^HTTP 403\b/m.test(raw.trim()))
+      return {
+        ok: false,
+        authFailed: true,
+        models: [],
+        error: "OpenCode Bridge rejected the bridge token (403).",
+      };
+    const health = parseOpenCodeBridgeResponse(raw);
     if (health?.ok === true) {
       version = typeof health.version === "string" ? health.version : undefined;
       cooldownCount = finite(health.cooldownCount);

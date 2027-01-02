@@ -58,6 +58,8 @@ export type AgentSettings = {
   activeChatId: string;
   customModels: Record<string, string[]>;
   customEndpoints: CustomEndpoint[];
+  /** An explicit Zen choice survives a later automatic switch to Bridge. */
+  keepZenEndpoint?: boolean;
 };
 
 /** A compaction summary in the transcript; Pi stores it as a `pi.compaction` entry. */

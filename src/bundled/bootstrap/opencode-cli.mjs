@@ -167,7 +167,7 @@ function expandHome(value, home = os.homedir()) {
 
 export function configCandidates(cwd, home = os.homedir()) {
   return [
-    path.join(cwd, ".acode", "opencode", "config.json"),
+    path.join(cwd, ".pungoe", "opencode", "config.json"),
     path.join(home, ".config", "opencode", "opencode.json"),
     path.join(home, ".opencode.json"),
   ];
@@ -722,7 +722,7 @@ function abortError(signal) {
 
 async function saveSessionFile(cwd, messages, steps) {
   try {
-    const dir = path.join(cwd, ".acode", "opencode", "sessions");
+    const dir = path.join(cwd, ".pungoe", "opencode", "sessions");
     await fs.mkdir(dir, { recursive: true });
     const name = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}.json`;
     const file = path.join(dir, name);

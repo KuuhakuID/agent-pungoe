@@ -149,7 +149,7 @@ describe("modelScoreboard EWMA, quarantine, and ranking", () => {
   });
 });
 
-describe("OpenCode Bridge v1.3.0 /v1/diagnostics", () => {
+describe("OpenCode Bridge v1.5.0 /v1/diagnostics", () => {
   beforeEach(async () => {
     vi.resetModules();
     logText = "";
@@ -195,6 +195,18 @@ describe("OpenCode Bridge v1.3.0 /v1/diagnostics", () => {
     return res;
   }
 
+  it.each([
+    [5_000, "healthy"],
+    [12_000, "healthy"],
+    [12_001, "slow"],
+  ] as const)("ranks a %i ms response as %s", async (ewmaMs, status) => {
+    seedHealth = { default: { "opencode/big-pickle": { ok: 1, ewmaMs, lastAt: Date.now() } } };
+    const health = JSON.parse((await get("/health")).chunks[0]!);
+    expect(health.rankedModels).toContainEqual(
+      expect.objectContaining({ id: "opencode/big-pickle", status, ewmaMs }),
+    );
+  });
+
   it("exposes version, health ranking, error counts, recent errors, and UTC reset countdown", async () => {
     const now = Date.now();
     seedHealth = {
@@ -212,7 +224,7 @@ describe("OpenCode Bridge v1.3.0 /v1/diagnostics", () => {
           ok: 2,
           fail: 0,
           failures: 0,
-          ewmaMs: 5_000,
+          ewmaMs: 15_000,
           lastAt: now,
           until: 0,
           reason: "",
@@ -253,7 +265,7 @@ describe("OpenCode Bridge v1.3.0 /v1/diagnostics", () => {
     expect(res.status).toBe(200);
     const body = JSON.parse(res.chunks[0]!);
     expect(body.ok).toBe(true);
-    expect(body.version).toBe("1.4.0");
+    expect(body.version).toBe("1.5.0");
     expect(body.egressGeneration).toBe(0);
     expect(body.egressHash).toBeNull();
     expect(body.lastWorkingModel).toBeNull();
@@ -299,7 +311,7 @@ describe("OpenCode Bridge v1.3.0 /v1/diagnostics", () => {
       body.rankedModels.find(
         (item: { id: string }) => item.id === "opencode/deepseek-v4.1-flash-free",
       ),
-    ).toMatchObject({ status: "slow", ewmaMs: 5_000, ok: 2, fail: 0, until: 0 });
+    ).toMatchObject({ status: "slow", ewmaMs: 15_000, ok: 2, fail: 0, until: 0 });
     expect(
       body.rankedModels.find((item: { id: string }) => item.id === "opencode/hy4-flash-free"),
     ).toMatchObject({ status: "failed", ok: 1, fail: 1, until: 0 });

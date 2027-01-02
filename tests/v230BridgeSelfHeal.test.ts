@@ -182,15 +182,15 @@ async function expectRecoveries(expected: Partial<typeof initialRecoveries> = {}
     const response = await request(url);
     expect(response.status).toBe(200);
     expect(parseOpenCodeBridgeResponse(response.body)).toMatchObject({
-      version: "1.4.0",
+      version: "1.5.0",
       autoRecoveries: { ...initialRecoveries, ...expected },
     });
   }
 }
 
-describe("OpenCode Bridge v1.4.0 self-healing", () => {
+describe("OpenCode Bridge v1.5.0 self-healing", () => {
   it("exposes zeroed recovery counters through both health endpoints", async () => {
-    expect(OPENCODE_BRIDGE_VERSION).toBe("1.4.0");
+    expect(OPENCODE_BRIDGE_VERSION).toBe("1.5.0");
     await expectRecoveries();
   });
 
@@ -329,9 +329,73 @@ describe("OpenCode Bridge v1.4.0 self-healing", () => {
     },
   );
 
-  it("keeps a streamed context error on the original response after headers", async () => {
+  it.each([
+    "Step interrupted",
+    "interrupted",
+    "aborted",
+    "ECONNRESET",
+    "socket hang up",
+    "stream closed",
+    "connection lost",
+    "unexpected runtime failure",
+    "region lookup failed",
+    "deprecated model",
+    "country field unavailable",
+    "territory metadata missing",
+  ])("classifies %s as transient", async (message) => {
+    const { classifyBridgeError } = await import("../src/bundled/bootstrap/opencode-bridge.mjs");
+    expect(classifyBridgeError(new Error(message))).toBe("network");
+  });
+
+  it.each([
+    [{ message: "probe validation failed" }, "shape"],
+    [{ status: 404, message: "probe" }, "shape"],
+    [{ status: 500, message: "unknown" }, "network"],
+    [{ message: "Not available in this territory" }, "region"],
+    [{ message: "Client deprecated" }, "outdated"],
+  ] as const)("classifies explicit failures %j as %s", async (error, kind) => {
+    const { classifyBridgeError } = await import("../src/bundled/bootstrap/opencode-bridge.mjs");
+    expect(classifyBridgeError(error)).toBe(kind);
+  });
+
+  it.each([{ message: "Step interrupted" }, { code: "ECONNRESET" }, { status: 504 }])(
+    "rotates after prompt acceptance and before the first delta on %j",
+    async (error) => {
+      promptResponse = ({ model }) => {
+        assistantMessage =
+          model === preferred
+            ? { type: "assistant", content: "", error }
+            : { type: "assistant", content: "ok", finish: "stop" };
+      };
+      const response = await chat({ stream: true });
+      expect(response.status).toBe(200);
+      expect(prompts.map(({ model }) => model)).toEqual([preferred, fallback]);
+      expect(response.headers["x-agent-pungoe-model"]).toBe(`opencode/${fallback}`);
+      expect(response.body).not.toContain(preferred);
+      expect(response.body).toContain('"content":"ok"');
+      expect(response.body.match(/\[DONE\]/g)).toHaveLength(1);
+      await expectRecoveries({ transientRotations: 1 });
+    },
+  );
+
+  it.each([
+    [{ type: "text", text: "partial" }, '"content":"partial"'],
+    [{ type: "reasoning", text: "partial" }, '"reasoning_content":"partial"'],
+    [{ type: "tool-call", tool: "write" }, "**write**"],
+  ] as const)("never replays after emitting %j", async (part, expected) => {
+    assistantMessage = { type: "assistant", parts: [part], error: { message: "Step interrupted" } };
+    const response = await chat({ stream: true });
+    expect(response.status).toBe(200);
+    expect(response.body).toContain(expected);
+    expect(response.body).toContain("Step interrupted");
+    expect(prompts.map(({ model }) => model)).toEqual([preferred]);
+    await expectRecoveries();
+  });
+
+  it("keeps a streamed context error on the original response after output", async () => {
     assistantMessage = {
       type: "assistant",
+      content: "partial",
       error: { status: 400, message: "Context window exceeded" },
     };
 

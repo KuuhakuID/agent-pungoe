@@ -203,7 +203,13 @@ export async function preflightBridge(options: BridgePreflightOptions): Promise<
     if (typeof options.probeHealth === "function") {
       try {
         health = await options.probeHealth();
-      } catch {
+      } catch (error) {
+        const status =
+          error && typeof error === "object" && "status" in error ? error.status : undefined;
+        const message = error instanceof Error ? error.message : String(error);
+        if (status === 401 || status === 403 || isBridgeAuthFailure({ error: message })) {
+          return { ...base, ok: false, code: "auth_mismatch", detail: detail.auth };
+        }
         health = undefined;
       }
     }

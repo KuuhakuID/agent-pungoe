@@ -11,7 +11,7 @@ import { failureNotice } from "../src/session/runFailure";
 const NOW = Date.UTC(2026, 0, 15, 12, 0, 0);
 const DURATION_21H_33M_MS = (21 * 60 + 33) * 60_000;
 
-function failure(reason: string, detail?: string) {
+function failure(reason: string, detail?: unknown) {
   return { taskId: 1, inputs: [], reason, detail } as unknown as LiveState["runFailure"];
 }
 
@@ -189,6 +189,26 @@ describe("classifyRecoveryFailure reset timing", () => {
 });
 
 describe("failureNotice structured actions", () => {
+  it("preserves HTTP status and Retry-After from structured failure detail", () => {
+    const notice = failureNotice(
+      failure("model_error", { status: 429, headers: { "retry-after": "42" }, message: "Busy" }),
+      "Provider request failed",
+      { providerId: "official" },
+    );
+    expect(notice).toMatchObject({
+      message: "Provider request failed",
+      failureKind: "rate-limit",
+      retryAfterMs: 42_000,
+    });
+  });
+
+  it("combines textual failure detail with the display message for recovery", () => {
+    const notice = failureNotice(failure("model_error", "429 Busy"), "Retry after 15s", {
+      providerId: "official",
+    });
+    expect(notice).toMatchObject({ failureKind: "rate-limit", retryAfterMs: 15_000 });
+  });
+
   it("offers bridge setup but never reset-bridge for Zen direct failures", () => {
     for (const error of [
       { status: 429, message: "FreeUsageLimitError: free usage limit" },

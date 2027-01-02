@@ -1,4 +1,4 @@
-import { SOVEREIGN_SEED_DIR } from "../bundled/runtimeAssets";
+import { LEGACY_SEED_DIRS, SOVEREIGN_SEED_DIR } from "../bundled/runtimeAssets";
 import type { PungoeWorkspace, FileEntry } from "../workspace/pungoeWorkspace";
 import type { PromptTemplate, Skill, WorkspaceResources } from "./promptTemplates";
 
@@ -20,6 +20,9 @@ export async function loadWorkspaceResources(
   const globalPromptRoots = unique([
     ...configuredGlobalRoots.flatMap((root) => siblingPiPromptRoot(root)),
     ...automaticGlobalPromptRoots(),
+    ...configuredGlobalRoots.filter((root) =>
+      LEGACY_SEED_DIRS.some((dir) => root.replace(/\/+$/, "").endsWith(`/${dir}/prompts`)),
+    ),
   ]);
   const [projectAgents, projectPi, projectPrompts, globalSkillGroups, globalPromptGroups] =
     await Promise.all([

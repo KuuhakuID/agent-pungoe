@@ -1,12 +1,12 @@
 {
-  "version": "2.5.0",
-  "mainBytes": 2610142,
+  "version": "2.5.1",
+  "mainBytes": 2619421,
   "mainLimit": 3100000,
-  "headroomBytes": 489858,
+  "headroomBytes": 480579,
   "sidecars": {
-    "sovereign-panels.js": 146570,
-    "opencode-panel.js": 59521,
-    "settings-sheet.js": 39012,
+    "sovereign-panels.js": 151116,
+    "opencode-panel.js": 62808,
+    "settings-sheet.js": 43542,
     "google-genai-api.js": 485268,
     "diff-view.js": 274949,
     "mermaid-view.js": 708673,
@@ -19,27 +19,27 @@
     },
     {
       "file": "src/ui/App.tsx",
-      "bytesInOutput": 48091
+      "bytesInOutput": 49322
+    },
+    {
+      "file": "src/session/agentSession.ts",
+      "bytesInOutput": 47941
     },
     {
       "file": "node_modules/marked/lib/marked.esm.js",
       "bytesInOutput": 47469
     },
     {
-      "file": "src/session/agentSession.ts",
-      "bytesInOutput": 47244
-    },
-    {
       "file": "node_modules/@earendil-works/pi-durable/dist/harness/scheduler.js",
       "bytesInOutput": 42602
     },
     {
-      "file": "node_modules/openai/client.mjs",
-      "bytesInOutput": 36209
+      "file": "src/app/agentController.ts",
+      "bytesInOutput": 37773
     },
     {
-      "file": "src/app/agentController.ts",
-      "bytesInOutput": 35698
+      "file": "node_modules/openai/client.mjs",
+      "bytesInOutput": 36209
     },
     {
       "file": "node_modules/@earendil-works/chord/dist/delta/tracker.js",
@@ -47,7 +47,7 @@
     },
     {
       "file": "node_modules/dompurify/dist/purify.es.mjs",
-      "bytesInOutput": 31626
+      "bytesInOutput": 31622
     },
     {
       "file": "node_modules/@earendil-works/pi-ai/dist/providers/data/fireworks.json",

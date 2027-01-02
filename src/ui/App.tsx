@@ -105,6 +105,15 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
   const [dismissedTray, setDismissedTray] = useState("");
   const [resuming, setResuming] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const retryAbort = useRef<AbortController>();
+  useLayoutEffect(() => {
+    setRetrying(false);
+    return () => {
+      retryAbort.current?.abort();
+      retryAbort.current = undefined;
+    };
+  }, [controller]);
+  useLayoutEffect(() => retryAbort.current?.abort(), [state.activeChatId]);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [composing, setComposing] = useState(false);
@@ -211,6 +220,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
   const send = useCallback(
     async (draft: ComposerDraft, mode: "steer" | "followUp" = "steer") => {
       if (!draft.text.trim() && !draft.images.length && !draft.files.length) return;
+      retryAbort.current?.abort();
       pin();
       try {
         const command = parseSlashCommand(draft.text);
@@ -255,6 +265,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
   );
 
   const stop = useCallback(async () => {
+    retryAbort.current?.abort();
     const restored = await controller.abort();
     if (!restored.length) return;
     const text = restored
@@ -429,7 +440,8 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
   const resume = useCallback(async () => {
     setResuming(true);
     try {
-      await controller.resume();
+      if (controller.state.recovery) await controller.resume();
+      else await controller.continueRun();
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error));
     } finally {
@@ -454,18 +466,65 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
     }
   }, [controller]);
 
-  const retryRun = useCallback(async () => {
-    setRetrying(true);
-    try {
-      await controller.continueRun();
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
-    } finally {
-      setRetrying(false);
-    }
-  }, [controller]);
+  const retryRun = useCallback(
+    async (action?: "wait-retry" | "compact-retry") => {
+      if (retryAbort.current) return;
+      const attempt = new AbortController();
+      const { signal } = attempt;
+      retryAbort.current = attempt;
+      setRetrying(true);
+      try {
+        if (action === "wait-retry") {
+          const { retryAfterMs = 0, resetAtMs } = state.failure ?? {};
+          const remaining = resetAtMs === undefined ? retryAfterMs : resetAtMs - Date.now();
+          const delay = Math.min(15_000, retryAfterMs, remaining);
+          if (delay > 0) {
+            showToast(`${t("failure.waitRetry")} (${Math.ceil(delay / 1_000)}s)`);
+            await new Promise<void>((resolve) => {
+              const finish = () => {
+                clearTimeout(timer);
+                signal.removeEventListener("abort", finish);
+                resolve();
+              };
+              const timer = setTimeout(finish, delay);
+              signal.addEventListener("abort", finish, { once: true });
+            });
+          }
+        }
+        if (action === "compact-retry") {
+          try {
+            const { message } = await controller.executeSlashCommand("compact", "");
+            if (message && !signal.aborted) showToast(message);
+          } catch (error) {
+            if (signal.aborted) return;
+            const message = error instanceof Error ? error.message : String(error);
+            if (message !== "Nothing to compact yet.") throw error;
+            showToast(message);
+          }
+        }
+        if (signal.aborted) return;
+        const current = controller.state;
+        if (
+          current.activeChatId !== state.activeChatId ||
+          current.recovery ||
+          current.status === "running"
+        )
+          return;
+        await controller.continueRun();
+      } catch (error) {
+        if (!signal.aborted) showToast(error instanceof Error ? error.message : String(error));
+      } finally {
+        if (retryAbort.current === attempt) {
+          retryAbort.current = undefined;
+          setRetrying(false);
+        }
+      }
+    },
+    [controller, state.activeChatId, state.failure],
+  );
 
   const resetCooldowns = useCallback(async () => {
+    setRetrying(true);
     let message = t("failure.resetBridgeToast");
     try {
       const ok = await controller.resetOpenCodeBridgeHealth({ restart: true });
@@ -479,6 +538,8 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
       showToast(message);
     } catch {
       // The host toast bridge may be unavailable in a bare test or preview host.
+    } finally {
+      setRetrying(false);
     }
   }, [controller]);
 
@@ -529,13 +590,14 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
     );
   // Only the local bridge route has resettable bridge health; a direct Zen quota is not.
   const bridgeRouteActive = state.settings?.providerId === "opencode-pungoe";
-  const resetAction = () => ({
+  const busy = retrying || resuming || running || state.compacting;
+  const resetAction = (): ErrorNoticeAction => ({
     label: t("failure.resetBridge"),
+    disabled: busy,
     onClick: () => void resetCooldowns(),
   });
 
   const actionFor = (id: RunFailureAction): ErrorNoticeAction | undefined => {
-    const busy = retrying || running;
     switch (id) {
       case "try-another-route":
         return {
@@ -553,17 +615,17 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
         return {
           label: t("failure.waitRetry"),
           disabled: busy,
-          onClick: () => void retryRun(),
+          onClick: () => void retryRun("wait-retry"),
         };
       case "reset-bridge":
-        return { label: t("failure.resetBridge"), onClick: () => void resetCooldowns() };
+        return resetAction();
       case "resume":
-        return { label: t("failure.resume"), disabled: busy, onClick: () => void retryRun() };
+        return { label: t("failure.resume"), disabled: busy, onClick: () => void resume() };
       case "compact-retry":
         return {
           label: t("failure.compactRetry"),
           disabled: busy,
-          onClick: () => void retryRun(),
+          onClick: () => void retryRun("compact-retry"),
         };
       default:
         return undefined;
@@ -585,7 +647,7 @@ export function App({ controller, isTabActive, onActiveChatChange, inbox }: Prop
         ? [
             {
               label: retrying ? t("failure.retrying") : t("failure.retry"),
-              disabled: retrying,
+              disabled: busy,
               onClick: () => void retryRun(),
             },
           ]
@@ -1120,7 +1182,8 @@ function LazyPanel({
     let unmount: (() => void) | undefined;
     setStatus("loading");
     void loadSidecarRuntime(panel)
-      .then((runtime) => {
+      .then(async (runtime) => {
+        if (panel === "settings" && controller.keyPoolsReady) await controller.keyPoolsReady;
         if (!active) return;
         unmount = runtime.mount(container, {
           panel,

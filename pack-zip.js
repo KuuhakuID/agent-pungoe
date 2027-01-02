@@ -61,16 +61,18 @@ function loadFile(root, folder) {
   distFiles.forEach((file) => {
     // Older builds may have left a private session export in dist.
     if (file.toLowerCase() === "opencode-seed.json") return;
-    const stat = fs.statSync(path.join(folder, file));
+    const fullPath = path.join(folder, file);
+    const zipPath = root ? path.posix.join(root, file) : file;
+    const stat = fs.statSync(fullPath);
 
     if (stat.isDirectory()) {
-      zip.folder(file);
-      loadFile(path.join(root, file), path.join(folder, file));
+      zip.folder(zipPath);
+      loadFile(zipPath, fullPath);
       return;
     }
 
     if (!/LICENSE.txt/.test(file)) {
-      zip.file(path.join(root, file), fs.readFileSync(path.join(folder, file)));
+      zip.file(zipPath, fs.readFileSync(fullPath));
     }
   });
 }

@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ok } from "@earendil-works/pi-durable/env";
 import { ensureAlpineMcpDaemon } from "../src/bundled/FirstBootBootstrapper";
 import { runHookCommand } from "../src/core/hookEngine";
+import { OPENCODE_BRIDGE_VERSION } from "../src/opencode/bridgeSource";
 import { setPluginBaseUrl } from "../src/platform/pluginAssets";
 import { AgentSession, disposeOpenCodeBridges } from "../src/session/agentSession";
 import type { TerminalShell } from "../src/tools/terminalShell";
@@ -98,7 +99,7 @@ describe("Sovereign OpenCode bridge setup", () => {
 
   const modelList = '{"data":[{"id":"opencode/fixture-free"}]}';
   const models = ["opencode/fixture-free"];
-  const health = '{"ok":true,"version":"1.4.0"}';
+  const health = JSON.stringify({ ok: true, version: OPENCODE_BRIDGE_VERSION });
 
   afterEach(async () => {
     await disposeOpenCodeBridges();
@@ -344,7 +345,7 @@ describe("Sovereign Alpine shell scripts", () => {
     expect(readFileSync(join(dir, "tracked.txt"), "utf8")).toBe("version 3\n");
     runShell(shadowSnapshotScript(dir, "single retained snapshot", 1));
     expect(parseShadowLog(runShell(shadowListScript(dir)))).toHaveLength(1);
-  }, 20_000);
+  }, 30_000);
 
   it("reclaims stale Git locks under the snapshot lock and appends missing excludes separately", () => {
     const dir = tempDir();

@@ -1,3 +1,5 @@
+import { normalizeProviderId } from "./settings";
+
 /**
  * Sovereign layer settings: separate from the upstream `AgentSettings` so the fork can extend
  * behavior without changing the upstream schema. Stored under its own localStorage key.
@@ -103,7 +105,8 @@ function parseRefMap(value: unknown): Partial<Record<ModelRole, RoleModelRef>> {
   const out: Partial<Record<ModelRole, RoleModelRef>> = {};
   for (const role of ROLES) {
     const ref = (value as Record<string, unknown>)[role];
-    if (isRoleModelRef(ref)) out[role] = { providerId: ref.providerId, modelId: ref.modelId };
+    if (isRoleModelRef(ref))
+      out[role] = { providerId: normalizeProviderId(ref.providerId), modelId: ref.modelId };
   }
   return out;
 }
@@ -115,7 +118,7 @@ function parseRefChains(value: unknown): Partial<Record<ModelRole, RoleModelRef[
     const chain = (value as Record<string, unknown>)[role];
     if (!Array.isArray(chain)) continue;
     const refs = chain.filter(isRoleModelRef).map((ref) => ({
-      providerId: ref.providerId,
+      providerId: normalizeProviderId(ref.providerId),
       modelId: ref.modelId,
     }));
     if (refs.length) out[role] = refs;
@@ -123,17 +126,31 @@ function parseRefChains(value: unknown): Partial<Record<ModelRole, RoleModelRef[
   return out;
 }
 
-function parseKeyPools(value: unknown): Record<string, string[]> {
+export function parseKeyPools(value: unknown): SovereignSettings["keyPools"] {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const out: Record<string, string[]> = {};
+  const out = new Map<string, string[]>();
   for (const [providerId, keys] of Object.entries(value as Record<string, unknown>)) {
     if (!Array.isArray(keys)) continue;
     const clean = keys.filter(
       (key): key is string => typeof key === "string" && key.trim().length > 0,
     );
-    if (clean.length) out[providerId] = clean;
+    if (!clean.length) continue;
+    const id = normalizeProviderId(providerId);
+    const existing = out.get(id) ?? [];
+    const ordered = id === providerId ? [...clean, ...existing] : [...existing, ...clean];
+    out.set(id, [...new Set(ordered)]);
   }
-  return out;
+  return Object.fromEntries(out);
+}
+
+export function mergeKeyPools(
+  primary: SovereignSettings["keyPools"],
+  imported: SovereignSettings["keyPools"],
+): SovereignSettings["keyPools"] {
+  const merged = new Map(Object.entries(primary));
+  for (const [id, keys] of Object.entries(imported))
+    merged.set(id, [...new Set([...(merged.get(id) ?? []), ...keys])]);
+  return Object.fromEntries(merged);
 }
 
 /** Parse an untrusted stored value into Sovereign settings, falling back per field. */
@@ -194,6 +211,9 @@ export function parseSovereignSettings(value: unknown): SovereignSettings {
 export class SovereignSettingsStore {
   #value: SovereignSettings;
   #listeners = new Set<(settings: SovereignSettings) => void>();
+  #keyPoolListeners = new Set<(pools: SovereignSettings["keyPools"]) => void>();
+  #legacyPools?: SovereignSettings["keyPools"];
+  #legacyStorageKeys = new Set<string>();
 
   constructor() {
     this.#value = this.#read();
@@ -216,15 +236,33 @@ export class SovereignSettingsStore {
   }
 
   update(patch: Partial<SovereignSettings>): SovereignSettings {
-    const next = parseSovereignSettings({ ...this.#value, ...patch });
-    this.#value = next;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      console.warn("Sovereign settings could not be persisted");
-    }
+    this.#value = parseSovereignSettings({ ...this.#value, ...patch });
+    this.#persist(this.#value);
+    if (Object.prototype.hasOwnProperty.call(patch, "keyPools"))
+      for (const listener of this.#keyPoolListeners) listener(this.value.keyPools);
     for (const listener of this.#listeners) listener(this.value);
     return this.value;
+  }
+
+  hydrateKeyPools(pools: SovereignSettings["keyPools"]): void {
+    this.#value = { ...this.#value, keyPools: parseKeyPools(pools) };
+    for (const listener of this.#listeners) listener(this.value);
+  }
+
+  onKeyPoolsChange(listener: (pools: SovereignSettings["keyPools"]) => void): () => void {
+    this.#keyPoolListeners.add(listener);
+    return () => this.#keyPoolListeners.delete(listener);
+  }
+
+  legacyLocalStorageKeyPools(): SovereignSettings["keyPools"] | undefined {
+    return this.#legacyPools && parseKeyPools(this.#legacyPools);
+  }
+
+  /** Call only after the host has saved the imported pools successfully. */
+  clearLegacyLocalStorageKeyPools(): void {
+    if (!this.#legacyPools) return;
+    this.#legacyPools = undefined;
+    this.#persist(this.#value);
   }
 
   subscribe(listener: (settings: SovereignSettings) => void): () => void {
@@ -234,30 +272,56 @@ export class SovereignSettingsStore {
 
   #read(): SovereignSettings {
     try {
-      let raw = localStorage.getItem(STORAGE_KEY);
-      let migratedFrom: string | undefined;
-      if (!raw) {
-        for (const legacy of LEGACY_STORAGE_KEYS) {
-          raw = localStorage.getItem(legacy);
-          if (raw) {
-            migratedFrom = legacy;
-            break;
+      const raw = localStorage.getItem(STORAGE_KEY);
+      let parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : undefined;
+      let legacyPools: SovereignSettings["keyPools"] = {};
+      for (const key of LEGACY_STORAGE_KEYS) {
+        const old = localStorage.getItem(key);
+        if (!old) continue;
+        try {
+          const legacy = JSON.parse(old) as Record<string, unknown>;
+          if (!parsed) {
+            parsed = legacy;
+            this.#legacyStorageKeys.add(key);
           }
+          const pools = parseKeyPools(legacy?.keyPools);
+          if (Object.keys(pools).length) {
+            legacyPools = mergeKeyPools(legacyPools, pools);
+            this.#legacyStorageKeys.add(key);
+          }
+        } catch {
+          // Existing settings still load if an older copy is unreadable.
         }
       }
-      if (!raw) return { ...DEFAULT_SOVEREIGN_SETTINGS };
-      const value = parseSovereignSettings(JSON.parse(raw) as Record<string, unknown>);
-      if (migratedFrom) {
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
-          localStorage.removeItem(migratedFrom);
-        } catch {
-          // Read-only storage: the legacy value stays usable until the next successful write.
-        }
+      if (!parsed) return { ...DEFAULT_SOVEREIGN_SETTINGS };
+      const value = parseSovereignSettings(parsed);
+      value.keyPools = mergeKeyPools(value.keyPools, legacyPools);
+      if (Object.keys(value.keyPools).length) this.#legacyPools = value.keyPools;
+      if (
+        this.#legacyStorageKeys.size ||
+        parsed.keyPools !== undefined ||
+        JSON.stringify(parsed.roleModels ?? {}) !== JSON.stringify(value.roleModels) ||
+        JSON.stringify(parsed.fallbackChains ?? {}) !== JSON.stringify(value.fallbackChains)
+      ) {
+        this.#persist(value);
       }
       return value;
     } catch {
       return { ...DEFAULT_SOVEREIGN_SETTINGS };
+    }
+  }
+
+  #persist(value: SovereignSettings): void {
+    // Keep the original blob intact until the host acknowledges the secret write.
+    if (this.#legacyPools) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...value, keyPools: undefined }));
+      for (const key of this.#legacyStorageKeys) {
+        localStorage.removeItem(key);
+        this.#legacyStorageKeys.delete(key);
+      }
+    } catch {
+      console.warn("Sovereign settings could not be persisted");
     }
   }
 }

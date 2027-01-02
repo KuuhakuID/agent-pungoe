@@ -10,6 +10,7 @@ import { Signal } from "../core/events";
 export type PendingSignIn = { state: string; verifier: string; expiresAt: number };
 
 const SECRET_PREFIX = "provider:";
+const KEY_POOLS_SECRET = "agent-pungoe.keyPools.v1";
 
 export class PortableCredentialStore implements CredentialStore {
   readonly changes = new Signal<string>();
@@ -34,6 +35,16 @@ export class PortableCredentialStore implements CredentialStore {
     } catch {
       return undefined;
     }
+  }
+
+  async readKeyPools(): Promise<string | undefined> {
+    return (await this.#ctx?.getSecret(KEY_POOLS_SECRET, "")) || undefined;
+  }
+
+  async saveKeyPools(pools: Record<string, string[]>): Promise<boolean> {
+    if (!this.#ctx) return false;
+    await this.#ctx.setSecret(KEY_POOLS_SECRET, JSON.stringify(pools));
+    return true;
   }
 
   async list(): Promise<readonly CredentialInfo[]> {

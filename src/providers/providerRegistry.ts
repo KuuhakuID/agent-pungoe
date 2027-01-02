@@ -350,11 +350,15 @@ export class ProviderRegistry {
       catalog = [...available].map((id) => known.get(id) ?? createCustomModel(providerId, id));
     }
     const endpoint = this.customEndpoint(providerId);
-    const template = endpoint
-      ? customEndpointModel(endpoint, endpoint.models[0] ?? "custom")
-      : undefined;
-    return mergeCustomModels(catalog, providerId, this.#customModels()[providerId] ?? [], template)
-      .map((model) => this.#overrides.get(`${providerId}:${model.id}`) ?? model)
+    const catalogIds = new Set(catalog.map((model) => model.id));
+    return mergeCustomModels(catalog, providerId, this.#customModels()[providerId] ?? [])
+      .map((model) => {
+        const override = this.#overrides.get(`${providerId}:${model.id}`);
+        if (override) return override;
+        return endpoint && !catalogIds.has(model.id)
+          ? createCustomModel(providerId, model.id, customEndpointModel(endpoint, model.id))
+          : model;
+      })
       .filter((model) => !available || available.has(model.id));
   }
 
@@ -462,8 +466,7 @@ export class ProviderRegistry {
       return createCustomModel(
         providerId,
         id,
-        this.models.getModels(providerId)[0] ??
-          (endpoint ? customEndpointModel(endpoint, id) : undefined),
+        endpoint ? customEndpointModel(endpoint, id) : this.models.getModels(providerId)[0],
       );
     }
     const fallback = this.getModels(providerId)[0];

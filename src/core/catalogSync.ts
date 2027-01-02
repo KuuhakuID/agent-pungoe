@@ -9,13 +9,12 @@
  *
  * Pure functions only, so the merge/throttle logic is unit-testable without a device.
  */
-import { DEFAULT_SOVEREIGN_SETTINGS, sovereignSettings } from "./sovereignSettings";
+import { sovereignSettings } from "./sovereignSettings";
 import { sanitizeModelId } from "../providers/customModels";
 
 export const CATALOG_SYNC_KEY = "agent-pungoe.sovereign.catalog.synced.v1";
 const PROVIDER_SYNC_PREFIX = "agent-pungoe.sovereign.catalog.synced.provider.";
 export const DEFAULT_CATALOG_REFRESH_HOURS = 6;
-export const MAX_MODELS_PER_ENDPOINT = DEFAULT_SOVEREIGN_SETTINGS.catalogMaxModels;
 export const catalogLimit = () => sovereignSettings().value.catalogMaxModels;
 
 /**

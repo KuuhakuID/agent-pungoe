@@ -1,10 +1,16 @@
 import { expect, test } from "vitest";
+import { PortableCredentialStore } from "../src/platform/credentials.ts";
+import {
+  finalizeCustomEndpoint,
+  parseOpenAIModelLimits,
+} from "../src/providers/customEndpoints.ts";
 import {
   createCustomModel,
   mergeCustomModels,
   sanitizeCustomModels,
   sanitizeModelId,
 } from "../src/providers/customModels.ts";
+import { ProviderRegistry } from "../src/providers/providerRegistry.ts";
 
 test("accepts OpenRouter-style slugs and rejects junk", () => {
   expect(sanitizeModelId(" anthropic/claude-sonnet-4.6 ")).toBe("anthropic/claude-sonnet-4.6");
@@ -51,4 +57,59 @@ test("drops invalid persisted custom models", () => {
   expect(sanitizeCustomModels({ openrouter: ["ok/model", "", 12] })).toEqual({
     openrouter: ["ok/model"],
   });
+});
+
+test("resolves custom endpoint models with their own limits or endpoint defaults", () => {
+  const endpoint = finalizeCustomEndpoint(
+    {
+      name: "Test Endpoint",
+      baseUrl: "https://models.example.test/v1",
+      models: ["catalog-model"],
+      modelLimits: {
+        "catalog-model": { contextWindow: 8_192, maxTokens: 1_024 },
+        "custom-model": { contextWindow: 32_768, maxTokens: 4_096 },
+        "saved-custom-model": { contextWindow: 65_536, maxTokens: 8_192 },
+      },
+    },
+    [],
+  );
+  const registry = new ProviderRegistry(
+    new PortableCredentialStore(null),
+    () => ({ [endpoint.id]: ["saved-custom-model"] }),
+    undefined,
+    () => [endpoint],
+  );
+  expect(registry.resolveModel(endpoint.id, "custom-model")).toMatchObject({
+    contextWindow: 32_768,
+    maxTokens: 4_096,
+  });
+  expect(registry.resolveModel(endpoint.id, "saved-custom-model")).toMatchObject({
+    contextWindow: 65_536,
+    maxTokens: 8_192,
+  });
+  expect(registry.resolveModel(endpoint.id, "default-model")).toMatchObject({
+    contextWindow: 128_000,
+    maxTokens: 16_384,
+  });
+});
+
+test("parses validated context and output limits from OpenAI-compatible model rows", () => {
+  const data = [
+    { id: "invalid-window", context_window: -1 },
+    { id: "malformed-window", context_window: { toString: "invalid" } },
+    { id: "bad id", context_length: 4_096 },
+    { id: "context-length", context_length: 32_768, max_output_tokens: 4_096 },
+    { name: "max-context-length", max_context_length: "65536", max_tokens: 8_192 },
+    { model: "context-window", context_window: 128_000, max_tokens: 10 },
+    { id: "output-only", max_output_tokens: 4_096 },
+  ];
+  expect(parseOpenAIModelLimits({ data })).toEqual({
+    "context-length": { contextWindow: 32_768, maxTokens: 4_096 },
+    "max-context-length": { contextWindow: 65_536, maxTokens: 8_192 },
+    "context-window": { contextWindow: 128_000 },
+  });
+  expect(parseOpenAIModelLimits({ models: data }, 1)).toEqual({
+    "context-length": { contextWindow: 32_768, maxTokens: 4_096 },
+  });
+  expect(parseOpenAIModelLimits([{ id: "no-limit" }])).toBeUndefined();
 });

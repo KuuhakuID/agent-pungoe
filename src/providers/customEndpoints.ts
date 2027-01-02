@@ -159,28 +159,25 @@ export function parseModelIdList(value: unknown, max = catalogLimit()): string[]
   return unique;
 }
 
+function openAIModelRows(payload: unknown): unknown[] {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== "object") return [];
+  const { data, models } = payload as { data?: unknown; models?: unknown };
+  return Array.isArray(data) ? data : Array.isArray(models) ? models : [];
+}
+
+function openAIModelRowId(row: unknown): string {
+  if (typeof row === "string") return row;
+  if (!row || typeof row !== "object") return "";
+  const { id, name, model } = row as Record<string, unknown>;
+  if (typeof id === "string") return id;
+  if (typeof name === "string") return name;
+  if (typeof model === "string") return model;
+  return "";
+}
+
 export function parseOpenAIModelIds(payload: unknown, max = catalogLimit()): string[] {
-  const rows = Array.isArray(payload)
-    ? payload
-    : payload && typeof payload === "object"
-      ? Array.isArray((payload as { data?: unknown }).data)
-        ? (payload as { data: unknown[] }).data
-        : Array.isArray((payload as { models?: unknown }).models)
-          ? (payload as { models: unknown[] }).models
-          : []
-      : [];
-  return parseModelIdList(
-    rows.map((row) => {
-      if (typeof row === "string") return row;
-      if (!row || typeof row !== "object") return "";
-      const record = row as { id?: unknown; name?: unknown; model?: unknown };
-      if (typeof record.id === "string") return record.id;
-      if (typeof record.name === "string") return record.name;
-      if (typeof record.model === "string") return record.model;
-      return "";
-    }),
-    max,
-  );
+  return parseModelIdList(openAIModelRows(payload).map(openAIModelRowId), max);
 }
 
 /** Only custom `x-*` headers; never let an endpoint override auth/host. */
@@ -194,6 +191,8 @@ export function parseCustomHeaders(value: unknown): Record<string, string> | und
   }
   return Object.keys(headers).length ? headers : undefined;
 }
+
+const MAX_MODEL_LIMITS = 200;
 
 /** Per-model context limits from an untrusted catalog; ids are sanitized like model ids. */
 export function parseModelLimits(value: unknown): Record<string, ModelLimit> | undefined {
@@ -214,9 +213,41 @@ export function parseModelLimits(value: unknown): Record<string, ModelLimit> | u
       }
     }
     out[id] = limit;
-    if (Object.keys(out).length >= 200) break;
+    if (Object.keys(out).length >= MAX_MODEL_LIMITS) break;
   }
   return Object.keys(out).length ? out : undefined;
+}
+
+/** Extract limits from model rows that advertise a usable context window. */
+export function parseOpenAIModelLimits(
+  payload: unknown,
+  max = MAX_MODEL_LIMITS,
+): Record<string, ModelLimit> | undefined {
+  const cap = Math.min(Math.floor(max), MAX_MODEL_LIMITS);
+  if (!Number.isFinite(cap) || cap <= 0) return undefined;
+  const limits = new Map<string, ModelLimit>();
+  for (const row of openAIModelRows(payload)) {
+    if (!row || typeof row !== "object") continue;
+    const id = openAIModelRowId(row).trim();
+    if (limits.has(id)) continue;
+    const record = row as Record<string, unknown>;
+    const contextWindow =
+      record.context_length ?? record.max_context_length ?? record.context_window;
+    if (typeof contextWindow !== "number" && typeof contextWindow !== "string") continue;
+    const maxTokens = record.max_output_tokens ?? record.max_tokens;
+    const parsed = parseModelLimits({
+      [id]: {
+        contextWindow,
+        maxTokens:
+          typeof maxTokens === "number" || typeof maxTokens === "string" ? maxTokens : undefined,
+      },
+    });
+    const limit = parsed?.[id];
+    if (!limit) continue;
+    limits.set(id, limit);
+    if (limits.size >= cap) break;
+  }
+  return limits.size ? Object.fromEntries(limits) : undefined;
 }
 
 export function sanitizeCustomEndpoint(

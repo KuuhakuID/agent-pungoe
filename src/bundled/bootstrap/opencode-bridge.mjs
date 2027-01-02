@@ -36,7 +36,7 @@ import { promisify } from "node:util";
 process.env.OPENCODE_CLIENT ||= "desktop";
 
 const execFileAsync = promisify(execFile);
-const BRIDGE_VERSION = "1.4.0";
+const BRIDGE_VERSION = "1.5.0";
 const BRIDGE_TOKEN = (process.env.OPENCODE_BRIDGE_TOKEN || "").trim();
 const OPENCODE_ENV = { ...process.env, OPENCODE_CLIENT: "desktop" };
 delete OPENCODE_ENV.OPENCODE_BRIDGE_TOKEN;
@@ -375,14 +375,14 @@ const ROTATE_PROBE_TIMEOUT_MS = Math.max(
   5_000,
   Math.min(RUN_TIMEOUT, Number(process.env.OPENCODE_ROTATE_PROBE_MS) || 22_000),
 );
-const SLOW_MODEL_MS = 3_500;
-const MODEL_HEALTH_FILE = path.join(CWD, ".acode", "opencode", "model-health.json");
+const SLOW_MODEL_MS = 12_000;
+const MODEL_HEALTH_FILE = path.join(CWD, ".pungoe", "opencode", "model-health.json");
 const MODEL_HEALTH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MODEL_HEALTH_MAX_ENTRIES = 200;
 const QUARANTINE_BASE_MS = 5 * 60 * 1000;
 const QUARANTINE_CAP_MS = 6 * 60 * 60 * 1000;
 const QUOTA_DEFAULT_MS = 60_000;
-const BRIDGE_LOG_FILE = path.join(CWD, ".acode", "opencode", "bridge.log");
+const BRIDGE_LOG_FILE = path.join(CWD, ".pungoe", "opencode", "bridge.log");
 const BRIDGE_LOG_ROTATE_BYTES = 2 * 1024 * 1024;
 const RECENT_ERROR_LOG_TAIL_BYTES = 256 * 1024;
 const RECENT_ERROR_LOG_MAX = 20;
@@ -400,7 +400,6 @@ const errorCounts = Object.fromEntries(ERROR_KINDS.map((kind) => [kind, 0]));
 let lastError = null;
 const recentErrorMemory = [];
 const modelCooldowns = new Map();
-const nonReplayableErrors = new WeakSet();
 const serviceRestartedErrors = new WeakSet();
 let lastWorkingModel;
 let modelHealth;
@@ -430,11 +429,13 @@ function redactText(value, limit = 1200) {
   return text.slice(0, limit);
 }
 
-export function classifyBridgeError(error) {
-  const text = [
+function bridgeErrorText(error) {
+  return [
+    error,
     error?.name,
     error?.type,
     error?.code,
+    error?.cause?.code,
     error?.statusCode,
     error?.message,
     error?.data?.message,
@@ -444,6 +445,13 @@ export function classifyBridgeError(error) {
   ]
     .filter((value) => typeof value === "string")
     .join(" ");
+}
+
+const NETWORK_ERROR =
+  /fetch failed|network|econn|etimedout|enotfound|socket hang up|connection (?:lost|reset|refused)|offline|dns|tls|certificate|stream closed/i;
+
+export function classifyBridgeError(error) {
+  const text = bridgeErrorText(error);
   const status = Number(
     error?.status ?? error?.statusCode ?? error?.data?.statusCode ?? error?.response?.status,
   );
@@ -469,14 +477,14 @@ export function classifyBridgeError(error) {
     return "context";
   if (
     status === 451 ||
-    /region|country|geo[-_ ]?block|territory|location.*not.*(?:available|supported)|not available in your/i.test(
+    /(?:not available|unavailable|not supported) in (?:your|this) (?:country|region|territory)|geo[-_ ]?block|(?:blocked|unsupported).*(?:country|region|territory)/i.test(
       text,
     )
   )
     return "region";
   if (
     status === 426 ||
-    /outdated|out of date|deprecated|version.*(?:not supported|unsupported|too old)|upgrade.*(?:required|opencode)|update required|please update/i.test(
+    /upgrade required|client.*(?:outdated|out of date|too old|deprecated)|opencode.*upgrade|version.*(?:not supported|unsupported|too old)|update required|please update/i.test(
       text,
     )
   )
@@ -489,24 +497,22 @@ export function classifyBridgeError(error) {
   )
     return "timeout";
   if (
-    status === 400 ||
-    status === 409 ||
-    status === 422 ||
-    /invalid (?:request|json|body|param|tool|argument)|malformed|schema|validation|unexpected token|parse error|missing (?:required )?field|shape/i.test(
-      text,
-    )
-  )
-    return "shape";
-  if (
-    error?.type === "network" ||
-    status === 502 ||
-    status === 503 ||
-    /fetch failed|network|econn|etimedout|enotfound|socket|connection|offline|dns|tls|certificate|probe/i.test(
+    /\b(?:interrupted|aborted|econnreset|socket hang up|stream closed|connection lost)\b/i.test(
       text,
     )
   )
     return "network";
-  return Number.isFinite(status) && status >= 500 ? "network" : "shape";
+  if (
+    status === 400 ||
+    status === 404 ||
+    status === 409 ||
+    status === 422 ||
+    /invalid (?:request|json|body|param|tool|argument|shape)|malformed (?:request|json|body)|schema|validation|unexpected token|parse error|missing (?:required )?field/i.test(
+      text,
+    )
+  )
+    return "shape";
+  return "network";
 }
 
 function formatBridgeLogLine(level, fields = {}) {
@@ -1075,9 +1081,9 @@ async function api(pathname, signal, options = {}, run) {
   return json ?? {};
 }
 
-const SESSION_MAP_FILE = path.join(CWD, ".acode", "opencode", "sessions.json");
+const SESSION_MAP_FILE = path.join(CWD, ".pungoe", "opencode", "sessions.json");
 const SESSION_MAP_VERSION = 3;
-const SEED_FILE = path.join(CWD, ".acode", "opencode", "seed-session.json");
+const SEED_FILE = path.join(CWD, ".pungoe", "opencode", "seed-session.json");
 let sessionMap;
 let entitledSource;
 let entitledDirectory;
@@ -1484,17 +1490,6 @@ async function egressIP(signal) {
       probe("https://api64.ipify.org?format=json", false),
       probe("https://1.1.1.1/cdn-cgi/trace", true),
     ]);
-  } catch {
-    signal.throwIfAborted();
-    throw Object.assign(
-      new Error(
-        "No internet connection detected (network probes failed). Check Wi-Fi, mobile data, or captive portal login.",
-      ),
-      {
-        type: "network",
-        status: 503,
-      },
-    );
   } finally {
     done.abort();
   }
@@ -1509,7 +1504,7 @@ export async function checkNetworkChange(signal, force = false) {
   if (!force && lastEgressCheckedAt && now - lastEgressCheckedAt < EGRESS_CHECK_INTERVAL_MS) {
     return {
       changed: false,
-      hash: lastEgressHash,
+      hash: activeEgressHash,
       cached: true,
       probeFailed: lastEgressProbeFailed,
     };
@@ -1517,23 +1512,15 @@ export async function checkNetworkChange(signal, force = false) {
   let probe;
   try {
     probe = await egressIP(activeSignal);
-  } catch (cause) {
+  } catch {
     activeSignal.throwIfAborted();
+    // Retain the last confirmed block for switch detection and existing cooldowns.
+    activeEgressHash = null;
     lastEgressProbeFailed = true;
     lastEgressCheckedAt = Date.now();
-    const error =
-      cause?.type === "network"
-        ? cause
-        : Object.assign(
-            new Error(
-              "No internet connection detected (network probes failed). Check Wi-Fi, mobile data, or captive portal login.",
-            ),
-            { type: "network", status: 503 },
-          );
-    await recordBridgeError(error, "network", 503);
     return {
       changed: false,
-      hash: lastEgressHash,
+      hash: null,
       probeFailed: true,
     };
   }
@@ -1670,11 +1657,16 @@ function assistantOutput(structuredTools, onDelta) {
       parts.forEach((part, partIdx) => {
         if (["tool", "tool-call", "tool_call", "toolCall"].includes(part?.type)) {
           appendTool(part, String(part.id || `${msg.id || "m"}_${partIdx}`));
-        } else if (part?.type === "text" && typeof part.text === "string") {
-          const key = `${msg.id ?? msgIdx}:${part.id ?? partIdx}`;
+        } else if (
+          (part?.type === "text" || part?.type === "reasoning") &&
+          typeof part.text === "string"
+        ) {
+          const key = `${msg.id ?? msgIdx}:${part.type}:${part.id ?? partIdx}`;
           const prev = textSnapshots.get(key) ?? "";
           if (part.text.length > prev.length && part.text.startsWith(prev)) {
-            emitted += part.text.slice(prev.length);
+            const delta = part.text.slice(prev.length);
+            if (part.type === "reasoning") onDelta?.(delta, "reasoning_content");
+            else emitted += delta;
             textSnapshots.set(key, part.text);
           }
         }
@@ -1682,8 +1674,10 @@ function assistantOutput(structuredTools, onDelta) {
     },
     flush(extra = "") {
       emitted += extra;
-      if (onDelta && emitted.length > sentLen) onDelta(emitted.slice(sentLen));
-      sentLen = emitted.length;
+      if (emitted.length > sentLen && (sentLen || emitted.trim())) {
+        onDelta?.(emitted.slice(sentLen), "content");
+        sentLen = emitted.length;
+      }
       return emitted;
     },
   };
@@ -1752,7 +1746,7 @@ function buildWebSearchFormAnswer(form) {
 }
 
 async function runOpenCode(model, prompt, session, opts) {
-  const { signal, onDelta, onStart, autoApprove, allowEdits, structuredTools, transportRecovery } =
+  const { signal, onDelta, run, autoApprove, allowEdits, structuredTools, transportRecovery } =
     opts;
   const modelID = model.replace(/^opencode\//, "");
   let pendingSwitch = networkSwitchPending;
@@ -1772,12 +1766,11 @@ async function runOpenCode(model, prompt, session, opts) {
       }
     }
     expected = generation;
-    const run = { noReplay: false };
     const timeout = Object.assign(new Error("OpenCode request timed out."), { status: 504 });
     let active;
-    let progressed = false;
     let forked = false;
-    let upstreamFailure = false;
+    let promptAccepted = false;
+    let polling = false;
     try {
       const resolved = await ensureSession(session, modelID, prompt, signal, opts);
       forked = resolved.forked === true;
@@ -1793,7 +1786,7 @@ async function runOpenCode(model, prompt, session, opts) {
       );
       const promptID = promptResult?.data?.id;
       signal.throwIfAborted();
-      onStart?.();
+      promptAccepted = true;
       const output = assistantOutput(structuredTools, onDelta);
       const handled = new Set();
       const seenForms = new Set();
@@ -1808,6 +1801,7 @@ async function runOpenCode(model, prompt, session, opts) {
       let firstAfterId;
       const staleIds = new Set();
       while (Date.now() < deadline) {
+        polling = true;
         const [listing, permissions, forms] = await timed(
           signal,
           deadline - Date.now(),
@@ -1822,6 +1816,7 @@ async function runOpenCode(model, prompt, session, opts) {
           },
           timeout,
         );
+        polling = false;
         signal.throwIfAborted();
         if (Date.now() >= deadline) break;
         const data = listing.data ?? [];
@@ -1870,18 +1865,16 @@ async function runOpenCode(model, prompt, session, opts) {
             refresh();
             previous = state;
           }
-          if (progress.some(hasToolProgress)) run.noReplay = true;
+          if (progress.some(hasToolProgress)) run.sideEffectsOccurred = true;
         }
         assistants.forEach(output.append);
         let text = output.flush();
-        if (text) progressed = true;
-        if (onDelta && text) run.noReplay = true;
 
         let notice = "";
         for (const req of permissions) {
           if (!req?.id || handled.has(req.id)) continue;
           handled.add(req.id);
-          run.noReplay = true;
+          run.sideEffectsOccurred = true;
           const approve = autoApprove || (allowEdits && EDIT_ACTION.test(req.action));
           const message = allowEdits ? ALLOW_EDITS_MESSAGE : ASK_MESSAGE;
           const decision = approve ? { decision: "once" } : { decision: "reject", message };
@@ -1911,7 +1904,7 @@ async function runOpenCode(model, prompt, session, opts) {
         for (const form of forms) {
           if (!form?.id || seenForms.has(form.id)) continue;
           seenForms.add(form.id);
-          run.noReplay = true;
+          run.sideEffectsOccurred = true;
           const title = form.title || form.questions?.[0]?.question || form.id || "";
           const autoAnswer = buildWebSearchFormAnswer(form);
           if (autoAnswer) {
@@ -1962,7 +1955,6 @@ async function runOpenCode(model, prompt, session, opts) {
           return text;
         }
         const failure = assistants.find((item) => item.error)?.error;
-        upstreamFailure = Boolean(failure || last?.finish === "error");
         if (failure) throw failure;
         if (last?.finish === "error") {
           throw Object.assign(new Error("OpenCode failed without error details."), {
@@ -1975,7 +1967,7 @@ async function runOpenCode(model, prompt, session, opts) {
             (last.finish || last.time?.completed) &&
             !/^tool[-_]?calls?$/i.test(last.finish));
         if (!finished) continue;
-        if (!text) text = output.flush("(OpenCode finished with no text response)");
+        if (!text.trim()) text = "(OpenCode finished with no text response)";
         await updateSessionMapping(session, {
           id: resolved.id,
           autoApprove,
@@ -1988,19 +1980,22 @@ async function runOpenCode(model, prompt, session, opts) {
       }
       throw timeout;
     } catch (error) {
-      if (error && typeof error === "object" && (progressed || run.noReplay)) {
-        nonReplayableErrors.add(error);
-      }
-      if (signal.aborted || error === timeout || error.name === "TimeoutError") {
+      // A failed poll may leave the queued prompt running on the service.
+      if (polling || signal.aborted || error === timeout || error.name === "TimeoutError") {
         await interrupt(run.service, active);
         await updateSessionMapping(session);
-        if (signal.aborted) return;
+        signal.throwIfAborted();
         if (error === timeout) throw error;
       }
-      if (run.noReplay || classifyBridgeError(error) === "context" || !isRetryableError(error))
+      // Once queued, let the candidate loop handle recovery instead of resending this prompt.
+      if (
+        promptAccepted ||
+        run.noReplay ||
+        classifyBridgeError(error) === "context" ||
+        !isRetryableError(error)
+      )
         throw error;
-      const transportFailure =
-        !upstreamFailure && !Number(error.status ?? error.statusCode ?? error.data?.statusCode);
+      const transportFailure = !Number(error.status ?? error.statusCode ?? error.data?.statusCode);
       if (transportFailure && transportRecovery.restarted) {
         // A timed-out fork may have accepted the prompt. Bound recovery of entitled
         // sessions to two forks. Fresh sessions can rotate if the service answers.
@@ -2187,6 +2182,7 @@ const server = createServer(async (req, res) => {
   const closed = () => signal.aborted || res.destroyed || res.writableEnded;
   let heartbeat;
   let egressProbeFailed = false;
+  let providerAttempted = false;
   try {
     if (req.method === "GET" && (req.url === "/health" || req.url === "/")) {
       const token = req.headers["x-pungoe-bridge-token"];
@@ -2203,7 +2199,7 @@ const server = createServer(async (req, res) => {
         cooldownCount: overview.cooldownCount,
         nextResetMs: overview.nextResetMs,
         egressGeneration,
-        egressHash: lastEgressHash ?? null,
+        egressHash: activeEgressHash ?? null,
         lastWorkingModel: lastWorkingModel ?? null,
         errorCounts: { ...errorCounts },
         autoRecoveries: { ...autoRecoveries },
@@ -2221,7 +2217,7 @@ const server = createServer(async (req, res) => {
         ok: true,
         version: BRIDGE_VERSION,
         egressGeneration,
-        egressHash: lastEgressHash ?? null,
+        egressHash: activeEgressHash ?? null,
         lastWorkingModel: lastWorkingModel ?? null,
         errorCounts: { ...errorCounts },
         autoRecoveries: { ...autoRecoveries },
@@ -2287,14 +2283,6 @@ const server = createServer(async (req, res) => {
         const network = await checkNetworkChange(signal, false);
         egressProbeFailed = Boolean(network?.probeFailed);
         if (closed()) return;
-        if (egressProbeFailed && !lastEgressHash) {
-          throw Object.assign(
-            new Error(
-              "No internet connection detected (network probes failed). Check Wi-Fi, mobile data, or captive portal login.",
-            ),
-            { type: "network", status: 503 },
-          );
-        }
       }
       try {
         res.setHeader("x-agent-pungoe-egress-gen", String(egressGeneration));
@@ -2312,7 +2300,6 @@ const server = createServer(async (req, res) => {
       let prompt = buildPrompt(messages);
       if (!prompt) return json(res, 400, { error: { message: "User message is empty." } });
       let chunk;
-      let emitted = false;
       let contextTrimRetried = false;
       let egressForceChecked = false;
       const transportRecovery = { restarted: false };
@@ -2357,102 +2344,81 @@ const server = createServer(async (req, res) => {
         );
         const isFallback = candidate !== model && !bridgeOpts.noRotate;
         const probeCtrl = isFallback ? new AbortController() : undefined;
-        let probeTimedOut = false;
+        const run = {
+          firstOutputSeen: false,
+          sideEffectsOccurred: false,
+          get noReplay() {
+            return this.firstOutputSeen || this.sideEffectsOccurred;
+          },
+        };
+        let ttftMs;
         let probeTimer;
         const onParentAbort = () => probeCtrl?.abort(signal.reason);
         if (probeCtrl) {
           signal.addEventListener("abort", onParentAbort, { once: true });
           probeTimer = setTimeout(() => {
-            if (!emitted && !chunk && !res.headersSent) {
-              probeTimedOut = true;
-              probeCtrl.abort(new DOMException("Fallback model timed out", "TimeoutError"));
-            }
+            if (run.firstOutputSeen) return;
+            probeCtrl.abort(
+              Object.assign(new Error("Fallback model timed out."), {
+                name: "TimeoutError",
+                type: "provider.error",
+                status: 504,
+              }),
+            );
           }, ROTATE_PROBE_TIMEOUT_MS);
         }
         const startedAt = Date.now();
+        const writeDelta = (delta) => {
+          if (closed()) return;
+          if (!chunk) {
+            chunk = streamCompletion(res, candidate);
+            heartbeat = setInterval(() => {
+              if (!closed()) res.write(": ping\n\n");
+            }, 5000);
+          }
+          res.write(chunk(delta));
+        };
         try {
           const text = await runOpenCode(candidate, prompt, session, {
             ...bridgeOpts,
+            run,
             transportRecovery,
             signal: probeCtrl?.signal ?? signal,
-            onStart: payload.stream
-              ? () => {
-                  if (chunk || closed()) return;
-                  chunk = streamCompletion(res, candidate);
-                  heartbeat = setInterval(() => {
-                    if (!closed()) res.write(": ping\n\n");
-                  }, 5000);
-                }
-              : undefined,
-            onDelta: payload.stream
-              ? (content) => {
-                  emitted = true;
-                  clearTimeout(probeTimer);
-                  if (!closed()) res.write(chunk({ content }));
-                }
-              : undefined,
+            onDelta(content, field) {
+              if (!payload.stream && field === "reasoning_content") return;
+              if (!run.firstOutputSeen) {
+                if (!content.trim()) return;
+                run.firstOutputSeen = true;
+                clearTimeout(probeTimer);
+                if (payload.stream) ttftMs = Date.now() - startedAt;
+              }
+              if (payload.stream) writeDelta({ [field]: content });
+            },
           });
           if (closed()) return;
-          const trimmed = String(text ?? "").trim();
-          if (
-            isFallback &&
-            !emitted &&
-            !chunk &&
-            !res.headersSent &&
-            (probeTimedOut || !trimmed || trimmed === "(OpenCode finished with no text response)")
-          ) {
-            const stallError = Object.assign(
-              new Error(
-                probeTimedOut
-                  ? "Fallback model timed out."
-                  : "OpenCode finished with no text response.",
-              ),
-              {
-                name: probeTimedOut ? "TimeoutError" : "provider.error",
-                type: "provider.error",
-                status: probeTimedOut ? 504 : 502,
-              },
-            );
-            await recordModelFailure(candidate, stallError, Date.now() - startedAt, {
-              kind: probeTimedOut ? "timeout" : "shape",
+          probeCtrl?.signal.throwIfAborted();
+          if (isFallback && !run.noReplay) {
+            throw Object.assign(new Error("OpenCode finished with no text response."), {
+              type: "provider.error",
+              status: 502,
             });
-            await recordBridgeError(
-              stallError,
-              probeTimedOut ? "timeout" : "shape",
-              stallError.status,
-            );
-            modelCooldowns.set(candidate, Date.now() + FALLBACK_STALL_COOLDOWN_MS);
-            if (probeTimedOut && candidateIndex < ready.length)
-              autoRecoveries.transientRotations += 1;
-            continue;
           }
+          clearTimeout(probeTimer);
           modelCooldowns.delete(candidate);
           lastWorkingModel = candidate;
-          await recordModelSuccess(candidate, Date.now() - startedAt);
-          if (!chunk) return json(res, 200, completionResponse(candidate, text));
+          await recordModelSuccess(candidate, ttftMs ?? Date.now() - startedAt);
+          if (closed()) return;
+          if (!payload.stream) return json(res, 200, completionResponse(candidate, text));
+          if (!chunk) writeDelta({ content: text });
           res.write(chunk({}, "stop"));
           return res.end("data: [DONE]\n\n");
-        } catch (cause) {
+        } catch (error) {
           if (closed()) return;
+          clearTimeout(probeTimer);
+          providerAttempted = Boolean(run.service);
+          const cause = probeCtrl?.signal.aborted ? probeCtrl.signal.reason : error;
           if (serviceRestartedErrors.has(cause)) throw cause;
-          const nonReplayable = Boolean(
-            cause && typeof cause === "object" && nonReplayableErrors.has(cause),
-          );
-          const canReplay = !nonReplayable && !emitted && !chunk && !res.headersSent;
-          if (probeTimedOut && canReplay) {
-            const stallError = Object.assign(new Error("Fallback model timed out."), {
-              name: "TimeoutError",
-              type: "provider.error",
-              status: 504,
-            });
-            await recordModelFailure(candidate, stallError, Date.now() - startedAt, {
-              kind: "timeout",
-            });
-            await recordBridgeError(stallError, "timeout", 504);
-            modelCooldowns.set(candidate, Date.now() + FALLBACK_STALL_COOLDOWN_MS);
-            if (candidateIndex < ready.length) autoRecoveries.transientRotations += 1;
-            continue;
-          }
+          const canReplay = !run.firstOutputSeen && !run.sideEffectsOccurred;
           const kind = classifyBridgeError(cause);
           if (canReplay && kind === "context" && !contextTrimRetried && messages.length > 1) {
             const start = Math.floor(messages.length / 2);
@@ -2475,22 +2441,15 @@ const server = createServer(async (req, res) => {
           }
           if (!quota(cause) || !canReplay) {
             await recordModelFailure(candidate, cause, Date.now() - startedAt, { kind });
-            const status = Number(
-              cause?.status ??
-                cause?.statusCode ??
-                cause?.data?.statusCode ??
-                cause?.response?.status,
-            );
-            if (
+            const rotate =
               canReplay &&
               !bridgeOpts.noRotate &&
               candidateIndex < ready.length &&
-              !["quota", "auth", "region", "outdated", "context"].includes(kind) &&
-              ([408, 500, 502, 503, 504].includes(status) ||
-                (!status && (kind === "timeout" || kind === "network")))
-            ) {
-              await recordBridgeError(cause, kind);
+              (kind === "timeout" || kind === "network");
+            if (rotate || probeCtrl?.signal.aborted)
               modelCooldowns.set(candidate, Date.now() + FALLBACK_STALL_COOLDOWN_MS);
+            if (rotate) {
+              await recordBridgeError(cause, kind);
               autoRecoveries.transientRotations += 1;
               continue;
             }
@@ -2523,7 +2482,12 @@ const server = createServer(async (req, res) => {
   } catch (cause) {
     if (closed()) return;
     let finalCause = cause;
-    if (egressProbeFailed && !quota(finalCause) && classifyBridgeError(finalCause) === "network") {
+    if (
+      egressProbeFailed &&
+      providerAttempted &&
+      classifyBridgeError(finalCause) === "network" &&
+      NETWORK_ERROR.test(bridgeErrorText(finalCause))
+    ) {
       finalCause = Object.assign(
         new Error(
           "No internet connection detected (network probes failed). Check Wi-Fi, mobile data, or captive portal login.",
@@ -2585,8 +2549,18 @@ async function stopWorkspaceBridge() {
       const proc = `/proc/${pid}`;
       if ((await realpath(`${proc}/cwd`)) !== root) return false;
       if (!/^(?:node|nodejs)\n$/.test(await readFile(`${proc}/comm`, "utf8"))) return false;
-      const [bin, entry, extra] = (await readFile(`${proc}/cmdline`, "utf8")).split("\0");
-      return /^(?:node|nodejs)$/.test(path.basename(bin)) && entry === script && !extra;
+      const argv = (await readFile(`${proc}/cmdline`, "utf8")).replace(/\0$/, "").split("\0");
+      if (argv.length !== 2) return false;
+      const [bin, entry] = argv;
+      if (
+        !/^(?:node|nodejs)$/.test(path.basename(bin)) ||
+        path.isAbsolute(entry) ||
+        entry.split("/").includes("..")
+      )
+        return false;
+      return (
+        entry === script || /^\.(?:pungoe|[a-z0-9_-]+)\/opencode\/opencode-bridge\.mjs$/.test(entry)
+      );
     } catch {
       return false;
     }

@@ -149,9 +149,9 @@ test("manifests, docs and assets describe the original Agent Pungoe project", ()
   expect(pkg.name).toBe("agent-pungoe");
   expect(pkg.version).toBe(plugin.version);
   expect(pkg.description).not.toMatch(/fork/i);
-  expect(readme).toMatch(/v2\.5\.0/);
+  expect(readme).toMatch(new RegExp(`v${plugin.version.replace(/\./g, "\\.")}`));
   expect(readme).not.toMatch(/forked from|fork of/i);
-  expect(changelog.startsWith("# 2.5.0")).toBe(true);
+  expect(changelog.startsWith(`# ${plugin.version}`)).toBe(true);
   expect(license).toContain("KuuhakuID");
   expect(license).toContain("Acode Foundation"); // MIT notice for inherited portions must stay
 });

@@ -179,10 +179,10 @@ function sameBaseUrl(a: string, b: string): boolean {
 /**
  * Apply every pending provider entry once. Succeeded entries are removed from the file;
  * failed entries stay pending (with their key) so the next boot retries them. The file is
- * always rewritten without applied secrets.
+ * rewritten without applied secrets. Read and rewrite failures reject.
  */
 export async function applyProviderProvisioning(deps: ProvisionDeps): Promise<ProvisionResult> {
-  const state = parseProvisionState(await deps.read().catch(() => undefined));
+  const state = parseProvisionState(await deps.read());
   const result: ProvisionResult = { applied: [], failed: [], pending: state.providers.length };
   if (!state.providers.length) return result;
   const now = deps.now ?? Date.now;
@@ -241,7 +241,9 @@ export async function applyProviderProvisioning(deps: ProvisionDeps): Promise<Pr
       error instanceof Error ? error.message : String(error),
       secrets,
     );
-    deps.warn?.(`Provision file could not be rewritten: ${message}`);
+    const writeError = `Provision file could not be rewritten: ${message}`;
+    deps.warn?.(writeError);
+    throw new Error(writeError);
   }
   return result;
 }

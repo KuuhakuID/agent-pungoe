@@ -1,3 +1,14 @@
+# 2.5.1
+
+Stabilization release fixing upgrade migration, OpenCode Bridge streaming rotation, Pi-native Context Guard, tool-call repair, provisioning durability, and Android ZIP packaging.
+
+- **Complete upgrade migration**: normalizes legacy provider IDs across `providerId`, `customEndpoints`, `customModels`, `roleModels`, `fallbackChains`, `keyPools`, `routeHealth`, and restored chats; migrates IndexedDB chat stores atomically in a single transaction with a completion marker and fallback when `indexedDB.databases()` is unavailable; preserves user-added global skills and prompts during seed migration.
+- **Secret-store `keyPools` migration**: moves optional multi-key pools out of plaintext `localStorage` into the host secret store with automatic one-time migration.
+- **OpenCode Bridge `v1.5.0`**: delays SSE header commitment until first meaningful output so the 22-second fallback probe timeout stays armed and rotates cleanly on stalls, `ECONNRESET`, and `"Step interrupted"`; classifies statusless runtime errors as retriable network failures instead of permanent `"shape"` errors; stops owned legacy workspace daemons safely on upgrade; unifies Bridge and CLI runtime paths under `.pungoe/opencode/`; authenticates health/preflight probes (detecting `403` `auth_mismatch`) and makes `resetOpenCodeBridgeHealth()` reload-safe; stops rejecting requests when external egress IP probes fail; tightens `region`/`outdated`/`network` regexes; measures TTFT and raises `SLOW_MODEL_MS` to `12_000`.
+- **Pi-native Context Guard & tool-call repair**: caps `outputReserve` to 25% of the model context window and preserves a non-empty latest user prompt on `<=16K` models; tracks native Pi `toolCall` / `toolResult` / `toolCallId` pairs atomically with WorkLog receipts and Pi-valid elision markers; runs `repairToolArguments()` in `prepareArguments` before `pi-durable` validation and fixes `#schemaHint()` to inspect `RegistrySnapshot.tools()`.
+- **Routing, provisioning & recovery UI**: preserves explicitly configured `opencode-zen` endpoints; surfaces real Bridge setup errors instead of misleading OpenRouter credential prompts; makes `provision.json` fail-honest with verified in-place rewrite and legacy fallback; preserves structured HTTP `status` / `retryAfterMs` / `resetAtMs` metadata in `runFailure.ts`; makes `Wait & Retry`, `Compact & Retry`, and `Resume` execute their true actions; disables Bridge reset while busy; syncs `state.model` on internal rotation; aligns `credentialRef` across `routeHealth` and clears Bridge quarantine on reset/egress change.
+- **Packaging & hygiene**: uses POSIX forward slashes in `pack-zip.js` (fixing missing `locales/` extraction on Android when packaged on Windows), removes tracked `.commandcode/taste/taste.md`, fixes contradictory policy wording in `docs/ROUTE_RESILIENCE.md`, and parses optional `/models` context limits cleanly.
+
 # 2.5.0
 
 Original Agent Pungoe identity and provider provisioning.

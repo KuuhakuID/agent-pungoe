@@ -13,7 +13,14 @@
 
 **Agent Pungoe** (`id.kuuhakuid.pungoe`) is an **Omni-Harness AI coding agent plugin for [Acode](https://acode.app)**, built for **non-root Android developers** by **KuuhakuID**. Everything that belongs to the agent — tool names, bridge headers, storage keys, settings, checkpoints, seed data and brand — lives under the `agent-pungoe` / `pungoe` namespace. Only the host contract (the `acode.*` runtime API, `Acode.*` types and `com.foxdebug.acode` package id) keeps the host's name.
 
-## What's new in v2.5.0
+## What's new in v2.5.1
+
+- **Complete upgrade stability**: atomic IndexedDB chat migration, full legacy-to-`opencode-pungoe` provider migration across endpoints/roles/fallbacks/chats, custom global skill preservation, and automatic migration of optional `keyPools` out of plaintext `localStorage` into host secret storage.
+- **OpenCode Bridge `v1.5.0`**: delays SSE commit until first meaningful output so stalled/interrupted models rotate at 22 seconds instead of hanging; classifies `"Step interrupted"` and `ECONNRESET` as retriable network failures; unifies `.pungoe/opencode/` paths; authenticates health probes; stops owned legacy workspace daemons cleanly; handles failed egress IP probes without false offline errors; measures TTFT with a 12-second mobile slow threshold.
+- **Pi-native Context Guard & tool-call repair**: caps output reserve to 25% of smaller context windows, preserves native Pi `toolCall`/`toolResult` pairs atomically, and runs argument repair before `pi-durable` schema validation.
+- **Honest recovery UI & packaging fixes**: true `Wait & Retry`, `Compact & Retry`, and `Resume` actions; durable `provision.json` handling; preserved custom `opencode-zen` endpoints; forward-slash `plugin.zip` entries so `locales/` extracts cleanly on Android.
+
+### Previously in v2.5.0
 
 - **Operator provisioning (`provision.json`)**: drop a small JSON file into the plugin data directory (`DATA_STORAGE/agent-pungoe/provision.json`) and the agent applies it once on boot — adds the custom endpoint, probes `/v1/models`, stores the API key in the host secret store, selects the provider and the default model, then rewrites the file without the key. API keys never live in the source tree, `dist/` or `plugin.zip`.
 - **Adaption Labs provider**: first-class OpenAI-compatible custom endpoint (`adaption-labs`, `https://api.prod.adaptionlabs.ai/api/v1`) with its catalog of 9 models — `deepseek-v4.1-flash-1017` (default), `glm-5.3-flash`, `glm-5.2`, `qwen3.5-397b`, `qwen4-35b-a3b`, `gemma-4-26b-a4b-it`, `gemma-4-31b-it`, `nemotron-SEA-LION-v4.8-120b-a12b`, `qwen-SEA-LION-v5-397b-a17b-plus`.

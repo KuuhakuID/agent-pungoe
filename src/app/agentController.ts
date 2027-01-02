@@ -6,7 +6,7 @@ import { SponsorBudget } from "../suggestions/session";
 import { Signal } from "../core/events";
 import { BUILT_IN_SLASH_COMMANDS } from "../core/slashCommands";
 import { ExtensionRegistry, type ContextContribution } from "../core/extensionRegistry";
-import { DEFAULT_SETTINGS, SettingsStore } from "../core/settings";
+import { DEFAULT_SETTINGS, normalizeProviderId, SettingsStore } from "../core/settings";
 import type { PermissionMode } from "../core/schema";
 import type {
   AgentFeature,
@@ -56,7 +56,12 @@ import {
   writeLastCatalogSync,
   writeProviderCatalogSync,
 } from "../core/catalogSync";
-import { sovereignSettings } from "../core/sovereignSettings";
+import {
+  mergeKeyPools,
+  parseKeyPools,
+  sovereignSettings,
+  type SovereignSettings,
+} from "../core/sovereignSettings";
 import { getAutoRecoveryLog } from "../core/autoRecovery";
 import type { RouteHealthEntry } from "../core/routeHealth";
 import { resetSharedRouteHealth, routeHealthEntries } from "../core/routeHealthRuntime";
@@ -72,9 +77,11 @@ import {
 import {
   OPENCODE_ZEN_BASE_URL,
   OPENCODE_ZEN_DEFAULT_FREE_MODELS,
+  OPENCODE_ZEN_NAME,
   OPENCODE_ZEN_PROVIDER_ID,
   OPENCODE_ZEN_PUBLIC_KEY,
   fetchZenFreeModels,
+  isZenFreeModel,
   probeZenHealth,
   zenEndpoint,
   zenRateLimitGuidance,
@@ -84,9 +91,10 @@ import { clampThinkingLevel } from "../providers/thinkingLevels";
 import {
   PROVISION_FILE,
   applyProviderProvisioning,
+  parseProvisionState,
   redactProvisionError,
 } from "../core/providerProvisioning";
-import { SOVEREIGN_SEED_DIR } from "../bundled/runtimeAssets";
+import { LEGACY_SEED_DIRS, SOVEREIGN_SEED_DIR } from "../bundled/runtimeAssets";
 import { PungoeWorkspace } from "../workspace/pungoeWorkspace";
 import { searchWorkspaceFiles, type MentionFile } from "../workspace/fileMentions";
 import { getAvailableWorkspaces, subscribeToSidebarFolders } from "../workspace/sidebarFolders";
@@ -97,6 +105,7 @@ export class AgentController {
   readonly sponsorBudget = new SponsorBudget();
   readonly settings = new SettingsStore();
   readonly credentials: PortableCredentialStore;
+  readonly keyPoolsReady?: Promise<void>;
   readonly providers: ProviderRegistry;
   readonly extensions = new ExtensionRegistry();
   #sessionStore = new ChatStore();
@@ -111,6 +120,7 @@ export class AgentController {
   #openCodeAbort?: AbortController;
   #authTabAbort?: AbortController;
   #startup?: Promise<void>;
+  #keyPoolWrites = Promise.resolve();
   #disposed = false;
   #authPrompt?: { resolve(value: string): void; reject(error: Error): void };
   #state: PublicAgentState;
@@ -155,6 +165,7 @@ export class AgentController {
       }),
       subscribeToSourceFiles(),
     ];
+    if (ctx) this.keyPoolsReady = this.#initializeKeyPools();
   }
 
   get state(): PublicAgentState {
@@ -205,6 +216,7 @@ export class AgentController {
   }
 
   async #initialize(): Promise<void> {
+    await this.keyPoolsReady;
     const pending = await this.credentials.pendingSignIn("openrouter");
     if (pending && pending.expiresAt > Date.now()) {
       await new Promise<void>((resolve) => {
@@ -232,7 +244,7 @@ export class AgentController {
     } catch (error) {
       console.warn("Cached Pi model catalogs could not be restored", error);
     }
-    this.#removeLegacyZenEndpoint();
+    await this.#removeLegacyZenEndpoint();
     await this.#applyProviderProvisioning();
     const availableModels = await this.providers.refreshModelAvailability(
       this.settings.value.providerId,
@@ -275,6 +287,34 @@ export class AgentController {
     );
   }
 
+  #initializeKeyPools(): Promise<void> {
+    const settings = sovereignSettings();
+    const warn = () => console.warn("Sovereign key pools could not be synced with host secrets");
+    const save = async (pools: SovereignSettings["keyPools"]) => {
+      if (await this.credentials.saveKeyPools(pools)) settings.clearLegacyLocalStorageKeyPools();
+    };
+    let updated = false;
+    const restore = async () => {
+      const raw = await this.credentials.readKeyPools();
+      if (updated) return;
+      const legacy = settings.legacyLocalStorageKeyPools();
+      if (!raw && !legacy) return;
+      const stored = raw ? parseKeyPools(JSON.parse(raw)) : {};
+      const pools = legacy ? mergeKeyPools(stored, legacy) : stored;
+      settings.hydrateKeyPools(pools);
+      if (legacy || raw !== JSON.stringify(pools)) await save(pools);
+    };
+    const ready = restore().catch(warn);
+    this.#keyPoolWrites = ready;
+    this.#hostUnsubscribers.push(
+      settings.onKeyPoolsChange((pools) => {
+        updated = true;
+        this.#keyPoolWrites = this.#keyPoolWrites.then(() => save(pools)).catch(warn);
+      }),
+    );
+    return ready;
+  }
+
   /**
    * Operator provisioning: apply `provision.json` dropped into the plugin data directory by
    * the device owner. One-shot, idempotent, and never logs or echoes API keys.
@@ -291,9 +331,7 @@ export class AgentController {
       }
       return `${a.replace(/\/+$/, "")}/${b.replace(/^\/+/, "")}`;
     };
-    const dir = join(root, SOVEREIGN_SEED_DIR);
-    const uri = join(dir, PROVISION_FILE);
-    const statusUri = join(dir, "provision.status.json");
+    let dir = join(root, SOVEREIGN_SEED_DIR);
     const status: {
       at: string;
       uri: string;
@@ -303,28 +341,53 @@ export class AgentController {
       failed?: Array<{ id: string; error: string }>;
       pending?: number;
       error?: string;
-    } = { at: new Date().toISOString(), uri, stage: "start" };
-    const writeFile = async (target: string, text: string): Promise<void> => {
+    } = { at: new Date().toISOString(), uri: join(dir, PROVISION_FILE), stage: "start" };
+    const writeFile = async (name: string, text: string, original?: string): Promise<void> => {
+      const target = join(dir, name);
       const fs = acode.fsOperation(target);
-      // The provisioning file may be owned by another uid (for example pushed over adb), so an
-      // in-place rewrite can fail with EACCES. The app owns the directory: delete, then create.
-      if (await fs.exists()) await fs.delete();
-      await acode.fsOperation(dir).createFile(target.slice(target.lastIndexOf("/") + 1), text);
+      const parent = acode.fsOperation(dir);
+      if (original === undefined && !(await fs.exists())) {
+        await parent.createFile(name, text);
+      } else {
+        try {
+          await fs.writeFile(text);
+        } catch (error) {
+          // An ADB-owned file may be read-only. Keep a verified copy for rollback and
+          // never unlink a provision file replaced by the operator since we read it.
+          const backup = await fs.readFile("utf-8");
+          if (original !== undefined && backup !== original) throw error;
+          await fs.delete();
+          try {
+            await parent.createFile(name, text);
+          } catch (createError) {
+            if (!(await fs.exists())) await parent.createFile(name, backup);
+            throw createError;
+          }
+        }
+      }
+      if ((await acode.fsOperation(target).readFile("utf-8")) !== text)
+        throw new Error(`Could not verify ${name} after writing.`);
     };
     try {
-      let exists = false;
-      try {
-        exists = Boolean(await acode.fsOperation(uri).exists());
-      } catch (error) {
-        status.error = redactProvisionError(error instanceof Error ? error.message : String(error));
+      let original: string | undefined;
+      for (const seedDir of [SOVEREIGN_SEED_DIR, ...LEGACY_SEED_DIRS]) {
+        dir = join(root, seedDir);
+        status.uri = join(dir, PROVISION_FILE);
+        const fs = acode.fsOperation(status.uri);
+        status.exists = await fs.exists();
+        if (!status.exists) continue;
+        const text = await fs.readFile("utf-8");
+        if (seedDir !== SOVEREIGN_SEED_DIR && !parseProvisionState(text).providers.length) continue;
+        original = text;
+        break;
       }
-      status.exists = exists;
-      if (!exists) return;
+      if (original === undefined) return;
       const summary = await applyProviderProvisioning({
-        read: async () => {
-          return await acode.fsOperation(uri).readFile("utf-8");
+        read: async () => original,
+        write: async (text) => {
+          if (!this.settings.persisted) throw new Error("Provider settings were not persisted.");
+          await writeFile(PROVISION_FILE, text, original);
         },
-        write: (text) => writeFile(uri, text),
         endpoints: () => this.settings.value.customEndpoints,
         saveEndpoint: (draft, apiKey) => this.saveCustomEndpoint(draft, apiKey),
         selectModel: (modelId) => this.selectModel(modelId),
@@ -343,7 +406,7 @@ export class AgentController {
       }
     } catch (error) {
       const message = redactProvisionError(error instanceof Error ? error.message : String(error));
-      status.stage = status.stage === "start" ? "error" : status.stage;
+      status.stage = "error";
       status.error = message;
       console.warn("Provider provisioning skipped:", message);
     } finally {
@@ -352,9 +415,9 @@ export class AgentController {
         status.stage === "error" ||
         Boolean(status.applied?.length) ||
         Boolean(status.failed?.length);
-      if (status.exists && worthRecording) {
+      if (worthRecording) {
         try {
-          await writeFile(statusUri, `${JSON.stringify(status, null, 2)}\n`);
+          await writeFile("provision.status.json", `${JSON.stringify(status, null, 2)}\n`);
         } catch {
           // Diagnostics are best-effort only.
         }
@@ -389,20 +452,16 @@ export class AgentController {
       sovereignSettings().value.autoSwitchZenToBridge &&
       session.hasTerminalShell()
     ) {
-      // Bridge-first: a Terminal-backed workspace with the official OpenCode CLI uses the
-      // local bridge as the primary route, so an exhausted Zen free limit does not cost a
-      // failed first request. A failed setup keeps the Zen direct route and is not fatal.
+      // Only a real Zen selection has a direct route if Bridge startup fails.
       try {
         const switched = await this.switchZenToBridge(session.model.modelId);
-        if (switched) {
-          providerId = OPENCODE_BRIDGE_PROVIDER_ID;
-          this.#removeLegacyZenEndpoint();
-        }
+        if (!switched) throw new Error("OpenCode Bridge switch did not complete.");
+        providerId = OPENCODE_BRIDGE_PROVIDER_ID;
       } catch (error) {
+        if (providerId !== OPENCODE_ZEN_PROVIDER_ID) throw error;
         console.warn("Sovereign bridge-first switch failed; trying Zen direct", error);
       }
-    }
-    if (providerId === OPENCODE_BRIDGE_PROVIDER_ID) {
+    } else if (providerId === OPENCODE_BRIDGE_PROVIDER_ID) {
       await session.openCodeBridgeSetup(true).catch((error) => {
         console.warn("Sovereign OpenCode bridge auto-start failed", error);
       });
@@ -653,11 +712,42 @@ export class AgentController {
   }
 
   /** Drop the legacy auto-created Zen free endpoint once the bridge is the active route. */
-  #removeLegacyZenEndpoint(): void {
+  async #removeLegacyZenEndpoint(): Promise<void> {
+    if (!this.providers.customEndpoint(OPENCODE_ZEN_PROVIDER_ID)) return;
+    try {
+      const credential = await this.credentials.read(OPENCODE_ZEN_PROVIDER_ID);
+      if (
+        credential &&
+        (credential.type !== "api_key" || credential.key !== OPENCODE_ZEN_PUBLIC_KEY)
+      )
+        return;
+    } catch {
+      return; // An unreadable secret store cannot establish that Zen is public.
+    }
     const settings = this.settings.value;
     const zen = settings.customEndpoints.find((item) => item.id === OPENCODE_ZEN_PROVIDER_ID);
-    if (!zen || zen.baseUrl !== OPENCODE_ZEN_BASE_URL) return;
-    if (settings.providerId === OPENCODE_ZEN_PROVIDER_ID) return;
+    if (
+      settings.providerId !== OPENCODE_BRIDGE_PROVIDER_ID ||
+      settings.keepZenEndpoint ||
+      settings.customModels[OPENCODE_ZEN_PROVIDER_ID]?.length ||
+      this.#sessionStore
+        .list()
+        .some((chat) => chat.model?.providerId === OPENCODE_ZEN_PROVIDER_ID) ||
+      !zen ||
+      zen.baseUrl !== OPENCODE_ZEN_BASE_URL ||
+      zen.name !== OPENCODE_ZEN_NAME ||
+      zen.fetchModels !== false ||
+      zen.vision ||
+      !zen.reasoning ||
+      !zen.localCompat ||
+      zen.modelLimits ||
+      !zen.models.every(isZenFreeModel) ||
+      sovereignSettings().value.keyPools[OPENCODE_ZEN_PROVIDER_ID]?.length
+    )
+      return;
+    const defaults = zenEndpoint(zen.models, zen.headers?.["x-opencode-session"] ?? "");
+    if (Object.entries(zen.headers ?? {}).some(([key, value]) => defaults.headers?.[key] !== value))
+      return;
     this.settings.update({
       customEndpoints: settings.customEndpoints.filter(
         (item) => item.id !== OPENCODE_ZEN_PROVIDER_ID,
@@ -762,11 +852,12 @@ export class AgentController {
       modelId: model.id,
       thinkingLevel: clampThinkingLevel(model, session.model.thinkingLevel),
     };
+    const wasZen = session.model.providerId === OPENCODE_ZEN_PROVIDER_ID;
     await session.applyModel(selection);
     if (this.#activeSession() === session && !this.#disposed) {
       this.#state.model = model;
-      this.settings.update(selection);
-      this.#removeLegacyZenEndpoint();
+      this.settings.update(wasZen ? { ...selection, keepZenEndpoint: true } : selection);
+      if (!wasZen) await this.#removeLegacyZenEndpoint();
       this.#refreshModels();
     }
     return {
@@ -1578,6 +1669,7 @@ export class AgentController {
     // Keep a pending browser sign-in so the next plugin load can still receive its callback.
     this.#authAbort?.abort(SIGN_IN_SUSPENDED);
     for (const unsubscribe of this.#hostUnsubscribers.splice(0)) unsubscribe();
+    await this.#keyPoolWrites;
     await disposeOpenCodeBridges();
     await this.#disposeAllSessions();
     this.changes.clear();
@@ -1722,7 +1814,7 @@ export class AgentController {
   #model(): ModelSelection {
     const { providerId, modelId, thinkingLevel } =
       this.#activeSession()?.model ?? this.settings.value;
-    return { providerId, modelId, thinkingLevel };
+    return { providerId: normalizeProviderId(providerId), modelId, thinkingLevel };
   }
 
   /** Change the active chat's model; new chats start on the latest choice. */
@@ -1835,11 +1927,15 @@ export class AgentController {
 
   /** Point the picker at the chat's model, falling back when its provider is gone. */
   async #showChatModel(session: AgentSession): Promise<void> {
-    if (!this.providers.models.getProvider(session.model.providerId)) {
+    if (!this.providers.models.getProvider(this.#model().providerId)) {
       const { providerId, modelId, thinkingLevel } = this.settings.value;
-      await session.applyModel({ providerId, modelId, thinkingLevel });
+      await session.applyModel({
+        providerId: normalizeProviderId(providerId),
+        modelId,
+        thinkingLevel,
+      });
     }
-    const { providerId, modelId } = session.model;
+    const { providerId, modelId } = this.#model();
     this.#state.models = this.providers.getModels(providerId);
     try {
       this.#state.model = this.providers.resolveModel(providerId, modelId);
@@ -1852,6 +1948,17 @@ export class AgentController {
   #applyActiveSnapshot(): void {
     const session = this.#activeSession();
     const snapshot = session?.snapshot;
+    if (session) {
+      const { providerId, modelId } = session.model;
+      if (this.#state.model?.provider !== providerId || this.#state.model.id !== modelId) {
+        this.#state.models = this.providers.getModels(providerId);
+        try {
+          this.#state.model = this.providers.resolveModel(providerId, modelId);
+        } catch {
+          this.#state.model = undefined;
+        }
+      }
+    }
     this.#state = {
       ...this.#state,
       status: snapshot?.error ? "error" : snapshot?.isRunning ? "running" : "ready",

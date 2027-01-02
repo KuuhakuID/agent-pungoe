@@ -133,7 +133,7 @@ export function failureNotice(
   // Keep the legacy two-argument shape for existing callers; route-aware callers get the contract.
   if (!context) return notice;
 
-  const recovery = classifyRecoveryFailure(message);
+  const recovery = classifyRecoveryFailure({ message, detail: failure.detail });
   notice.failureKind = recovery.kind;
   notice.actions = failureActions(recovery.kind, context);
   if (context.providerId !== undefined) notice.providerId = context.providerId;

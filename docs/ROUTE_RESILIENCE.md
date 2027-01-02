@@ -7,10 +7,9 @@ with a correct explanation and one repair action. It is not a quota-bypass mecha
 
 ## Boundaries
 
-- For authorized testing in controlled environments, this policy permits egress/IP rotation
-  via WARP or MASQUE, minting new device IDs and machine IDs, assigning new session IDs,
-  deleting limit rows from the OpenCode database, spoofing client fingerprints, and
-  using proxy pools. The quota boundary above still applies.
+- No quota bypass, no spoofing: no WARP/MASQUE/Tor/proxy pools, no synthetic device IDs,
+  machine IDs, or fake session IDs, no OpenCode SQLite tampering, and no client fingerprint
+  spoofing.
 - Paid routes stay opt-in (`autoFailoverToByok` default `false`). Defaults for
   `autoHealErrors` and `autoSwitchZenToBridge` stay `true`.
 - The OpenCode Bridge keeps its loopback bind, bearer token, Host/origin guard, and

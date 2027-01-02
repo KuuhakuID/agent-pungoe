@@ -14,8 +14,16 @@ import { AgentController } from "../src/app/agentController";
 import { ExtensionRegistry } from "../src/core/extensionRegistry";
 import { sovereignSettings, setSovereignSettingsStore } from "../src/core/sovereignSettings";
 import { DEFAULT_SETTINGS } from "../src/core/settings";
+import * as toolRepair from "../src/core/toolCallRepair";
+import { hashCredentialRef } from "../src/core/routeHealth";
+import { noteRouteFailure, routeHealthEntries } from "../src/core/routeHealthRuntime";
 import { MutationGate } from "../src/permissions/mutationGate";
-import { OPENCODE_BRIDGE_REL, OPENCODE_BRIDGE_VERSION } from "../src/opencode/bridgeSource";
+import {
+  OPENCODE_BRIDGE_REL,
+  OPENCODE_BRIDGE_RESET_URL,
+  OPENCODE_BRIDGE_VERSION,
+} from "../src/opencode/bridgeSource";
+import { zenEndpoint } from "../src/opencode/zen";
 import { openAgentDatabase } from "../src/platform/idbFileSystem";
 import { setPluginBaseUrl } from "../src/platform/pluginAssets";
 import type { ProviderRegistry } from "../src/providers/providerRegistry";
@@ -23,6 +31,7 @@ import { createOpenAICompatibleProvider } from "../src/providers/customEndpoints
 import {
   AgentSession,
   disposeOpenCodeBridges,
+  probeOpenCodeBridgeHealth,
   type AgentSessionSnapshot,
 } from "../src/session/agentSession";
 import { ChatStore, type ChatMeta } from "../src/session/chatStore";
@@ -38,6 +47,7 @@ let databases = 0;
 
 afterEach(async () => {
   for (const fn of cleanups.splice(0).reverse()) await fn().catch(() => undefined);
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   setSovereignSettingsStore(undefined);
 });
@@ -63,6 +73,97 @@ test("only deleting the chat with the unanswered sponsor offer releases it", asy
   expect(controller.sponsorBudget.optInChatId).toBeUndefined();
 });
 
+function offlineController(storage = new Map<string, string>()) {
+  vi.stubGlobal("window", { editorManager: { files: [] } });
+  vi.stubGlobal("acode", { require: () => undefined });
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  });
+  const controller = new AgentController(null);
+  cleanups.push(() => controller.dispose());
+  vi.spyOn(controller, "syncModelCatalogs").mockResolvedValue({ ran: false, providers: [] });
+  vi.spyOn(controller.providers, "restoreCatalogs").mockResolvedValue(undefined);
+  vi.spyOn(controller.providers, "refreshModelAvailability").mockResolvedValue([]);
+  vi.spyOn(controller.providers, "refreshModel").mockImplementation(async (id, model) =>
+    controller.providers.resolveModel(id, model),
+  );
+  return controller;
+}
+
+test.each(["custom", "keyed", "selected", "legacy"])(
+  "Zen cleanup checks a %s endpoint",
+  async (kind) => {
+    const controller = offlineController();
+    const zen = zenEndpoint(["big-pickle"], "fixture");
+    if (kind === "custom") zen.fetchModels = true;
+    if (kind === "keyed") await controller.credentials.setApiKey(zen.id, "user-fixture");
+    controller.settings.update({
+      providerId: kind === "selected" ? zen.id : "opencode-pungoe",
+      customEndpoints: [zen],
+    });
+    await controller.initialize();
+    expect(Boolean(controller.providers.customEndpoint(zen.id))).toBe(kind !== "legacy");
+  },
+);
+
+async function controllerWithChat(storage?: Map<string, string>) {
+  const controller = offlineController(storage);
+  const url = "file:///controller-" + ++databases;
+  vi.stubGlobal("addedFolder", [{ url }]);
+  const initialize = vi.spyOn(AgentSession.prototype, "initialize").mockResolvedValue(undefined);
+  await controller.selectWorkspace(url);
+  const session = initialize.mock.contexts[0]!;
+  vi.spyOn(session, "hasTerminalShell").mockReturnValue(true);
+  return { controller, session };
+}
+
+test("an explicit Zen route survives switching to Bridge and reloading settings", async () => {
+  const storage = new Map<string, string>();
+  const { controller, session } = await controllerWithChat(storage);
+  const zen = zenEndpoint(["big-pickle"], "fixture");
+  controller.settings.update({ customEndpoints: [zen], providerId: zen.id, modelId: "big-pickle" });
+  vi.spyOn(session, "openCodeBridgeSetup").mockResolvedValue({ models: zen.models });
+  await controller.switchZenToBridge();
+  expect(controller.providers.customEndpoint(zen.id)).toBeDefined();
+  vi.stubGlobal("addedFolder", []);
+  const reloaded = offlineController(storage);
+  await reloaded.initialize();
+  expect(reloaded.settings.value.providerId).toBe("opencode-pungoe");
+  expect(reloaded.providers.customEndpoint(zen.id)).toBeDefined();
+});
+
+test("an unauthenticated default route reports the bridge cause while Zen can still send directly", async () => {
+  const { controller, session } = await controllerWithChat();
+  const prompt = vi.spyOn(session, "prompt").mockResolvedValue(undefined);
+  vi.spyOn(session, "openCodeBridgeSetup").mockRejectedValue(
+    new Error("OpenCode Bridge failed (no_cli)"),
+  );
+  vi.spyOn(controller.providers.models, "checkAuth").mockImplementation(
+    async (id) => id === "opencode-zen",
+  );
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  await expect(controller.send("hello")).rejects.toThrow("OpenCode Bridge failed (no_cli)");
+  expect(prompt).not.toHaveBeenCalled();
+  expect(warn).not.toHaveBeenCalled();
+  const zen = zenEndpoint(["big-pickle"], "fixture");
+  controller.settings.update({ customEndpoints: [zen] });
+  await session.applyModel({ providerId: zen.id, modelId: "big-pickle", thinkingLevel: "off" });
+  await controller.send("hello");
+  expect(prompt).toHaveBeenCalledOnce();
+});
+
+test("session-driven rotation updates the controller chip and picker across and within providers", async () => {
+  const { controller, session } = await controllerWithChat();
+  const zen = zenEndpoint(["big-pickle", "fixture-free"], "fixture");
+  controller.settings.update({ customEndpoints: [zen] });
+  for (const modelId of zen.models) {
+    await session.applyModel({ providerId: zen.id, modelId, thinkingLevel: "off" });
+    expect(controller.state.model).toMatchObject({ provider: zen.id, id: modelId });
+    expect(controller.state.models.map((model) => model.id)).toContain(modelId);
+  }
+});
+
 function environment(rootUri = "file:///workspace", shell?: TerminalShell) {
   vi.stubGlobal("window", { editorManager: { files: [] } });
   vi.stubGlobal("acode", { require: () => undefined });
@@ -73,6 +174,7 @@ function environment(rootUri = "file:///workspace", shell?: TerminalShell) {
   models.setProvider(faux.provider);
   const providers = {
     models,
+    credentialFor: vi.fn(),
     harnessModels: models,
     resolveModel: () => faux.getModel(),
   } as unknown as ProviderRegistry;
@@ -142,7 +244,7 @@ function environment(rootUri = "file:///workspace", shell?: TerminalShell) {
     createdAt: 1,
     updatedAt: 1,
   });
-  return { store, faux, settings, files, workspace, open, newMeta, models };
+  return { store, faux, settings, files, workspace, open, newMeta, models, extensions, providers };
 }
 
 function settle(session: AgentSession, done: (snapshot: AgentSessionSnapshot) => boolean) {
@@ -162,6 +264,7 @@ const idle = (snapshot: AgentSessionSnapshot) =>
 function bridgeShell() {
   let token: string | undefined;
   let version: string | undefined;
+  const health = { reject: false, egressGeneration: 0 };
   const stop = vi.fn(async () => {
     token = undefined;
   });
@@ -178,9 +281,13 @@ function bridgeShell() {
     async exec(command, options, ctx) {
       const script = String(command);
       let output = "";
-      if (script.includes("OPENCODE_OK")) output = "OPENCODE_OK";
-      else if (script.includes("/health") && token === options?.env?.OPENCODE_BRIDGE_TOKEN) {
-        output = JSON.stringify({ ok: true, version });
+      if (script === "command -v node") output = "/usr/bin/node";
+      else if (script.includes("OPENCODE_OK")) output = "OPENCODE_OK";
+      else if (script.includes("/health")) {
+        output =
+          !health.reject && token === options?.env?.OPENCODE_BRIDGE_TOKEN
+            ? JSON.stringify({ ok: true, version, egressGeneration: health.egressGeneration })
+            : "HTTP 403\n";
       } else if (script.includes("/v1/models")) output = '{"data":[{"id":"fixture"}]}';
       options?.onOutput?.(output, ctx, { stream: "stdout" });
       return ok({ exitCode: 0 });
@@ -195,6 +302,7 @@ function bridgeShell() {
   vi.stubGlobal("fetch", async () => new Response("bridge fixture"));
   return {
     shell,
+    health,
     startDaemon,
     stop,
     setVersion: (value?: string) => {
@@ -202,6 +310,65 @@ function bridgeShell() {
     },
   };
 }
+
+test("a native HTTP 403 is preserved as a bridge authentication failure", async () => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 403 }));
+  expect(await probeOpenCodeBridgeHealth()).toMatchObject({ ok: false, authFailed: true });
+});
+
+test("health uses the running daemon token and classifies a rejected token before listing models", async () => {
+  const { shell, health } = bridgeShell();
+  const env = environment(undefined, shell);
+  const { session } = await env.open(env.newMeta("authenticated-health"));
+  await session.openCodeBridgeSetup(true);
+  expect(await session.getBridgeReadiness(true)).toMatchObject({ code: "ready" });
+  health.reject = true;
+  expect(await session.getOpenCodeBridgeHealth()).toEqual({
+    ok: false,
+    authFailed: true,
+    models: [],
+    error: "OpenCode Bridge rejected the bridge token (403).",
+  });
+  expect(await session.getBridgeReadiness(true)).toMatchObject({ code: "auth_mismatch" });
+});
+
+test("reset after reload reestablishes a token and clears only confirmed bridge quarantines", async () => {
+  const { shell, health, startDaemon } = bridgeShell();
+  const env = environment(undefined, shell);
+  const { session } = await env.open(env.newMeta("reload-reset"));
+  const setup = vi.spyOn(session, "openCodeBridgeSetup");
+  const bridge = { providerId: "opencode-pungoe", modelId: "fixture", credentialRef: "fixture" };
+  await noteRouteFailure(bridge, { kind: "network" });
+  await noteRouteFailure({ ...bridge, providerId: "other" }, { kind: "network" });
+  let restarted = false;
+  const post = vi.fn((_init?: RequestInit) => Response.json({ ok: true, restarted }));
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+    url === OPENCODE_BRIDGE_RESET_URL ? post(init) : new Response("bridge fixture"),
+  );
+  expect(await session.resetOpenCodeBridgeHealth({ restart: true })).toBe(false);
+  expect(setup).toHaveBeenCalledWith(true);
+  expect(post).toHaveBeenCalledWith(
+    expect.objectContaining({
+      method: "POST",
+      redirect: "error",
+      body: JSON.stringify({ restart: true }),
+      headers: expect.objectContaining({
+        "x-pungoe-bridge-token": startDaemon.mock.calls[0]![1]!.env!.OPENCODE_BRIDGE_TOKEN,
+      }),
+    }),
+  );
+  expect(await routeHealthEntries()).toHaveLength(2);
+  restarted = true;
+  expect(await session.resetOpenCodeBridgeHealth({ restart: true })).toBe(true);
+  expect(setup).toHaveBeenCalledOnce();
+  expect(await routeHealthEntries()).toMatchObject([{ providerId: "other" }]);
+  await noteRouteFailure(bridge, { kind: "network" });
+  await session.getOpenCodeBridgeHealth();
+  expect(await routeHealthEntries()).toHaveLength(2);
+  health.egressGeneration++;
+  await session.getOpenCodeBridgeHealth();
+  expect(await routeHealthEntries()).toMatchObject([{ providerId: "other" }]);
+});
 
 test.each(["1.0.8", undefined])(
   "restarts the running bridge when health reports version %s",
@@ -321,6 +488,42 @@ test("names the chat when the prompt is sent, before the run settles", async () 
   expect(env.store.get("chat-title")?.title).toBe("why does the run stall?");
   expect(session.title).toBe("why does the run stall?");
   await settle(session, idle);
+});
+
+test("Pi prepares typed plugin arguments before validation and passes schema hints to beforeTool", async () => {
+  const env = environment();
+  const repair = vi.spyOn(toolRepair, "repairToolArguments");
+  const prepareArguments = vi.fn((args: unknown) => args);
+  const execute = vi.fn(async (_args: unknown) => ({}));
+  const properties = {
+    count: { type: "number" },
+    enabled: { type: "boolean" },
+    options: { type: "object" },
+  };
+  env.extensions.registerTool({
+    name: "typed_fixture",
+    description: "Inspect typed arguments",
+    parameters: { type: "object", properties, required: Object.keys(properties) },
+    prepareArguments,
+    execute,
+  });
+  const { session } = await env.open(env.newMeta("typed-tool"));
+  const raw = { count: "4", enabled: "false", options: '{"limit":3}' };
+  env.faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("typed_fixture", raw)], { stopReason: "toolUse" }),
+    fauxAssistantMessage("done"),
+  ]);
+  await session.prompt("inspect");
+  const done = await settle(session, idle);
+  const typed = { count: 4, enabled: false, options: { limit: 3 } };
+  expect(prepareArguments).toHaveBeenCalledWith(typed);
+  expect(repair).toHaveBeenCalledWith(typed, {
+    properties: { count: "number", enabled: "boolean", options: "object" },
+  });
+  expect(execute.mock.calls[0]?.[0]).toEqual(typed);
+  expect(done.messages.find((message) => message.role === "toolResult")).toMatchObject({
+    isError: false,
+  });
 });
 
 test("runs Pi's read tool against the workspace", async () => {
@@ -1185,6 +1388,42 @@ test.each(["stop", "error"] as const)(
     expect(toast).toHaveBeenCalledTimes(1);
   },
 );
+
+test("shared quarantine matches the credential used to record the failed route", async () => {
+  const env = environment();
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+  vi.mocked(env.providers.credentialFor).mockResolvedValue({
+    type: "api_key",
+    key: "current-fixture",
+  });
+  const ref = (modelId: string) => ({ providerId: env.faux.provider.id, modelId });
+  sovereignSettings().update({
+    profileId: "proxy",
+    roleModels: { worker: ref("faux-a") },
+    fallbackChains: { worker: [ref("faux-b"), ref("faux-c")] },
+  });
+  for (const [model, key] of [
+    ["faux-b", "current-fixture"],
+    ["faux-c", "old-fixture"],
+  ] as const) {
+    await noteRouteFailure(
+      { ...ref(model), profileId: "proxy", credentialRef: hashCredentialRef(key) },
+      { kind: "auth" },
+    );
+  }
+  const { session } = await env.open(env.newMeta("credential-quarantine"));
+  env.faux.setResponses([
+    fauxAssistantMessage("", { stopReason: "error", errorMessage: "HTTP 503 overloaded" }),
+    fauxAssistantMessage("Recovered"),
+  ]);
+  await session.prompt("help");
+  await settle(session, (s) => idle(s) && s.messages.length === 3);
+  expect(session.model.modelId).toBe("faux-c");
+  expect((await routeHealthEntries()).find((entry) => entry.modelId === "faux-a")).toMatchObject({
+    credentialRef: hashCredentialRef("current-fixture"),
+    failures: 1,
+  });
+});
 
 test("one run keeps its original role across two fallback hops", async () => {
   const env = environment();

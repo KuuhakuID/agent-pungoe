@@ -122,7 +122,12 @@ describe("context fitter", () => {
     expect(computeContextPlan(100.9, 9.1).safeInputTokens).toBe(90);
     expect(computeContextPlan(1).safeInputTokens).toBe(1);
     expect(computeContextPlan(100, -1).safeInputTokens).toBe(100);
-    for (const window of [0, -5, NaN, Infinity, 8]) {
+    expect(computeContextPlan(8, 10)).toEqual({
+      safeInputTokens: 6,
+      warningTokens: 5,
+      compactTargetTokens: 3,
+    });
+    for (const window of [0, -5, NaN, Infinity]) {
       expect(computeContextPlan(window, 10)).toEqual({
         safeInputTokens: 0,
         warningTokens: 0,

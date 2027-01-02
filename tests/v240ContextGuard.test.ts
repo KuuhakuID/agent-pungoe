@@ -1,3 +1,7 @@
+import type { Message } from "@earendil-works/pi-ai";
+import { convertMessages } from "@earendil-works/pi-ai/api/openai-completions";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { describe, expect, it } from "vitest";
 import {
   calibrateEstimate,
@@ -193,29 +197,53 @@ describe("context plan output reserve", () => {
     expect(plan.compactTargetTokens).toBe(487);
     expect(Object.keys(plan)).toEqual(["safeInputTokens", "warningTokens", "compactTargetTokens"]);
 
-    expect(computeContextPlan(1_000, 300).outputReserveTokens).toBe(300);
-    expect(computeContextPlan(1_000, 300).safeInputTokens).toBe(700);
+    expect(computeContextPlan(1_000, 300).outputReserveTokens).toBe(250);
+    expect(computeContextPlan(1_000, 300).safeInputTokens).toBe(750);
     expect(computeContextPlan(100_000).outputReserveTokens).toBe(4096);
     expect(computeContextPlan(0).outputReserveTokens).toBe(0);
     expect(computeContextPlan(100, -1).outputReserveTokens).toBe(0);
   });
 
-  it("leaves the reserve out of the fit budget", () => {
-    const within = fitMessagesToBudget([messageWithTokens("a", 300), messageWithTokens("b", 400)], {
+  it.each([8192, 16384])("preserves hello with a 16K reserve in a %i window", (contextLimit) => {
+    const plan = computeContextPlan(contextLimit, 16384);
+    expect(plan.outputReserveTokens).toBe(contextLimit / 4);
+    expect(plan.safeInputTokens).toBe(contextLimit * 0.75);
+    const hello = { role: "user", content: "hello" };
+    const fitted = fitMessagesToBudget([hello], { contextLimit, outputReserve: 16384 });
+    expect(fitted.truncated).toBe(false);
+    expect(fitted[0]).toBe(hello);
+    expect(fitted[0].content).toBe("hello");
+  });
+
+  it("reserves a calibrated newest tail even with no budget left", () => {
+    const options = { contextLimit: 512, outputReserve: 16384, tokenFactor: 2 };
+    const newest = messageWithTokens("newest", 200);
+    const fitted = fitMessagesToBudget([messageWithTokens("anchor", 400), newest], options);
+    expect(fitted[1].content).toBe(newest.content.slice(-64 * 4));
+    expect(fitted.estimatedTokens).toBe(800 + 128);
+    const single = fitMessagesToBudget([{ role: "user", content: [fauxText("hello")] }], {
+      ...options,
+      compactAt: 0,
+    });
+    expect(single[0].content).toEqual([fauxText("hello")]);
+  });
+
+  it("leaves the capped reserve out of the fit budget", () => {
+    const within = fitMessagesToBudget([messageWithTokens("a", 300), messageWithTokens("b", 450)], {
       contextLimit: 1000,
       outputReserve: 300,
       compactAt: 1,
     });
     expect(within.truncated).toBe(false);
-    expect(within.estimatedTokens).toBe(700);
+    expect(within.estimatedTokens).toBe(750);
 
-    const over = fitMessagesToBudget([messageWithTokens("a", 300), messageWithTokens("b", 401)], {
+    const over = fitMessagesToBudget([messageWithTokens("a", 300), messageWithTokens("b", 451)], {
       contextLimit: 1000,
       outputReserve: 300,
       compactAt: 1,
     });
     expect(over.truncated).toBe(true);
-    expect(over.estimatedTokens).toBeLessThanOrEqual(700);
+    expect(over.estimatedTokens).toBe(750);
   });
 });
 
@@ -276,6 +304,158 @@ describe("calibrated tokenFactor in fitMessagesToBudget", () => {
     });
     expect(invalid.truncated).toBe(false);
     expect(invalid.estimatedTokens).toBe(60);
+  });
+});
+
+describe("native Pi context guard", () => {
+  const user = { role: "user", content: "go", timestamp: 1 } as const;
+  const newest = { role: "user", content: "hello", timestamp: 5 } as const;
+  const call = fauxToolCall(
+    "read",
+    { path: "src/app.ts", query: "x".repeat(2400) },
+    { id: "read-1" },
+  );
+  const assistant = fauxAssistantMessage(call, { stopReason: "toolUse", timestamp: 2 });
+  const result = {
+    role: "toolResult" as const,
+    toolCallId: call.id,
+    toolName: call.name,
+    content: [fauxText("found")],
+    isError: false,
+    timestamp: 3,
+  };
+  const reply = fauxAssistantMessage("done", { timestamp: 4 });
+  const options = { contextLimit: 512, outputReserve: 0, compactAt: 1 };
+
+  function convert(messages: Message[]) {
+    const model = { id: "test", api: "openai-completions", provider: "openai", input: ["text"] };
+    return convertMessages(
+      model as Parameters<typeof convertMessages>[0],
+      normalizeContext({ messages }),
+      {} as Parameters<typeof convertMessages>[2],
+    );
+  }
+
+  it("drops a costly call and its cheap result together before real OpenAI conversion", () => {
+    expect(estimateMessageTokens(assistant)).toBe(estimateTokens(JSON.stringify(call.arguments)));
+    const fitted = fitMessagesToBudget([user, assistant, result, reply, newest], options);
+    expect(fitted.elidedCount).toBe(2);
+    expect(fitted).toEqual([
+      user,
+      {
+        role: "user",
+        timestamp: newest.timestamp,
+        content: [fauxText("[context-guard: 2 older messages elided to fit context window]")],
+      },
+      reply,
+      newest,
+    ]);
+    const wire = convert(fitted);
+    expect(wire.map((message) => message.role)).toEqual(["user", "user", "assistant", "user"]);
+    expect(wire[1].content).toEqual(fitted[1].content);
+  });
+
+  it("retains the whole pair when the newest result must be tail-trimmed", () => {
+    const large = { ...result, content: [fauxText(bigOutput("RESULT_END"))] };
+    const fitted = fitMessagesToBudget([user, reply, assistant, large], options);
+    expect(fitted.elidedCount).toBe(1);
+    expect(fitted[2]).toBe(assistant);
+    expect(fitted[3]).toMatchObject({
+      ...large,
+      content: [fauxText(bigOutput("RESULT_END").slice(-512))],
+    });
+    const wire = convert(fitted);
+    expect(wire.map((message) => message.role)).toEqual(["user", "user", "assistant", "tool"]);
+    expect(wire[2]).toMatchObject({ tool_calls: [{ id: call.id }] });
+    expect(wire[3]).toMatchObject({
+      tool_call_id: call.id,
+      content: expect.stringMatching(/RESULT_END$/),
+    });
+  });
+
+  it("places the notice after an anchored call and result to avoid duplicate synthetic results", () => {
+    const fitted = fitMessagesToBudget([assistant, result, reply, newest], options);
+    expect(fitted.slice(0, 2)).toEqual([assistant, result]);
+    const wire = convert(fitted);
+    expect(wire.map((message) => message.role)).toEqual(["assistant", "tool", "user", "user"]);
+    expect(wire[0]).toMatchObject({ tool_calls: [{ id: call.id }] });
+    expect(wire[1]).toMatchObject({ tool_call_id: call.id, content: "found" });
+  });
+
+  it("keeps pending calls and trims only text, including text after an oversized call", () => {
+    const pending = fauxAssistantMessage([call, fauxText(bigOutput("END"))]);
+    const fitted = fitMessagesToBudget([user, reply, pending, newest], options);
+    expect(fitted[2]).toBe(pending);
+    expect(fitted[3]).toBe(newest);
+    const tail = fitMessagesToBudget([pending], options);
+    expect(tail[0].content[0]).toBe(call);
+    expect(tail[0].content[1]).toEqual(fauxText(bigOutput("END").slice(-512)));
+    expect(tail.estimatedTokens).toBe(estimateMessageTokens(assistant) + 128);
+  });
+
+  it("deducts argument cost before trimming text on either side of a call", () => {
+    const text = fauxText(bigOutput("END"));
+    const small = fauxToolCall("read", { path: "src/app.ts" }, { id: "small" });
+    for (const parts of [
+      [small, text],
+      [text, small],
+    ]) {
+      const fitted = fitMessagesToBudget([fauxAssistantMessage(parts)], options);
+      expect(fitted[0].content).toContain(small);
+      expect(fitted.estimatedTokens).toBe(options.contextLimit);
+    }
+  });
+
+  it("allows explicit notice formats with or without timestamps", () => {
+    const filler = messageWithTokens("old", 600);
+    const system = fitMessagesToBudget([user, filler, newest], {
+      ...options,
+      noticeFormat: "system",
+    });
+    expect(system[1].role).toBe("system");
+    const pi = fitMessagesToBudget([filler, filler, filler], {
+      ...options,
+      noticeFormat: "pi-user",
+    });
+    expect(pi[1]).toMatchObject({ role: "user", timestamp: 0, content: [{ type: "text" }] });
+  });
+
+  it("preserves native receipt metadata, inputs, errors, recent results and pending calls", () => {
+    const bash = fauxToolCall("shell", { command: "npm test" }, { id: "run" });
+    const run = fauxAssistantMessage(bash);
+    const old = { ...result, content: [fauxText(bigOutput("READ_END"))] };
+    const failed = { ...old, toolCallId: bash.id, toolName: "bash", isError: true };
+    const recent = { ...old, toolCallId: "recent" };
+    const orphan = { ...old, toolCallId: "missing" };
+    const pending = fauxAssistantMessage(fauxToolCall("read", {}, { id: "pending" }));
+    const messages: Message[] = [
+      user,
+      assistant,
+      old,
+      run,
+      failed,
+      orphan,
+      fauxAssistantMessage(fauxToolCall("read", {}, { id: "recent" })),
+      recent,
+      newest,
+      pending,
+    ];
+    const out = summarizeToolResults(messages);
+    expect(out[2]).toMatchObject({
+      ...old,
+      content: [{ type: "text", text: expect.stringContaining("path=src/app.ts") }],
+    });
+    expect(out[4]).toMatchObject({
+      ...failed,
+      content: [{ type: "text", text: expect.stringContaining("command=npm test") }],
+    });
+    const wire = convert(out.slice(0, 5));
+    expect(wire[2].content).toContain("tool receipt: read | status=ok");
+    expect(wire[4].content).toContain("tool receipt: bash | status=error");
+    expect(wire[4].content).toContain("[full output: WorkLog]");
+    expect(old.content[0].text).toBe(bigOutput("READ_END"));
+    for (const index of [1, 3, 5, 6, 7, 9]) expect(out[index]).toBe(messages[index]);
+    expect(summarizeToolResults(out, { minTokens: 1 })[4]).toBe(out[4]);
   });
 });
 

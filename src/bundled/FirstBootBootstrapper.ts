@@ -13,10 +13,11 @@
 import plugin from "../../plugin.json";
 import { readPluginTextAsset, type PluginAssetLoader } from "../platform/pluginAssets";
 import type { PungoeWorkspace } from "../workspace/pungoeWorkspace";
-import { loadBundledAssets, SOVEREIGN_SEED_DIR } from "./runtimeAssets";
+import { LEGACY_SEED_DIRS, loadBundledAssets, SOVEREIGN_SEED_DIR } from "./runtimeAssets";
 
 export const SOVEREIGN_VERSION = plugin.version;
 const MARKER_FILE = ".sovereign-version";
+const LEGACY_ASSETS_MARKER = ".legacy-global-assets-migrated";
 const SETUP_SCRIPT = "bootstrap/setup-sovereign-env.sh";
 const BUNDLED_SKILL_FILE = /^skills\/[^/]+\/SKILL\.md$/;
 
@@ -147,6 +148,44 @@ async function seedInto(
   return { seeded, skipped };
 }
 
+async function copyLegacyTree(
+  target: FileTarget,
+  source: string,
+  destination: string,
+): Promise<boolean> {
+  let copied = true;
+  try {
+    const dir = acode.fsOperation(source);
+    if (!(await dir.exists())) return true;
+    if (typeof dir.lsDir !== "function") return false;
+    for (const entry of await dir.lsDir()) {
+      const from = entry.url || joinUri(source, entry.name);
+      const to = joinUri(destination, entry.name);
+      if (entry.isLink) {
+        copied = false;
+      } else if (entry.isDirectory) {
+        if (!(await copyLegacyTree(target, from, to))) copied = false;
+      } else if (entry.isFile) {
+        try {
+          if (await target.exists(to)) continue;
+          const file = acode.fsOperation(from);
+          if (typeof file.copyTo === "function") {
+            await ensureDirUri(destination);
+            await file.copyTo(destination);
+          } else {
+            await target.write(to, await file.readFile("utf-8"));
+          }
+        } catch {
+          copied = false;
+        }
+      }
+    }
+  } catch {
+    return false;
+  }
+  return copied;
+}
+
 /**
  * Seed the global sovereign assets (skills/prompts/bootstrap) under DATA_STORAGE.
  * A current version marker skips seeding. The roots are returned on every boot.
@@ -156,17 +195,28 @@ export async function seedGlobalAssets(loadAsset?: PluginAssetLoader): Promise<S
   const target = uriTarget();
   if (!root || !target) return { seeded: [], skipped: [], globalRoots: [] };
   const base = joinUri(root, SOVEREIGN_SEED_DIR);
-  const globalRoots = [joinUri(base, "skills"), joinUri(base, "prompts")];
+  const directories = ["skills", "prompts"];
+  const globalRoots = directories.map((dir) => joinUri(base, dir));
   const marker = joinUri(base, MARKER_FILE);
-  if (await target.exists(marker)) {
-    const version = await acode.fsOperation(marker).readFile("utf-8");
-    if (typeof version === "string" && version.trim() === SOVEREIGN_VERSION) {
-      return { seeded: [], skipped: [], globalRoots };
-    }
+  const version = (await target.exists(marker))
+    ? await acode.fsOperation(marker).readFile("utf-8")
+    : "";
+  let report: Omit<SeedReport, "globalRoots"> = { seeded: [], skipped: [] };
+  if (typeof version !== "string" || version.trim() !== SOVEREIGN_VERSION) {
+    const { global } = await loadBundledAssets(loadAsset);
+    report = await seedInto(target, base, global);
+    await target.write(marker, `${SOVEREIGN_VERSION}\n`, true);
   }
-  const { global } = await loadBundledAssets(loadAsset);
-  const report = await seedInto(target, base, global);
-  await target.write(marker, `${SOVEREIGN_VERSION}\n`, true);
+  const migrationMarker = joinUri(base, LEGACY_ASSETS_MARKER);
+  if (!(await target.exists(migrationMarker))) {
+    for (const legacy of LEGACY_SEED_DIRS) {
+      for (const dir of directories) {
+        const source = joinUri(joinUri(root, legacy), dir);
+        if (!(await copyLegacyTree(target, source, joinUri(base, dir)))) globalRoots.push(source);
+      }
+    }
+    if (globalRoots.length === directories.length) await target.write(migrationMarker, "");
+  }
   return { ...report, globalRoots };
 }
 

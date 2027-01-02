@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 type Cli = typeof import("../src/bundled/bootstrap/opencode-cli.mjs");
@@ -22,6 +22,11 @@ async function workspace() {
 }
 
 describe("OpenCode CLI argument and config parsing", () => {
+  it("looks for the workspace config in the Pungoe runtime directory first", async () => {
+    const cwd = await workspace();
+    expect(cli.configCandidates(cwd)[0]).toBe(join(cwd, ".pungoe", "opencode", "config.json"));
+  });
+
   it("parses flags, equals values, and positional prompts", () => {
     const flags = cli.parseCliArgs([
       "run",
@@ -167,8 +172,11 @@ describe("OpenCode CLI agent loop", () => {
       prompt: "write out.txt",
       cwd,
       fetchImpl,
-      saveSession: false,
     });
+    expect(dirname(result.sessionFile!)).toBe(join(cwd, ".pungoe", "opencode", "sessions"));
+    expect(JSON.parse(await readFile(result.sessionFile!, "utf8")).messages).toEqual(
+      result.messages,
+    );
     expect(result.text).toBe("finished");
     expect(result.steps).toHaveLength(1);
     expect(result.steps[0].tool).toBe("write");

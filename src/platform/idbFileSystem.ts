@@ -13,10 +13,13 @@ import {
 export const AGENT_DB_NAME = "agent-pungoe-chats";
 /** Pre-rename chat databases copied once so existing chats survive the namespace change. */
 const LEGACY_DB_NAMES = ["acode-ai-agent-chats"] as const;
+const MIGRATION_MARKER = "agent-pungoe.idb-migrated.v1";
 const DB_VERSION = 1;
 const NODES = "nodes";
 const CHUNKS = "chunks";
 export const CHATS = "chats";
+const CHAT_STORES = [NODES, CHUNKS, CHATS];
+const migrationByFactory = new WeakMap<IDBFactory, Promise<void>>();
 
 type NodeRecord = {
   path: string;
@@ -27,13 +30,13 @@ type NodeRecord = {
   chunks: number;
 };
 
-function openRawDatabase(name: string, version?: number): Promise<IDBDatabase> {
+function openRawDatabase(name: string, version: number): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === "undefined") {
       reject(new Error("IndexedDB is unavailable. Chats cannot be persisted."));
       return;
     }
-    const open = version === undefined ? indexedDB.open(name) : indexedDB.open(name, version);
+    const open = indexedDB.open(name, version);
     open.onupgradeneeded = () => {
       const db = open.result;
       if (!db.objectStoreNames.contains(NODES)) db.createObjectStore(NODES, { keyPath: "path" });
@@ -47,71 +50,138 @@ function openRawDatabase(name: string, version?: number): Promise<IDBDatabase> {
 }
 
 export async function openAgentDatabase(name = AGENT_DB_NAME): Promise<IDBDatabase> {
-  if (name === AGENT_DB_NAME) {
-    await migrateLegacyAgentDatabases(name).catch(() => undefined);
+  if (name === AGENT_DB_NAME && typeof indexedDB !== "undefined") {
+    const factory = indexedDB;
+    let migration = migrationByFactory.get(factory);
+    if (!migration) {
+      migration = migrateLegacyAgentDatabases(factory)
+        .then((complete) => {
+          if (!complete) migrationByFactory.delete(factory);
+        })
+        .catch((error) => {
+          migrationByFactory.delete(factory);
+          console.warn("Legacy chat migration failed and will be retried", error);
+        });
+      migrationByFactory.set(factory, migration);
+    }
+    await migration;
   }
   return openRawDatabase(name, DB_VERSION);
 }
 
-async function countRecords(db: IDBDatabase, store: string): Promise<number> {
+function openLegacyDatabase(factory: IDBFactory, name: string): Promise<IDBDatabase | undefined> {
   return new Promise((resolve, reject) => {
-    const request = db.transaction(store, "readonly").objectStore(store).count();
+    const request = factory.open(name);
+    let missing = false;
+    request.onupgradeneeded = () => {
+      // An absent database triggers creation. Abort its upgrade to leave it absent.
+      missing = true;
+      request.transaction!.abort();
+    };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("IndexedDB count failed."));
+    request.onerror = () => {
+      if (missing && request.error?.name === "AbortError") resolve(undefined);
+      else reject(request.error ?? new Error("Legacy IndexedDB could not be opened."));
+    };
   });
 }
 
-/** Copy every record of one legacy store into the target database (one transaction per store). */
-async function copyStore(source: IDBDatabase, target: IDBDatabase, store: string): Promise<void> {
-  if (!source.objectStoreNames.contains(store) || !target.objectStoreNames.contains(store)) return;
-  const read = source.transaction(store, "readonly").objectStore(store);
-  const [keys, values] = await Promise.all([
-    new Promise<IDBValidKey[]>((resolve, reject) => {
-      const request = read.getAllKeys();
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error("IndexedDB read failed."));
-    }),
-    new Promise<unknown[]>((resolve, reject) => {
-      const request = read.getAll();
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error("IndexedDB read failed."));
-    }),
-  ]);
-  if (!values.length) return;
-  await new Promise<void>((resolve, reject) => {
-    const tx = target.transaction(store, "readwrite");
-    const out = tx.objectStore(store);
-    keys.forEach((key, index) => {
-      if (store === NODES || store === CHATS) out.put(values[index]);
-      else out.put(values[index], key);
-    });
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB copy failed."));
-    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB copy aborted."));
+async function hasChatsOrNodes(tx: IDBTransaction): Promise<boolean> {
+  const counts = await Promise.all(
+    [NODES, CHATS].map((store) => idbRequest(tx.objectStore(store).count())),
+  );
+  return counts.some((count) => count > 0);
+}
+
+type LegacyStore = { store: string; keys?: IDBValidKey[]; values: unknown[] };
+
+async function readLegacyStores(db: IDBDatabase): Promise<LegacyStore[]> {
+  if (!db.objectStoreNames.contains(CHATS)) return [];
+  const stores = CHAT_STORES.filter((store) => db.objectStoreNames.contains(store));
+  return idbTransaction(db, stores, "readonly", (tx) =>
+    Promise.all(
+      stores.map(async (store) => {
+        const source = tx.objectStore(store);
+        const [values, keys] = await Promise.all([
+          idbRequest(source.getAll()),
+          store === CHUNKS ? idbRequest(source.getAllKeys()) : undefined,
+        ]);
+        return { store, keys, values };
+      }),
+    ),
+  );
+}
+
+async function copyLegacyStores(db: IDBDatabase, records: LegacyStore[]): Promise<void> {
+  await idbTransaction(db, CHAT_STORES, "readwrite", async (tx) => {
+    // Recheck under the write lock in case another WebView opened the target while we read.
+    if ((await hasChatsOrNodes(tx)) || hasMigrationMarker()) return;
+    for (const { store, keys, values } of records) {
+      const target = tx.objectStore(store);
+      for (const [index, value] of values.entries()) {
+        if (keys) target.put(value, keys[index]);
+        else target.put(value);
+      }
+    }
+    const counts = await Promise.all(
+      CHAT_STORES.map((store) => idbRequest(tx.objectStore(store).count())),
+    );
+    if (
+      CHAT_STORES.some(
+        (store, index) =>
+          counts[index] !== (records.find((record) => record.store === store)?.values.length ?? 0),
+      )
+    ) {
+      throw new Error("Legacy chat migration record counts do not match.");
+    }
   });
 }
 
-async function migrateLegacyAgentDatabases(target: string): Promise<void> {
-  if (typeof indexedDB === "undefined" || typeof indexedDB.databases !== "function") return;
-  const known = new Set((await indexedDB.databases()).map((info) => info.name ?? ""));
-  for (const legacy of LEGACY_DB_NAMES) {
-    if (!known.has(legacy)) continue;
-    const targetDb = await openRawDatabase(target, DB_VERSION);
-    try {
-      const existing =
-        (await countRecords(targetDb, NODES)) + (await countRecords(targetDb, CHATS));
-      if (existing > 0) continue;
-      const legacyDb = await openRawDatabase(legacy);
+function hasMigrationMarker(): boolean {
+  try {
+    return localStorage.getItem(MIGRATION_MARKER) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markMigrationComplete(): true {
+  try {
+    localStorage.setItem(MIGRATION_MARKER, "1");
+  } catch {
+    // The in-memory guard still holds for this WebView.
+  }
+  return true;
+}
+
+async function migrateLegacyAgentDatabases(factory: IDBFactory): Promise<boolean> {
+  if (hasMigrationMarker()) return true;
+  const targetDb = await openRawDatabase(AGENT_DB_NAME, DB_VERSION);
+  try {
+    if (await idbTransaction(targetDb, [NODES, CHATS], "readonly", hasChatsOrNodes))
+      return markMigrationComplete();
+
+    const known =
+      typeof factory.databases === "function"
+        ? new Set((await factory.databases()).map((info) => info.name))
+        : undefined;
+    for (const name of LEGACY_DB_NAMES) {
+      if (known && !known.has(name)) continue;
+      const legacyDb = await openLegacyDatabase(factory, name);
+      if (!legacyDb) continue;
+      let records: LegacyStore[];
       try {
-        await copyStore(legacyDb, targetDb, NODES);
-        await copyStore(legacyDb, targetDb, CHUNKS);
-        await copyStore(legacyDb, targetDb, CHATS);
+        records = await readLegacyStores(legacyDb);
       } finally {
         legacyDb.close();
       }
-    } finally {
-      targetDb.close();
+      if (!records.some(({ store, values }) => store !== CHUNKS && values.length > 0)) continue;
+      await copyLegacyStores(targetDb, records);
+      return markMigrationComplete();
     }
+    return false;
+  } finally {
+    targetDb.close();
   }
 }
 
@@ -133,7 +203,6 @@ export async function idbTransaction<T>(
   const committed = new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted."));
-    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed."));
   });
   let value: T;
   try {

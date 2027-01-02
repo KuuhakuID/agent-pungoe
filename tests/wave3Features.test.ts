@@ -261,9 +261,9 @@ test("session recalculates the safe context plan when switching models", async (
   expect(session.snapshot.contextOverBudget).toBe(false);
   await session.applyModel(ref("b"));
   expect(session.snapshot.contextPlan).toEqual({
-    safeInputTokens: 650,
-    warningTokens: 552,
-    compactTargetTokens: 422,
+    safeInputTokens: 675,
+    warningTokens: 573,
+    compactTargetTokens: 438,
   });
   expect(session.snapshot.contextOverBudget).toBe(true);
 });

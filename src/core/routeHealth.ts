@@ -10,6 +10,7 @@
  * All mutators are pure: they return a new store and never modify the input.
  */
 import type { KvStore } from "../platform/kvStore";
+import { normalizeProviderId } from "./settings";
 
 export type RouteFailureKind =
   | "free-quota"
@@ -210,7 +211,7 @@ function normalizeCredentialRef(value: unknown): string {
 export function routeHealthKey(ref: RouteRef): string {
   return JSON.stringify([
     normalizeProfileId(ref?.profileId),
-    normalizeId(ref?.providerId),
+    normalizeProviderId(normalizeId(ref?.providerId)),
     normalizeId(ref?.modelId),
     normalizeCredentialRef(ref?.credentialRef),
   ]);
@@ -226,7 +227,7 @@ type RouteIdentity = {
 
 function routeIdentity(ref: RouteRef): RouteIdentity {
   const profileId = normalizeProfileId(ref?.profileId);
-  const providerId = normalizeId(ref?.providerId);
+  const providerId = normalizeProviderId(normalizeId(ref?.providerId));
   const modelId = normalizeId(ref?.modelId);
   const credentialRef = normalizeCredentialRef(ref?.credentialRef);
   return {
@@ -481,7 +482,7 @@ function normalizeStoredEntry(raw: unknown, mapKey: string): RouteHealthEntry | 
   ) {
     return undefined;
   }
-  const providerId = record.providerId.trim();
+  const providerId = normalizeProviderId(record.providerId.trim());
   const modelId = record.modelId.trim();
   const credentialRefInput = record.credentialRef.trim();
   if (!providerId || !modelId || !credentialRefInput) return undefined;
@@ -550,7 +551,15 @@ function parseRouteHealthStore(raw: unknown): RouteHealthStore | undefined {
   const entries: Record<string, RouteHealthEntry> = {};
   for (const [mapKey, value] of Object.entries(record.entries as Record<string, unknown>)) {
     const entry = normalizeStoredEntry(value, mapKey);
-    if (entry) entries[entry.key] = entry;
+    if (!entry) continue;
+    const current = entries[entry.key];
+    if (
+      !current ||
+      entry.updatedAt > current.updatedAt ||
+      (entry.updatedAt === current.updatedAt && mapKey === entry.key)
+    ) {
+      entries[entry.key] = entry;
+    }
   }
   return { version: 1, entries: capEntries(entries) };
 }
