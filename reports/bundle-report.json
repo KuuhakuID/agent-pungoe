@@ -1,8 +1,8 @@
 {
-  "version": "2.5.1",
-  "mainBytes": 2619421,
+  "version": "2.5.2",
+  "mainBytes": 2619598,
   "mainLimit": 3100000,
-  "headroomBytes": 480579,
+  "headroomBytes": 480402,
   "sidecars": {
     "sovereign-panels.js": 151116,
     "opencode-panel.js": 62808,

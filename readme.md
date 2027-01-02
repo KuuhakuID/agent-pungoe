@@ -13,7 +13,12 @@
 
 **Agent Pungoe** (`id.kuuhakuid.pungoe`) is an **Omni-Harness AI coding agent plugin for [Acode](https://acode.app)**, built for **non-root Android developers** by **KuuhakuID**. Everything that belongs to the agent — tool names, bridge headers, storage keys, settings, checkpoints, seed data and brand — lives under the `agent-pungoe` / `pungoe` namespace. Only the host contract (the `acode.*` runtime API, `Acode.*` types and `com.foxdebug.acode` package id) keeps the host's name.
 
-## What's new in v2.5.1
+## What's new in v2.5.2
+
+- **Auto-recovery for transient empty/invalid completions**: recognizes `"did not return a valid completion"`, `"empty completion"`, `"no choices"`, `"step interrupted"`, `"stream closed"`, and `"connection lost"` as retriable transient failures in `classifyRecoveryFailure()` and `planAutoRecovery()` (live-caught on `vivo V2158` against upstream providers).
+- **Verified live on non-root Android 14 (`vivo V2158`)**: Bridge `v1.5.0` auto-rotation, SSE streaming, `403` reset guard, authenticated reset, live shell & workspace tool calls, Device Doctor (`887.7 ms` cold start), and Usage & Health.
+
+### Previously in v2.5.1
 
 - **Complete upgrade stability**: atomic IndexedDB chat migration, full legacy-to-`opencode-pungoe` provider migration across endpoints/roles/fallbacks/chats, custom global skill preservation, and automatic migration of optional `keyPools` out of plaintext `localStorage` into host secret storage.
 - **OpenCode Bridge `v1.5.0`**: delays SSE commit until first meaningful output so stalled/interrupted models rotate at 22 seconds instead of hanging; classifies `"Step interrupted"` and `ECONNRESET` as retriable network failures; unifies `.pungoe/opencode/` paths; authenticates health probes; stops owned legacy workspace daemons cleanly; handles failed egress IP probes without false offline errors; measures TTFT with a 12-second mobile slow threshold.

@@ -1,3 +1,10 @@
+# 2.5.2
+
+Bug Hunter live-device fix: treat transient invalid/empty provider completions and stream interruptions as recoverable instead of stopping immediately.
+
+- **Recoverable invalid/empty completions**: `classifyRecoveryFailure()` (`RECOVERY_TRANSIENT`) and `planAutoRecovery()` now classify `"did not return a valid completion"`, `"empty completion"`, `"no choices"`, `"step interrupted"`, `"stream closed/ended/interrupted"`, `"connection lost"`, and upstream resets as `transient` so auto-recovery performs a bounded backoff retry instead of stopping with `unknown` (still respecting `hasSideEffects` and never replaying mutating turns).
+- **Live-verified on `vivo V2158` Android 14**: OpenCode Bridge `v1.5.0` startup/health/diagnostics, `403` token guard, authenticated reset, non-stream rotation across `429` + `22s` fallback timeout (`transientRotations: 1`), `8.37s` SSE streaming, Bridge live tool call (`pwd && echo`), Adaption Labs `glm-5.3-flash` live tool call (`Listed folder`), Device Doctor (`887.7 ms` cold start, `Bridge ready`), and Usage & Health.
+
 # 2.5.1
 
 Stabilization release fixing upgrade migration, OpenCode Bridge streaming rotation, Pi-native Context Guard, tool-call repair, provisioning durability, and Android ZIP packaging.

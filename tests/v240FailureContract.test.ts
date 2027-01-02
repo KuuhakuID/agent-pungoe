@@ -61,6 +61,24 @@ describe("classifyRecoveryFailure kinds", () => {
     });
     expect(classifyRecoveryFailure("request timed out")).toMatchObject({ kind: "transient" });
     expect(classifyRecoveryFailure("socket hang up")).toMatchObject({ kind: "transient" });
+    expect(
+      classifyRecoveryFailure("The model provider did not return a valid completion"),
+    ).toMatchObject({ kind: "transient" });
+    expect(classifyRecoveryFailure("Step interrupted")).toMatchObject({ kind: "transient" });
+    expect(classifyRecoveryFailure("Connection lost while reading the response")).toMatchObject({
+      kind: "transient",
+    });
+    expect(classifyRecoveryFailure("Provider returned empty completion")).toMatchObject({
+      kind: "transient",
+    });
+    expect(
+      planAutoRecovery(
+        recoveryInput({
+          error: "The model provider did not return a valid completion",
+          providerId: "adaption-labs",
+        }),
+      ),
+    ).toMatchObject({ action: "backoff-retry", failureKind: "transient" });
     expect(classifyRecoveryFailure("quota exceeded for this model")).toMatchObject({
       kind: "rate-limit",
     });

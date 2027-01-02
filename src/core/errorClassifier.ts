@@ -188,7 +188,7 @@ const RECOVERY_CONTEXT_OVERFLOW =
 const RECOVERY_RATE_LIMIT =
   /\b429\b|too many requests|rate[\s_-]?limit|resource_exhausted|quota[\s_-]?exceeded?/i;
 const RECOVERY_TRANSIENT =
-  /\b(?:500|502|503|504)\b|timed?\s*out|timeout|ETIMEDOUT|ECONNRESET|socket hang up|service unavailable|bad gateway|gateway timeout|internal server error/i;
+  /\b(?:500|502|503|504)\b|timed?\s*out|timeout|ETIMEDOUT|ECONNRESET|socket hang up|service unavailable|bad gateway|gateway timeout|internal server error|did not return a valid completion|empty completion|no choices|step interrupted|stream (?:closed|ended|interrupted)|connection lost|upstream.*(?:reset|closed|interrupted)/i;
 const RECOVERY_AUTH =
   /\b401\b|invalid (?:api )?key|missing (?:api )?key|api key (?:is )?(?:required|invalid|missing)|unauthori[sz]ed|oauth|sign[ -]?in|token refresh|refresh token/i;
 const RECOVERY_NETWORK =

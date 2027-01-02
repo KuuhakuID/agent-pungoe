@@ -357,7 +357,11 @@ export function planAutoRecovery(input: PlanAutoRecoveryInput): RecoveryPlan {
       reason: "Provider rate-limited the request; rotating to a BYOK route.",
       allowByok: true,
     };
-  } else if (kind === "timeout" || isTransientServerError(input.error, text)) {
+  } else if (
+    kind === "timeout" ||
+    failureKind === "transient" ||
+    isTransientServerError(input.error, text)
+  ) {
     plan = {
       action: "backoff-retry",
       reason: "Transient timeout or server error; backing off before retrying.",
